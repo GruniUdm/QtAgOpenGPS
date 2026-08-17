@@ -1123,6 +1123,9 @@ Window {
             id: setSimCoords
             anchors.fill: parent
         }
+        ServerSettings{
+            id: serverSettings
+        }
         HotKeys{
             id: hotKeySettings
         }
@@ -1540,6 +1543,16 @@ Window {
             }
             Field.FieldFromKML{
                 id: fieldFromKML
+                x: 100
+                y: 75
+            }
+            Field.FieldFromServer{
+                id: fieldFromServer
+                x: 100
+                y: 75
+            }
+            Field.FieldSendToServer{
+                id: fieldSendToServer
                 x: 100
                 y: 75
             }

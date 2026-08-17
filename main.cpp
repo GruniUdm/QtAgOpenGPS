@@ -10,6 +10,7 @@
 #include "classes/settingsmanager.h"  // MASSIVE MIGRATION: New SettingsManager
 #include "aogrenderer.h"
 #include "classes/agioservice.h"      // For auto-registration + C++ usage
+#include "backend/serverimportservice.h"
 #include "classes/ctrack.h"           // For auto-registration + C++ usage
 #include "classes/cvehicle.h"         // For auto-registration + C++ usage
 #include "classes/pgnparser.h"        // Phase 6.0.21: For ParsedData metatype registration
@@ -393,6 +394,9 @@ int main(int argc, char *argv[])
     // MASSIVE MIGRATION: Validate SettingsManager accessible
     qDebug(mainLog) << "SettingsManager instance:" << SettingsManager::instance();
     qDebug(mainLog) << "SettingsManager initialization: completed";
+
+    // Auto-login to server if configured
+    ServerImportService::instance()->tryAutoLogin();
 
     if (SettingsManager::instance()->display_showBack()) {
         grnPixelsWindow = new QLabel("Back Buffer");

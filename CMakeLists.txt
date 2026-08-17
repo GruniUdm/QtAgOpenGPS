@@ -433,6 +433,7 @@ qt_add_qml_module(QtAgOpenGPS
     SOURCES backend/worldgrid.h backend/worldgrid.cpp
     SOURCES backend/sectionproperties.h backend/sectionproperties.cpp
     SOURCES backend/layerservice.h backend/layerservice.cpp
+    SOURCES backend/serverimportservice.h backend/serverimportservice.cpp
     SOURCES models/recordedpathmodel.h models/recordedpathmodel.cpp
     SOURCES models/fencelinemodel.h models/fencelinemodel.cpp
     SOURCES models/flagmodel.h models/flagmodel.cpp

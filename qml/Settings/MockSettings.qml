@@ -318,6 +318,9 @@ QtObject {
 	property double youturn_style: 0
 	property double youturn_toolWidths: 2
 	property double youturn_youMoveDistance: 0.25
+	property string serverImport_serverUrl: ""
+	property string serverImport_password: ""
+	property bool serverImport_autoLogin: false
 	property var test_testStrings: [ "one", "two", "trheep", "four}"  ]
 	property var test_testDoubles: [ 1.2, 1.3, 1.4 ]
 	property color test_testColorRgbF: "#ff7f7f33"

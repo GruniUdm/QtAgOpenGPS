@@ -78,7 +78,7 @@ public:
     #include "settingsmanager_properties.h"
 
 signals:
-    // ===== GENERATED NOTIFY SIGNALS (398 signals) =====
+    // ===== GENERATED NOTIFY SIGNALS (401 signals) =====
     // Required for Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS signal references
     void menu_languageChanged();
     void feature_isOffsetFixOnChanged();
@@ -478,6 +478,9 @@ signals:
     void rate_productName3Changed();
     void menu_isKeyboardOnChanged();
     void display_isPolygonsChanged();
+    void serverImport_serverUrlChanged();
+    void serverImport_passwordChanged();
+    void serverImport_autoLoginChanged();
     void menuGroupChanged();
     void featureGroupChanged();
     void abGroupChanged();
@@ -516,6 +519,7 @@ signals:
     void relayGroupChanged();
     void agioGroupChanged();
     void rateGroupChanged();
+    void serverImportGroupChanged();
 
 
 private:

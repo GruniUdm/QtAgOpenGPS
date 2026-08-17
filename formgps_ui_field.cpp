@@ -7,6 +7,15 @@
 #include "classes/settingsmanager.h"
 #include <QUrl>
 #include <QTimer>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QJsonValue>
+#include <QDir>
+#include <QFile>
+#include <QTextStream>
+#include <QStandardPaths>
+#include <QtMath>
 
 #include <iostream>
 #include <fstream>
@@ -439,6 +448,127 @@ void FormGPS::field_new_from_KML(QString field_name, QString file_name) {
     //lock.unlock();
 }
 
+void FormGPS::field_new_from_server(QString field_name, QString json_data) {
+    CNMEA &pn = *Backend::instance()->pn();
+
+    QJsonDocument doc = QJsonDocument::fromJson(json_data.toUtf8());
+    if (!doc.isObject()) {
+        qWarning() << "Invalid JSON data from server";
+        return;
+    }
+
+    QJsonObject obj = doc.object();
+    QJsonArray points = obj.value("points").toArray();
+    if (points.isEmpty()) {
+        qWarning() << "No points in server field data";
+        return;
+    }
+
+    qDebug() << "Importing field from server:" << field_name << "points:" << points.size();
+
+    field_close();
+    FileSaveEverythingBeforeClosingField(false);
+    currentFieldDirectory = field_name.trimmed();
+    SettingsManager::instance()->setF_currentDir(currentFieldDirectory);
+    JobNew();
+
+    // Calculate center lat/lon from points
+    double totalLat = 0, totalLon = 0;
+    int validCount = 0;
+    for (const QJsonValue &val : points) {
+        QJsonArray pt = val.toArray();
+        if (pt.size() >= 2) {
+            totalLat += pt[0].toDouble();
+            totalLon += pt[1].toDouble();
+            validCount++;
+        }
+    }
+
+    if (validCount == 0) {
+        qWarning() << "No valid coordinates in server field data";
+        return;
+    }
+
+    latK = totalLat / validCount;
+    lonK = totalLon / validCount;
+
+    pn.setLatStart(latK);
+    pn.setLonStart(lonK);
+    if (SimInterface::instance()->isRunning()) {
+        pn.latitude = pn.latStart();
+        pn.longitude = pn.lonStart();
+        SettingsManager::instance()->setGps_simLatitude(pn.latStart());
+        SettingsManager::instance()->setGps_simLongitude(pn.lonStart());
+        SimInterface::instance()->reset();
+    }
+    pn.SetLocalMetersPerDegree();
+
+    FileCreateField();
+    FileCreateSections();
+    FileCreateRecPath();
+    FileCreateContour();
+    FileCreateElevation();
+    FileSaveFlags();
+    FileSaveABLines();
+    FileSaveCurveLines();
+    FileCreateBoundary();
+    FileSaveTram();
+    FileSaveHeadland();
+
+    LoadGeoJsonBoundary(points);
+}
+
+void FormGPS::LoadGeoJsonBoundary(const QJsonArray &points) {
+    CNMEA &pn = *Backend::instance()->pn();
+
+    if (points.size() < 3) {
+        qWarning() << "Too few points for boundary";
+        return;
+    }
+
+    double firstLat = 0, firstLon = 0;
+    double prevLat = 0, prevLon = 0;
+    bool first = true;
+    CBoundaryList New;
+
+    for (const QJsonValue &val : points) {
+        QJsonArray pt = val.toArray();
+        if (pt.size() < 2) continue;
+
+        double lat = pt[0].toDouble();
+        double lon = pt[1].toDouble();
+
+        // Reverse winding order if needed - server points might be [lat,lon]
+        double easting = 0.0, northing = 0.0;
+        pn.ConvertWGS84ToLocal(lat, lon, northing, easting);
+        Vec3 temp(easting, northing, 0);
+        New.fenceLine.append(temp);
+
+        if (first) {
+            firstLat = lat;
+            firstLon = lon;
+            first = false;
+        }
+        prevLat = lat;
+        prevLon = lon;
+    }
+
+    // Close the polygon if not already closed
+    if (New.fenceLine.size() > 2) {
+        Vec3 firstPt = New.fenceLine.first();
+        Vec3 lastPt = New.fenceLine.last();
+        if (fabs(firstPt.easting - lastPt.easting) > 0.01 || fabs(firstPt.northing - lastPt.northing) > 0.01) {
+            New.fenceLine.append(firstPt);
+        }
+    }
+
+    New.CalculateFenceArea(bnd.bndList.count());
+    New.FixFenceLine(bnd.bndList.count());
+    bnd.bndList.append(New);
+
+    qDebug() << "Loaded boundary with" << New.fenceLine.size() << "points, area:" << New.area;
+}
+
 void FormGPS::field_delete(QString field_name) {
 #ifdef __ANDROID__
     QString directoryName = androidDirectory + QCoreApplication::applicationName() + "/Fields/" + field_name;
@@ -516,4 +646,1236 @@ void FormGPS::field_load_json(QString field_name) {
     } else {
         qDebug() << "Field JSON profile not found, using traditional .txt system:" << jsonFilename;
     }
+}
+
+QString FormGPS::getFieldBoundaryJson(const QString &fieldName)
+{
+#ifdef __ANDROID__
+    QString dir = androidDirectory + QCoreApplication::applicationName() + "/Fields/" + fieldName;
+#else
+    QString dir = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
+                  + "/" + QCoreApplication::applicationName() + "/Fields/" + fieldName;
+#endif
+
+    QDir fieldDir(dir);
+    if (!fieldDir.exists()) return "[]";
+
+    // Find Field.txt (case-insensitive)
+    QDir d(dir);
+    d.setNameFilters(QStringList() << "Field.txt");
+    QString fieldTxt = dir + "/" + (d.count() > 0 ? d[0] : "Field.txt");
+    QFile ff(fieldTxt);
+    if (!ff.open(QIODevice::ReadOnly)) return "[]";
+    QTextStream fr(&ff);
+    fr.setLocale(QLocale::C);
+    fr.readLine(); fr.readLine(); fr.readLine(); // date, $FieldDir, name
+    fr.readLine(); fr.readLine();                // $Offsets, offset values
+    fr.readLine(); fr.readLine();                // $Convergence, convergence value
+    fr.readLine();                                // $StartFix
+    QString startLine = fr.readLine();
+    ff.close();
+    int comma = startLine.indexOf(',');
+    if (comma == -1) return "[]";
+    double latStart = QStringView(startLine).left(comma).toDouble();
+    double lonStart = QStringView(startLine).mid(comma + 1).toDouble();
+
+    // Compute meters per degree latitude at this latitude
+    double degToRad = 0.01745329251994329576923690766743;
+    double mPerDegreeLat = 111132.92 - 559.82 * qCos(2.0 * latStart * degToRad)
+                          + 1.175 * qCos(4.0 * latStart * degToRad)
+                          - 0.0023 * qCos(6.0 * latStart * degToRad);
+
+    // Find Boundary.txt (case-insensitive)
+    d.setNameFilters(QStringList() << "Boundary.txt");
+    QString boundaryTxt = dir + "/" + (d.count() > 0 ? d[0] : "Boundary.txt");
+    QFile bf(boundaryTxt);
+    if (!bf.open(QIODevice::ReadOnly)) return "[]";
+    QTextStream br(&bf);
+    br.setLocale(QLocale::C);
+    br.readLine(); // $Boundary header
+    if (br.atEnd()) { bf.close(); return "[]"; }
+
+    // Parse first polygon
+    QString line = br.readLine(); // isDriveThru
+    if (line == "True" || line == "False") {
+        if (br.atEnd()) { bf.close(); return "[]"; }
+        line = br.readLine(); // point count (or isDriveThru if old format)
+        if (line == "True" || line == "False") {
+            if (br.atEnd()) { bf.close(); return "[]"; }
+            line = br.readLine(); // point count
+        }
+    }
+    int numPoints = line.toInt();
+    if (numPoints <= 0) { bf.close(); return "[]"; }
+
+    QString json = "[";
+    bool first = true;
+    for (int i = 0; i < numPoints && !br.atEnd(); i++) {
+        line = br.readLine();
+        int c1 = line.indexOf(',');
+        int c2 = line.indexOf(',', c1 + 1);
+        if (c1 == -1) continue;
+        double easting = QStringView(line).left(c1).toDouble();
+        double northing = QStringView(line).mid(c1 + 1, c2 - c1 - 1).toDouble();
+
+        // Convert local UTM to WGS84 lat/lon
+        double lat = (northing / mPerDegreeLat) + latStart;
+        double mPerDegreeLon = 111412.84 * qCos(lat * degToRad)
+                             - 93.5 * qCos(3.0 * lat * degToRad)
+                             + 0.118 * qCos(5.0 * lat * degToRad);
+        double lon = (easting / mPerDegreeLon) + lonStart;
+
+        if (!first) json += ",";
+        json += QString("[%1,%2]").arg(lat, 0, 'f', 7).arg(lon, 0, 'f', 7);
+        first = false;
+    }
+    bf.close();
+    json += "]";
+    return json;
+}
+
+static QString fieldDirPath(const QString &fieldName, const QString &androidDir = QString())
+{
+#ifdef __ANDROID__
+    return androidDir + QCoreApplication::applicationName() + "/Fields/" + fieldName;
+#else
+    Q_UNUSED(androidDir)
+    return QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
+           + "/" + QCoreApplication::applicationName() + "/Fields/" + fieldName;
+#endif
+}
+
+static QJsonObject readFieldTxt(const QString &dir)
+{
+    QJsonObject field;
+    QDir d(dir);
+    d.setNameFilters(QStringList() << "Field.txt");
+    QString path = dir + "/" + (d.count() > 0 ? d[0] : "Field.txt");
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return field;
+    QTextStream r(&f);
+    r.setLocale(QLocale::C);
+    field["date"] = r.readLine(); // date
+    r.readLine(); // $FieldDir
+    r.readLine(); // name
+    r.readLine(); // $Offsets
+    QString offsetLine = r.readLine();
+    int comma = offsetLine.indexOf(',');
+    if (comma != -1) {
+        QJsonObject offs;
+        offs["easting"] = QStringView(offsetLine).left(comma).toDouble();
+        offs["northing"] = QStringView(offsetLine).mid(comma + 1).toDouble();
+        field["offsets"] = offs;
+    }
+    r.readLine(); // Convergence
+    field["convergence"] = r.readLine().toDouble();
+    r.readLine(); // $StartFix
+    QString fixLine = r.readLine();
+    comma = fixLine.indexOf(',');
+    if (comma != -1) {
+        QJsonObject fix;
+        fix["lat"] = QStringView(fixLine).left(comma).toDouble();
+        fix["lon"] = QStringView(fixLine).mid(comma + 1).toDouble();
+        field["startFix"] = fix;
+    }
+    // optional $ActiveTrackIndex
+    if (!r.atEnd()) {
+        r.readLine(); // $ActiveTrackIndex
+        if (!r.atEnd())
+            field["activeTrackIndex"] = r.readLine().toInt();
+    }
+    f.close();
+    return field;
+}
+
+static QJsonObject readBoundary(const QString &dir, double latStart, double lonStart)
+{
+    QJsonObject obj;
+    QDir d(dir);
+    d.setNameFilters(QStringList() << "Boundary.txt");
+    QString path = dir + "/" + (d.count() > 0 ? d[0] : "Boundary.txt");
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return obj;
+    QTextStream r(&f);
+    r.setLocale(QLocale::C);
+    r.readLine(); // $Boundary
+    QString line = r.readLine();
+    bool isDriveThru = (line == "True");
+    obj["isDriveThru"] = isDriveThru;
+    line = r.readLine();
+    if (line == "True" || line == "False") {
+        line = r.readLine(); // point count or 2nd isDriveThru
+        if (line == "True" || line == "False")
+            line = r.readLine(); // point count
+    }
+    int numPoints = line.toInt();
+    if (numPoints <= 0) { f.close(); return obj; }
+
+    QJsonArray pts;
+    for (int i = 0; i < numPoints && !r.atEnd(); i++) {
+        line = r.readLine();
+        int c1 = line.indexOf(',');
+        int c2 = line.indexOf(',', c1 + 1);
+        if (c1 == -1) continue;
+        double easting = QStringView(line).left(c1).toDouble();
+        double northing = QStringView(line).mid(c1 + 1, c2 - c1 - 1).toDouble();
+        double height = line.mid(c2 + 1).toDouble();
+        double lat, lon;
+        Backend::instance()->pn()->ConvertLocalToWGS84(northing, easting, lat, lon);
+        QJsonArray pt;
+        pt.append(lat);
+        pt.append(lon);
+        pt.append(height);
+        pts.append(pt);
+    }
+    f.close();
+
+    QJsonArray polygons;
+    QJsonObject poly;
+    poly["points"] = pts;
+    polygons.append(poly);
+    obj["polygons"] = polygons;
+    return obj;
+}
+
+static QJsonArray readFlags(const QString &dir)
+{
+    QJsonArray arr;
+    QDir d(dir);
+    d.setNameFilters(QStringList() << "Flags.txt");
+    QString path = dir + "/" + (d.count() > 0 ? d[0] : "Flags.txt");
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return arr;
+    QTextStream r(&f);
+    r.setLocale(QLocale::C);
+    r.readLine(); // $Flags
+    if (r.atEnd()) { f.close(); return arr; }
+    int count = r.readLine().toInt();
+    for (int i = 0; i < count && !r.atEnd(); i++) {
+        QString line = r.readLine();
+        QStringList parts = line.split(',');
+        if (parts.size() < 6) continue;
+        QJsonObject flag;
+        flag["lat"] = parts[0].toDouble();
+        flag["lon"] = parts[1].toDouble();
+        flag["easting"] = parts[2].toDouble();
+        flag["northing"] = parts[3].toDouble();
+        int idx = 4;
+        if (parts.size() >= 8) {
+            flag["heading"] = parts[idx++].toDouble();
+            flag["color"] = parts[idx++].toInt();
+            flag["id"] = parts[idx++].toInt();
+            flag["notes"] = (idx < parts.size()) ? parts[idx] : "";
+        } else {
+            flag["heading"] = 0;
+            flag["color"] = parts[idx++].toInt();
+            flag["id"] = parts[idx++].toInt();
+            flag["notes"] = "";
+        }
+        arr.append(flag);
+    }
+    f.close();
+    return arr;
+}
+
+static QJsonArray readTracks(const QString &dir)
+{
+    QJsonArray arr;
+    QDir d(dir);
+    d.setNameFilters(QStringList() << "TrackLines.txt");
+    QString path = dir + "/" + (d.count() > 0 ? d[0] : "TrackLines.txt");
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return arr;
+    QTextStream r(&f);
+    r.setLocale(QLocale::C);
+    r.readLine(); // $TrackLines
+
+    while (!r.atEnd()) {
+        QJsonObject track;
+        QString name = r.readLine();
+        if (name.isEmpty() || name.startsWith('$')) continue;
+        track["name"] = name;
+
+        if (r.atEnd()) break;
+        track["heading"] = r.readLine().toDouble();
+
+        // ptA
+        QString line = r.readLine();
+        qDebug() << "readTracks ptA raw:" << line;
+        int c1 = line.indexOf(',');
+        if (c1 != -1) {
+            QJsonObject pta;
+            pta["easting"] = QStringView(line).left(c1).toDouble();
+            int c2 = line.indexOf(',', c1 + 1);
+            pta["northing"] = (c2 != -1) ? QStringView(line).mid(c1 + 1, c2 - c1 - 1).toDouble()
+                                         : line.mid(c1 + 1).trimmed().toDouble();
+            track["ptA"] = pta;
+            qDebug() << "readTracks ptA easting:" << pta["easting"].toDouble() << "northing:" << pta["northing"].toDouble();
+        }
+        // ptB
+        if (r.atEnd()) break;
+        line = r.readLine();
+        qDebug() << "readTracks ptB raw:" << line;
+        c1 = line.indexOf(',');
+        if (c1 != -1) {
+            QJsonObject ptb;
+            ptb["easting"] = QStringView(line).left(c1).toDouble();
+            int c2 = line.indexOf(',', c1 + 1);
+            ptb["northing"] = (c2 != -1) ? QStringView(line).mid(c1 + 1, c2 - c1 - 1).toDouble()
+                                         : line.mid(c1 + 1).trimmed().toDouble();
+            track["ptB"] = ptb;
+            qDebug() << "readTracks ptB easting:" << ptb["easting"].toDouble() << "northing:" << ptb["northing"].toDouble();
+        }
+
+        if (r.atEnd()) break;
+        track["nudgeDistance"] = r.readLine().toDouble();
+
+        if (r.atEnd()) break;
+        track["mode"] = r.readLine().toInt();
+
+        if (r.atEnd()) break;
+        line = r.readLine();
+        track["isVisible"] = (line == "True");
+
+        if (r.atEnd()) break;
+        int numCurve = r.readLine().toInt();
+        QJsonArray curvePts;
+        for (int j = 0; j < numCurve && !r.atEnd(); j++) {
+            line = r.readLine();
+            c1 = line.indexOf(',');
+            int c2 = line.indexOf(',', c1 + 1);
+            if (c1 == -1) continue;
+            double ce = QStringView(line).left(c1).toDouble();
+            double cn = QStringView(line).mid(c1 + 1, c2 - c1 - 1).toDouble();
+            double ch = line.mid(c2 + 1).toDouble();
+            double lat, lon;
+            Backend::instance()->pn()->ConvertLocalToWGS84(cn, ce, lat, lon);
+            QJsonArray cp;
+            cp.append(lat);
+            cp.append(lon);
+            cp.append(ch);
+            curvePts.append(cp);
+        }
+        track["curvePts"] = curvePts;
+        arr.append(track);
+    }
+    f.close();
+    return arr;
+}
+
+static QJsonObject readSections(const QString &dir)
+{
+    QJsonObject obj;
+    QDir d(dir);
+    d.setNameFilters(QStringList() << "Sections.txt");
+    QString path = dir + "/" + (d.count() > 0 ? d[0] : "Sections.txt");
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return obj;
+    QTextStream r(&f);
+    r.setLocale(QLocale::C);
+    QJsonArray sectionsArray;
+    while (!r.atEnd()) {
+        QString line = r.readLine().trimmed();
+        if (line.isEmpty()) continue;
+        bool ok;
+        int count = line.toInt(&ok);
+        if (!ok || count <= 0 || count > 10000) continue;
+        QJsonArray section;
+        for (int j = 0; j < count && !r.atEnd(); j++) {
+            line = r.readLine();
+            int c1 = line.indexOf(',');
+            int c2 = line.indexOf(',', c1 + 1);
+            if (c1 == -1) continue;
+            QJsonArray v;
+            v.append(QStringView(line).left(c1).toDouble());
+            v.append(QStringView(line).mid(c1 + 1, c2 - c1 - 1).toDouble());
+            v.append(line.mid(c2 + 1).toDouble());
+            section.append(v);
+        }
+        sectionsArray.append(section);
+    }
+    f.close();
+    obj["sections"] = sectionsArray;
+    return obj;
+}
+
+static QJsonArray readContour(const QString &dir)
+{
+    QJsonArray arr;
+    QDir d(dir);
+    d.setNameFilters(QStringList() << "Contour.txt");
+    QString path = dir + "/" + (d.count() > 0 ? d[0] : "Contour.txt");
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return arr;
+    QTextStream r(&f);
+    r.setLocale(QLocale::C);
+    r.readLine(); // $Contour
+    while (!r.atEnd()) {
+        int numPts = r.readLine().toInt();
+        if (numPts <= 0) continue;
+        QJsonObject strip;
+        QJsonArray pts;
+        for (int j = 0; j < numPts && !r.atEnd(); j++) {
+            QString line = r.readLine();
+            int c1 = line.indexOf(',');
+            int c2 = line.indexOf(',', c1 + 1);
+            if (c1 == -1) continue;
+            double ce = QStringView(line).left(c1).toDouble();
+            double cn = QStringView(line).mid(c1 + 1, c2 - c1 - 1).toDouble();
+            double ch = line.mid(c2 + 1).toDouble();
+            double lat, lon;
+            Backend::instance()->pn()->ConvertLocalToWGS84(cn, ce, lat, lon);
+            QJsonArray pt;
+            pt.append(lat);
+            pt.append(lon);
+            pt.append(ch);
+            pts.append(pt);
+        }
+        strip["numPoints"] = numPts;
+        strip["points"] = pts;
+        arr.append(strip);
+    }
+    f.close();
+    return arr;
+}
+
+static QJsonArray readHeadland(const QString &dir)
+{
+    QJsonArray arr;
+    QDir d(dir);
+    d.setNameFilters(QStringList() << "Headland.txt");
+    QString path = dir + "/" + (d.count() > 0 ? d[0] : "Headland.txt");
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return arr;
+    QTextStream r(&f);
+    r.setLocale(QLocale::C);
+    r.readLine(); // $Headland
+    while (!r.atEnd()) {
+        int numPts = r.readLine().toInt();
+        if (numPts <= 0) continue;
+        QJsonObject poly;
+        QJsonArray pts;
+        for (int j = 0; j < numPts && !r.atEnd(); j++) {
+            QString line = r.readLine();
+            int c1 = line.indexOf(',');
+            int c2 = line.indexOf(',', c1 + 1);
+            if (c1 == -1) continue;
+            double ce = QStringView(line).left(c1).toDouble();
+            double cn = QStringView(line).mid(c1 + 1, c2 - c1 - 1).toDouble();
+            double ch = line.mid(c2 + 1).toDouble();
+            double lat, lon;
+            Backend::instance()->pn()->ConvertLocalToWGS84(cn, ce, lat, lon);
+            QJsonArray pt;
+            pt.append(lat);
+            pt.append(lon);
+            pt.append(ch);
+            pts.append(pt);
+        }
+        poly["points"] = pts;
+        arr.append(poly);
+    }
+    f.close();
+    return arr;
+}
+
+static QJsonArray readHeadLines(const QString &dir)
+{
+    QJsonArray arr;
+    QDir d(dir);
+    d.setNameFilters(QStringList() << "HeadLines.txt");
+    QString path = dir + "/" + (d.count() > 0 ? d[0] : "HeadLines.txt");
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return arr;
+    QTextStream r(&f);
+    r.setLocale(QLocale::C);
+    r.readLine(); // $HeadLines
+    while (!r.atEnd()) {
+        QString name = r.readLine().trimmed();
+        if (name.isEmpty() || name.startsWith('$')) continue;
+        QJsonObject hl;
+        hl["name"] = name;
+        if (r.atEnd()) break;
+        hl["moveDistance"] = r.readLine().toDouble();
+        if (r.atEnd()) break;
+        hl["mode"] = r.readLine().toInt();
+        if (r.atEnd()) break;
+        hl["aPoint"] = r.readLine().toInt();
+        if (r.atEnd()) break;
+        int numPts = r.readLine().toInt();
+        QJsonArray pts;
+        for (int j = 0; j < numPts && !r.atEnd(); j++) {
+            QString line = r.readLine();
+            int c1 = line.indexOf(',');
+            int c2 = line.indexOf(',', c1 + 1);
+            if (c1 == -1) continue;
+            double ce = QStringView(line).left(c1).toDouble();
+            double cn = QStringView(line).mid(c1 + 1, c2 - c1 - 1).toDouble();
+            double ch = line.mid(c2 + 1).toDouble();
+            double lat, lon;
+            Backend::instance()->pn()->ConvertLocalToWGS84(cn, ce, lat, lon);
+            QJsonArray pt;
+            pt.append(lat);
+            pt.append(lon);
+            pt.append(ch);
+            pts.append(pt);
+        }
+        hl["points"] = pts;
+        arr.append(hl);
+    }
+    f.close();
+    return arr;
+}
+
+static QJsonObject readTram(const QString &dir)
+{
+    QJsonObject obj;
+    QDir d(dir);
+    d.setNameFilters(QStringList() << "Tram.txt");
+    QString path = dir + "/" + (d.count() > 0 ? d[0] : "Tram.txt");
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return obj;
+    QTextStream r(&f);
+    r.setLocale(QLocale::C);
+    r.readLine(); // $Tram
+
+    auto readVec2Arr = [](QTextStream &s, int count) {
+        QJsonArray arr;
+        for (int i = 0; i < count && !s.atEnd(); i++) {
+            QString line = s.readLine();
+            int c1 = line.indexOf(',');
+            if (c1 == -1) continue;
+            double ce = QStringView(line).left(c1).toDouble();
+            double cn = line.mid(c1 + 1).toDouble();
+            double lat, lon;
+            Backend::instance()->pn()->ConvertLocalToWGS84(cn, ce, lat, lon);
+            QJsonArray pt;
+            pt.append(lat);
+            pt.append(lon);
+            arr.append(pt);
+        }
+        return arr;
+    };
+
+    if (r.atEnd()) { f.close(); return obj; }
+    int outerCount = r.readLine().toInt();
+    obj["outer"] = readVec2Arr(r, outerCount);
+
+    if (r.atEnd()) { f.close(); return obj; }
+    int innerCount = r.readLine().toInt();
+    obj["inner"] = readVec2Arr(r, innerCount);
+
+    if (!r.atEnd()) {
+        int lineCount = r.readLine().toInt();
+        QJsonArray lines;
+        for (int i = 0; i < lineCount && !r.atEnd(); i++) {
+            int ptCount = r.readLine().toInt();
+            lines.append(readVec2Arr(r, ptCount));
+        }
+        obj["lines"] = lines;
+    }
+    f.close();
+    return obj;
+}
+
+static QJsonObject readRecPath(const QString &dir, const QString &filename)
+{
+    QJsonObject obj;
+    QDir d(dir);
+    d.setNameFilters(QStringList() << filename);
+    QString path = dir + "/" + (d.count() > 0 ? d[0] : filename);
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return obj;
+    QTextStream r(&f);
+    r.setLocale(QLocale::C);
+    r.readLine(); // $RecPath
+    if (r.atEnd()) { f.close(); return obj; }
+    int numPts = r.readLine().toInt();
+    QJsonArray pts;
+    for (int i = 0; i < numPts && !r.atEnd(); i++) {
+        QString line = r.readLine();
+        QStringList parts = line.split(',');
+        if (parts.size() < 5) continue;
+        double ce = parts[0].toDouble();
+        double cn = parts[1].toDouble();
+        double heading = parts[2].toDouble();
+        double speed = parts[3].toDouble();
+        bool autoBtn = (parts[4] == "True" || parts[4] == "1");
+        double lat, lon;
+        Backend::instance()->pn()->ConvertLocalToWGS84(cn, ce, lat, lon);
+        QJsonArray pt;
+        pt.append(lat);
+        pt.append(lon);
+        pt.append(heading);
+        pt.append(speed);
+        pt.append(autoBtn);
+        pts.append(pt);
+    }
+    f.close();
+    obj["points"] = pts;
+    return obj;
+}
+
+static QJsonObject readElevation(const QString &dir)
+{
+    QJsonObject obj;
+    QDir d(dir);
+    d.setNameFilters(QStringList() << "Elevation.txt");
+    QString path = dir + "/" + (d.count() > 0 ? d[0] : "Elevation.txt");
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return obj;
+    QTextStream r(&f);
+    r.setLocale(QLocale::C);
+
+    // Skip header lines
+    r.readLine(); // date
+    r.readLine(); // $FieldDir
+    r.readLine(); // name
+    r.readLine(); // $Offsets
+    r.readLine(); // 0,0
+    r.readLine(); // Convergence
+    r.readLine(); // 0
+    r.readLine(); // $StartFix
+    r.readLine(); // lat,lon
+
+    // Read column header
+    QString headerLine = r.readLine();
+    QStringList headers;
+    // Parse: Latitude,Longitude,Elevation,Quality,Easting,Northing,Heading,Roll
+    // But they're not comma-separated properly sometimes
+    if (headerLine.contains(',')) {
+        headers = headerLine.split(',');
+        QJsonArray hdr;
+        for (const auto &h : headers)
+            hdr.append(h.trimmed());
+        obj["header"] = hdr;
+    }
+
+    QJsonArray rows;
+    while (!r.atEnd()) {
+        QString line = r.readLine().trimmed();
+        if (line.isEmpty()) continue;
+        QStringList parts = line.split(',');
+        if (parts.size() < 6) continue;
+        QJsonArray row;
+        row.append(parts[0].toDouble()); // lat
+        row.append(parts[1].toDouble()); // lon
+        row.append(parts[2].toDouble()); // elevation
+        row.append(parts[3].toInt());    // quality
+        row.append(parts[4].toDouble()); // easting
+        row.append(parts[5].toDouble()); // northing
+        row.append((parts.size() > 6) ? parts[6].toDouble() : 0); // heading
+        row.append((parts.size() > 7) ? parts[7].toDouble() : 0); // roll
+        rows.append(row);
+    }
+    f.close();
+    obj["rows"] = rows;
+    return obj;
+}
+
+QString FormGPS::getFieldFullJson(const QString &fieldName)
+{
+    QString dir = fieldDirPath(fieldName, androidDirectory);
+    QDir fieldDir(dir);
+    if (!fieldDir.exists()) return "{}";
+
+    QJsonObject root;
+    root["name"] = fieldName;
+
+    // Field metadata
+    QJsonObject field = readFieldTxt(dir);
+    root["field"] = field;
+
+    CNMEA *pn = Backend::instance()->pn();
+
+    // Save current reference frame and switch to field's frame for coordinate conversions
+    double savedLatStart = pn->latStart();
+    double savedLonStart = pn->lonStart();
+
+    double latStart = 0, lonStart = 0;
+    if (field.contains("startFix")) {
+        latStart = field["startFix"].toObject()["lat"].toDouble();
+        lonStart = field["startFix"].toObject()["lon"].toDouble();
+        pn->setLatStart(latStart);
+        pn->setLonStart(lonStart);
+        pn->SetLocalMetersPerDegree();
+    }
+
+    // Boundary
+    QJsonObject boundary = readBoundary(dir, latStart, lonStart);
+    if (!boundary.isEmpty())
+        root["boundary"] = boundary;
+
+    // Flags (no coordinate conversion needed)
+    QJsonArray flags = readFlags(dir);
+    if (!flags.isEmpty())
+        root["flags"] = flags;
+
+    // Tracks (curvePts need conversion)
+    QJsonArray tracks = readTracks(dir);
+    root["tracks"] = tracks;
+
+    // Sections (no coordinate conversion needed - local coords)
+    QJsonObject sections = readSections(dir);
+    if (!sections.isEmpty())
+        root["sections"] = sections;
+
+    // Contour
+    QJsonArray contour = readContour(dir);
+    if (!contour.isEmpty())
+        root["contour"] = contour;
+
+    // Headland
+    QJsonArray headland = readHeadland(dir);
+    if (!headland.isEmpty())
+        root["headland"] = headland;
+
+    // HeadLines
+    QJsonArray headLines = readHeadLines(dir);
+    if (!headLines.isEmpty())
+        root["headLines"] = headLines;
+
+    // Tram
+    QJsonObject tram = readTram(dir);
+    if (!tram.isEmpty())
+        root["tram"] = tram;
+
+    // RecPath
+    QJsonObject recPath = readRecPath(dir, "RecPath.txt");
+    if (!recPath.isEmpty())
+        root["recPath"] = recPath;
+
+    // RecFiles
+    QDir recDir(dir);
+    QStringList recFilters;
+    recFilters << "*.rec";
+    recDir.setNameFilters(recFilters);
+    QStringList recFiles = recDir.entryList();
+    if (!recFiles.isEmpty()) {
+        QJsonObject recFilesObj;
+        for (const auto &rf : recFiles) {
+            QJsonObject rec = readRecPath(dir, rf);
+            if (!rec.isEmpty())
+                recFilesObj[rf] = rec;
+        }
+        if (!recFilesObj.isEmpty())
+            root["recFiles"] = recFilesObj;
+    }
+
+    // Elevation (no coordinate conversion needed)
+    QJsonObject elevation = readElevation(dir);
+    if (!elevation.isEmpty())
+        root["elevation"] = elevation;
+
+    // Restore original reference frame
+    pn->setLatStart(savedLatStart);
+    pn->setLonStart(savedLonStart);
+    pn->SetLocalMetersPerDegree();
+
+    QJsonDocument doc(root);
+    QString result = QString::fromUtf8(doc.toJson(QJsonDocument::Compact));
+
+    // File log: export coordinates
+    {
+        QFile log("/tmp/aog_debug.txt");
+        if (log.open(QIODevice::Append | QIODevice::Text)) {
+            QTextStream l(&log);
+            l.setLocale(QLocale::C);
+            l << "=== EXPORT === field=" << fieldName << "\n";
+            QJsonObject fld = root["field"].toObject();
+            QJsonObject fix = fld["startFix"].toObject();
+            l << "startFix lat=" << qSetRealNumberPrecision(10) << fix["lat"].toDouble()
+              << " lon=" << fix["lon"].toDouble() << "\n";
+            QJsonArray tr = root["tracks"].toArray();
+            for (int i = 0; i < tr.size() && i < 3; i++) {
+                QJsonObject t = tr[i].toObject();
+                QJsonObject pta = t["ptA"].toObject();
+                QJsonObject ptb = t["ptB"].toObject();
+                l << "  track[" << i << "] name=" << t["name"].toString()
+                  << " ptA=" << pta["easting"].toDouble() << "," << pta["northing"].toDouble()
+                  << " ptB=" << ptb["easting"].toDouble() << "," << ptb["northing"].toDouble()
+                  << "\n";
+            }
+            log.close();
+        }
+        // Save full JSON for upload
+        QFile jf("/tmp/aog_export.json");
+        if (jf.open(QIODevice::WriteOnly)) {
+            jf.write(doc.toJson(QJsonDocument::Compact));
+            jf.close();
+        }
+    }
+
+    return result;
+}
+
+bool FormGPS::importFieldFromJson(const QString &fieldName, const QString &jsonData)
+{
+    QJsonParseError err;
+    QJsonDocument doc = QJsonDocument::fromJson(jsonData.toUtf8(), &err);
+    if (err.error != QJsonParseError::NoError) {
+        qWarning() << "importFieldFromJson: JSON parse error" << err.errorString();
+        return false;
+    }
+    QJsonObject root = doc.object();
+
+    // File log: import coordinates
+    {
+        QFile log("/tmp/aog_debug.txt");
+        if (log.open(QIODevice::Append | QIODevice::Text)) {
+            QTextStream l(&log);
+            l.setLocale(QLocale::C);
+            l << "=== IMPORT === field=" << fieldName << "\n";
+            QJsonObject fld = root["field"].toObject();
+            QJsonObject fix = fld["startFix"].toObject();
+            l << "startFix lat=" << qSetRealNumberPrecision(10) << fix["lat"].toDouble()
+              << " lon=" << fix["lon"].toDouble() << "\n";
+            QJsonArray tr = root["tracks"].toArray();
+            for (int i = 0; i < tr.size() && i < 3; i++) {
+                QJsonObject t = tr[i].toObject();
+                QJsonObject pta = t["ptA"].toObject();
+                QJsonObject ptb = t["ptB"].toObject();
+                l << "  track[" << i << "] name=" << t["name"].toString()
+                  << " ptA=" << pta["easting"].toDouble() << "," << pta["northing"].toDouble()
+                  << " ptB=" << ptb["easting"].toDouble() << "," << ptb["northing"].toDouble()
+                  << "\n";
+            }
+            log.close();
+        }
+        // Save full JSON received from server
+        QFile jf("/tmp/aog_import.json");
+        if (jf.open(QIODevice::WriteOnly)) {
+            jf.write(doc.toJson(QJsonDocument::Compact));
+            jf.close();
+        }
+    }
+
+    QString dir = fieldDirPath(fieldName, androidDirectory);
+
+    // Create directory
+    QDir fieldDir(dir);
+    if (!fieldDir.exists() && !fieldDir.mkpath(dir)) {
+        qWarning() << "importFieldFromJson: failed to create directory" << dir;
+        return false;
+    }
+
+    CNMEA *pn = Backend::instance()->pn();
+
+    // Set field's coordinate reference frame from JSON before any conversions
+    QJsonObject field = root["field"].toObject();
+    QJsonObject startFix = field["startFix"].toObject();
+    if (!startFix.isEmpty()) {
+        double fieldLat = startFix["lat"].toDouble();
+        double fieldLon = startFix["lon"].toDouble();
+        pn->setLatStart(fieldLat);
+        pn->setLonStart(fieldLon);
+        if (SimInterface::instance()->isRunning()) {
+            pn->latitude = fieldLat;
+            pn->longitude = fieldLon;
+        }
+        pn->SetLocalMetersPerDegree();
+    }
+
+    // Helper: convert [lat, lon, h] to easting, northing
+    auto toUTM = [pn](double lat, double lon, double &easting, double &northing) {
+        pn->ConvertWGS84ToLocal(lat, lon, northing, easting);
+    };
+
+    // ===== Field.txt =====
+    QFile fieldFile(dir + "/Field.txt");
+    if (fieldFile.open(QIODevice::WriteOnly)) {
+        QTextStream w(&fieldFile);
+        w.setLocale(QLocale::C);
+        w.setRealNumberNotation(QTextStream::FixedNotation);
+        w << field["date"].toString("") << Qt::endl;
+        w << "$FieldDir" << Qt::endl;
+        w << fieldName << Qt::endl;
+        w << "$Offsets" << Qt::endl;
+        QJsonObject offs = field["offsets"].toObject();
+        w << qSetRealNumberPrecision(3) << offs["easting"].toDouble() << ","
+          << offs["northing"].toDouble() << Qt::endl;
+        w << "Convergence" << Qt::endl;
+        w << qSetRealNumberPrecision(6) << field["convergence"].toDouble() << Qt::endl;
+        w << "$StartFix" << Qt::endl;
+        QJsonObject fix = field["startFix"].toObject();
+        w << qSetRealNumberPrecision(7) << fix["lat"].toDouble() << ","
+          << fix["lon"].toDouble() << Qt::endl;
+        if (field.contains("activeTrackIndex")) {
+            w << "$ActiveTrackIndex" << Qt::endl;
+            w << field["activeTrackIndex"].toInt() << Qt::endl;
+        }
+        fieldFile.close();
+    }
+
+    // ===== Boundary.txt =====
+    QJsonObject boundary = root["boundary"].toObject();
+    QJsonArray bndPolygons = boundary["polygons"].toArray();
+    if (!bndPolygons.isEmpty()) {
+        QFile bndFile(dir + "/Boundary.txt");
+        if (bndFile.open(QIODevice::WriteOnly)) {
+            QTextStream w(&bndFile);
+            w.setLocale(QLocale::C);
+            w.setRealNumberNotation(QTextStream::FixedNotation);
+            w << "$Boundary" << Qt::endl;
+            w << (boundary["isDriveThru"].toBool() ? "True" : "False") << Qt::endl;
+
+            QJsonArray pts = bndPolygons[0].toObject()["points"].toArray();
+            w << pts.size() << Qt::endl;
+            for (const auto &ptv : pts) {
+                QJsonArray pt = ptv.toArray();
+                if (pt.size() < 2) continue;
+                double easting, northing;
+                toUTM(pt[0].toDouble(), pt[1].toDouble(), easting, northing);
+                double height = (pt.size() > 2) ? pt[2].toDouble() : 0;
+                w << qSetRealNumberPrecision(3) << easting << ","
+                  << qSetRealNumberPrecision(3) << northing << ","
+                  << qSetRealNumberPrecision(5) << height << Qt::endl;
+            }
+            bndFile.close();
+        }
+    }
+
+    // ===== Flags.txt =====
+    QJsonArray flags = root["flags"].toArray();
+    if (!flags.isEmpty()) {
+        QFile flFile(dir + "/Flags.txt");
+        if (flFile.open(QIODevice::WriteOnly)) {
+            QTextStream w(&flFile);
+            w.setLocale(QLocale::C);
+            w.setRealNumberNotation(QTextStream::FixedNotation);
+            w << "$Flags" << Qt::endl;
+            w << flags.size() << Qt::endl;
+            for (const auto &fv : flags) {
+                QJsonObject fl = fv.toObject();
+                w << qSetRealNumberPrecision(7) << fl["lat"].toDouble() << ","
+                  << qSetRealNumberPrecision(7) << fl["lon"].toDouble() << ","
+                  << qSetRealNumberPrecision(3) << fl["easting"].toDouble() << ","
+                  << qSetRealNumberPrecision(3) << fl["northing"].toDouble() << ","
+                  << qSetRealNumberPrecision(6) << fl["heading"].toDouble() << ","
+                  << fl["color"].toInt() << ","
+                  << fl["id"].toInt() << ","
+                  << fl["notes"].toString() << Qt::endl;
+            }
+            flFile.close();
+        }
+    }
+
+    // ===== TrackLines.txt =====
+    QJsonArray tracks = root["tracks"].toArray();
+    if (!tracks.isEmpty()) {
+        QFile trFile(dir + "/TrackLines.txt");
+        if (trFile.open(QIODevice::WriteOnly)) {
+            QTextStream w(&trFile);
+            w.setLocale(QLocale::C);
+            w.setRealNumberNotation(QTextStream::FixedNotation);
+            w << "$TrackLines" << Qt::endl;
+            for (const auto &tv : tracks) {
+                QJsonObject tk = tv.toObject();
+                w << tk["name"].toString() << Qt::endl;
+                w << qSetRealNumberPrecision(6) << tk["heading"].toDouble() << Qt::endl;
+
+                QJsonObject pta = tk["ptA"].toObject();
+                {
+                    QFile log("/tmp/aog_debug.txt");
+                    if (log.open(QIODevice::Append | QIODevice::Text)) {
+                        QTextStream l(&log);
+                        l.setLocale(QLocale::C);
+                        l << "  WRITE ptA=" << pta["easting"].toDouble() << "," << pta["northing"].toDouble() << "\n";
+                    }
+                }
+                w << qSetRealNumberPrecision(3) << pta["easting"].toDouble() << ","
+                  << qSetRealNumberPrecision(3) << pta["northing"].toDouble() << "," << Qt::endl;
+
+                QJsonObject ptb = tk["ptB"].toObject();
+                {
+                    QFile log("/tmp/aog_debug.txt");
+                    if (log.open(QIODevice::Append | QIODevice::Text)) {
+                        QTextStream l(&log);
+                        l.setLocale(QLocale::C);
+                        l << "  WRITE ptB=" << ptb["easting"].toDouble() << "," << ptb["northing"].toDouble() << "\n";
+                    }
+                }
+                w << qSetRealNumberPrecision(3) << ptb["easting"].toDouble() << ","
+                  << qSetRealNumberPrecision(3) << ptb["northing"].toDouble() << "," << Qt::endl;
+
+                w << qSetRealNumberPrecision(3) << tk["nudgeDistance"].toDouble() << Qt::endl;
+                w << tk["mode"].toInt() << Qt::endl;
+                w << (tk["isVisible"].toBool() ? "True" : "False") << Qt::endl;
+
+                QJsonArray curvePts = tk["curvePts"].toArray();
+                w << curvePts.size() << Qt::endl;
+                for (const auto &cpv : curvePts) {
+                    QJsonArray cp = cpv.toArray();
+                    if (cp.size() < 2) continue;
+                    double easting, northing;
+                    toUTM(cp[0].toDouble(), cp[1].toDouble(), easting, northing);
+                    double heading = (cp.size() > 2) ? cp[2].toDouble() : 0;
+                    w << qSetRealNumberPrecision(3) << easting << ","
+                      << qSetRealNumberPrecision(3) << northing << ","
+                      << qSetRealNumberPrecision(3) << heading << Qt::endl;
+                }
+            }
+            trFile.close();
+        }
+    }
+
+    // ===== Contour.txt =====
+    QJsonArray contour = root["contour"].toArray();
+    if (!contour.isEmpty()) {
+        QFile coFile(dir + "/Contour.txt");
+        if (coFile.open(QIODevice::WriteOnly)) {
+            QTextStream w(&coFile);
+            w.setLocale(QLocale::C);
+            w.setRealNumberNotation(QTextStream::FixedNotation);
+            w << "$Contour" << Qt::endl;
+            for (const auto &sv : contour) {
+                QJsonObject strip = sv.toObject();
+                QJsonArray pts = strip["points"].toArray();
+                w << pts.size() << Qt::endl;
+                for (const auto &ptv : pts) {
+                    QJsonArray pt = ptv.toArray();
+                    if (pt.size() < 2) continue;
+                    double easting, northing;
+                    toUTM(pt[0].toDouble(), pt[1].toDouble(), easting, northing);
+                    double heading = (pt.size() > 2) ? pt[2].toDouble() : 0;
+                    w << qSetRealNumberPrecision(3) << easting << ","
+                      << qSetRealNumberPrecision(3) << northing << ","
+                      << qSetRealNumberPrecision(5) << heading << Qt::endl;
+                }
+            }
+            coFile.close();
+        }
+    }
+
+    // ===== Headland.txt =====
+    QJsonArray headland = root["headland"].toArray();
+    if (!headland.isEmpty()) {
+        QFile hdFile(dir + "/Headland.txt");
+        if (hdFile.open(QIODevice::WriteOnly)) {
+            QTextStream w(&hdFile);
+            w.setLocale(QLocale::C);
+            w.setRealNumberNotation(QTextStream::FixedNotation);
+            w << "$Headland" << Qt::endl;
+            for (const auto &pv : headland) {
+                QJsonObject poly = pv.toObject();
+                QJsonArray pts = poly["points"].toArray();
+                w << pts.size() << Qt::endl;
+                for (const auto &ptv : pts) {
+                    QJsonArray pt = ptv.toArray();
+                    if (pt.size() < 2) continue;
+                    double easting, northing;
+                    toUTM(pt[0].toDouble(), pt[1].toDouble(), easting, northing);
+                    double heading = (pt.size() > 2) ? pt[2].toDouble() : 0;
+                    w << qSetRealNumberPrecision(3) << easting << ","
+                      << qSetRealNumberPrecision(3) << northing << ","
+                      << qSetRealNumberPrecision(5) << heading << Qt::endl;
+                }
+            }
+            hdFile.close();
+        }
+    }
+
+    // ===== HeadLines.txt =====
+    QJsonArray headLines = root["headLines"].toArray();
+    if (!headLines.isEmpty()) {
+        QFile hlFile(dir + "/HeadLines.txt");
+        if (hlFile.open(QIODevice::WriteOnly)) {
+            QTextStream w(&hlFile);
+            w.setLocale(QLocale::C);
+            w.setRealNumberNotation(QTextStream::FixedNotation);
+            w << "$HeadLines" << Qt::endl;
+            for (const auto &hv : headLines) {
+                QJsonObject hl = hv.toObject();
+                w << hl["name"].toString() << Qt::endl;
+                w << qSetRealNumberPrecision(3) << hl["moveDistance"].toDouble() << Qt::endl;
+                w << hl["mode"].toInt() << Qt::endl;
+                w << hl["aPoint"].toInt() << Qt::endl;
+                QJsonArray pts = hl["points"].toArray();
+                w << pts.size() << Qt::endl;
+                for (const auto &ptv : pts) {
+                    QJsonArray pt = ptv.toArray();
+                    if (pt.size() < 2) continue;
+                    double easting, northing;
+                    toUTM(pt[0].toDouble(), pt[1].toDouble(), easting, northing);
+                    double heading = (pt.size() > 2) ? pt[2].toDouble() : 0;
+                    w << qSetRealNumberPrecision(3) << easting << ","
+                      << qSetRealNumberPrecision(3) << northing << ","
+                      << qSetRealNumberPrecision(5) << heading << Qt::endl;
+                }
+            }
+            hlFile.close();
+        }
+    }
+
+    // ===== Sections.txt =====
+    QJsonObject sections = root["sections"].toObject();
+    QJsonArray sectionsArr = sections["sections"].toArray();
+    if (!sectionsArr.isEmpty()) {
+        QFile seFile(dir + "/Sections.txt");
+        if (seFile.open(QIODevice::WriteOnly)) {
+            QTextStream w(&seFile);
+            w.setLocale(QLocale::C);
+            w.setRealNumberNotation(QTextStream::FixedNotation);
+            for (const auto &sv : sectionsArr) {
+                QJsonArray section = sv.toArray();
+                w << section.size() << Qt::endl;
+                for (const auto &tv : section) {
+                    QJsonArray tri = tv.toArray();
+                    if (tri.size() < 3) continue;
+                    w << qSetRealNumberPrecision(3) << tri[0].toDouble() << ","
+                      << qSetRealNumberPrecision(3) << tri[1].toDouble() << ","
+                      << qSetRealNumberPrecision(3) << tri[2].toDouble() << Qt::endl;
+                }
+            }
+            seFile.close();
+        }
+    }
+
+    // ===== Tram.txt =====
+    QJsonObject tram = root["tram"].toObject();
+    QJsonArray tramOuter = tram["outer"].toArray();
+    QJsonArray tramInner = tram["inner"].toArray();
+    QJsonArray tramLines = tram["lines"].toArray();
+    if (!tramOuter.isEmpty() || !tramInner.isEmpty()) {
+        QFile tmFile(dir + "/Tram.txt");
+        if (tmFile.open(QIODevice::WriteOnly)) {
+            QTextStream w(&tmFile);
+            w.setLocale(QLocale::C);
+            w.setRealNumberNotation(QTextStream::FixedNotation);
+            w << "$Tram" << Qt::endl;
+            w << tramOuter.size() << Qt::endl;
+            for (const auto &ptv : tramOuter) {
+                QJsonArray pt = ptv.toArray();
+                if (pt.size() < 2) continue;
+                double easting, northing;
+                toUTM(pt[0].toDouble(), pt[1].toDouble(), easting, northing);
+                w << qSetRealNumberPrecision(3) << easting << ","
+                  << qSetRealNumberPrecision(3) << northing << Qt::endl;
+            }
+            w << tramInner.size() << Qt::endl;
+            for (const auto &ptv : tramInner) {
+                QJsonArray pt = ptv.toArray();
+                if (pt.size() < 2) continue;
+                double easting, northing;
+                toUTM(pt[0].toDouble(), pt[1].toDouble(), easting, northing);
+                w << qSetRealNumberPrecision(3) << easting << ","
+                  << qSetRealNumberPrecision(3) << northing << Qt::endl;
+            }
+            w << tramLines.size() << Qt::endl;
+            for (const auto &lv : tramLines) {
+                QJsonArray line = lv.toArray();
+                w << line.size() << Qt::endl;
+                for (const auto &ptv : line) {
+                    QJsonArray pt = ptv.toArray();
+                    if (pt.size() < 2) continue;
+                    double easting, northing;
+                    toUTM(pt[0].toDouble(), pt[1].toDouble(), easting, northing);
+                    w << qSetRealNumberPrecision(3) << easting << ","
+                      << qSetRealNumberPrecision(3) << northing << Qt::endl;
+                }
+            }
+            tmFile.close();
+        }
+    }
+
+    // ===== RecPath.txt and .rec files =====
+    QJsonObject recPath = root["recPath"].toObject();
+    QJsonArray recPts = recPath["points"].toArray();
+    if (!recPts.isEmpty()) {
+        auto writeRecFile = [&](const QString &filename, const QJsonArray &pts) {
+            QFile rf(dir + "/" + filename);
+            if (!rf.open(QIODevice::WriteOnly)) return;
+            QTextStream w(&rf);
+            w.setLocale(QLocale::C);
+            w.setRealNumberNotation(QTextStream::FixedNotation);
+            w << "$RecPath" << Qt::endl;
+            w << pts.size() << Qt::endl;
+            for (const auto &ptv : pts) {
+                QJsonArray pt = ptv.toArray();
+                if (pt.size() < 5) continue;
+                double easting, northing;
+                toUTM(pt[0].toDouble(), pt[1].toDouble(), easting, northing);
+                w << qSetRealNumberPrecision(3) << easting << ","
+                  << qSetRealNumberPrecision(3) << northing << ","
+                  << qSetRealNumberPrecision(5) << pt[2].toDouble() << ","
+                  << qSetRealNumberPrecision(2) << pt[3].toDouble() << ","
+                  << (pt[4].toBool() ? "True" : "False") << Qt::endl;
+            }
+            rf.close();
+        };
+        writeRecFile("RecPath.txt", recPts);
+    }
+
+    QJsonObject recFiles = root["recFiles"].toObject();
+    for (auto it = recFiles.begin(); it != recFiles.end(); ++it) {
+        QJsonObject rec = it.value().toObject();
+        QJsonArray pts = rec["points"].toArray();
+        if (!pts.isEmpty()) {
+            // Need writeRecFile from above; it's in the same scope so it's fine
+            auto writeRecFile2 = [&](const QString &filename, const QJsonArray &pts) {
+                QFile rf(dir + "/" + filename);
+                if (!rf.open(QIODevice::WriteOnly)) return;
+                QTextStream w(&rf);
+                w.setLocale(QLocale::C);
+                w.setRealNumberNotation(QTextStream::FixedNotation);
+                w << "$RecPath" << Qt::endl;
+                w << pts.size() << Qt::endl;
+                for (const auto &ptv : pts) {
+                    QJsonArray pt = ptv.toArray();
+                    if (pt.size() < 5) continue;
+                    double easting, northing;
+                    toUTM(pt[0].toDouble(), pt[1].toDouble(), easting, northing);
+                    w << qSetRealNumberPrecision(3) << easting << ","
+                      << qSetRealNumberPrecision(3) << northing << ","
+                      << qSetRealNumberPrecision(5) << pt[2].toDouble() << ","
+                      << qSetRealNumberPrecision(2) << pt[3].toDouble() << ","
+                      << (pt[4].toBool() ? "True" : "False") << Qt::endl;
+                }
+                rf.close();
+            };
+            writeRecFile2(it.key(), pts);
+        }
+    }
+
+    // ===== Elevation.txt =====
+    QJsonObject elevation = root["elevation"].toObject();
+    QJsonArray elevRows = elevation["rows"].toArray();
+    if (!elevRows.isEmpty()) {
+        QFile elFile(dir + "/Elevation.txt");
+        if (elFile.open(QIODevice::WriteOnly)) {
+            QTextStream w(&elFile);
+            w.setLocale(QLocale::C);
+            w.setRealNumberNotation(QTextStream::FixedNotation);
+            QJsonObject fieldInfo = root["field"].toObject();
+            w << fieldInfo["date"].toString() << Qt::endl;
+            w << "$FieldDir" << Qt::endl;
+            w << fieldName << Qt::endl;
+            w << "$Offsets" << Qt::endl;
+            w << "0,0" << Qt::endl;
+            w << "Convergence" << Qt::endl;
+            w << "0" << Qt::endl;
+            w << "$StartFix" << Qt::endl;
+            QJsonObject fix = fieldInfo["startFix"].toObject();
+            w << qSetRealNumberPrecision(7) << fix["lat"].toDouble() << ","
+              << fix["lon"].toDouble() << Qt::endl;
+            w << "Latitude,Longitude,Elevation,Quality,Easting,Northing,Heading,Roll" << Qt::endl;
+            for (const auto &rv : elevRows) {
+                QJsonArray row = rv.toArray();
+                if (row.size() < 6) continue;
+                w << qSetRealNumberPrecision(2) << row[0].toDouble() << ","
+                  << qSetRealNumberPrecision(2) << row[1].toDouble() << ","
+                  << qSetRealNumberPrecision(2) << row[2].toDouble() << ","
+                  << row[3].toInt() << ","
+                  << qSetRealNumberPrecision(3) << row[4].toDouble() << ","
+                  << qSetRealNumberPrecision(3) << row[5].toDouble() << ","
+                  << qSetRealNumberPrecision(5) << ((row.size() > 6) ? row[6].toDouble() : 0.0) << ","
+                  << qSetRealNumberPrecision(5) << ((row.size() > 7) ? row[7].toDouble() : 0.0) << Qt::endl;
+            }
+            elFile.close();
+        }
+    }
+
+    // Update field list
+    field_update_list();
+
+    return true;
 }

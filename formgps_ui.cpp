@@ -258,6 +258,7 @@ void FormGPS::on_qml_created(QObject *object, const QUrl &url)
     connect(FieldInterface::instance(), &FieldInterface::openField, this, &FormGPS::field_open);
     connect(FieldInterface::instance(), &FieldInterface::newFieldFrom, this, &FormGPS::field_new_from);
     connect(FieldInterface::instance(), &FieldInterface::newFieldFromKML, this, &FormGPS::field_new_from_KML);
+    connect(FieldInterface::instance(), &FieldInterface::newFieldFromServer, this, &FormGPS::field_new_from_server);
     connect(FieldInterface::instance(), &FieldInterface::closeField, this, &FormGPS::field_close);
     connect(FieldInterface::instance(), &FieldInterface::deleteField, this, &FormGPS::field_delete);
     //connect(FieldInterface::instance(), &FieldInterface::exportFieldZip, this, &FormGPS::field_export_zip);
@@ -410,6 +411,11 @@ void FormGPS::fieldNewFromKML(const QString& fieldName, const QString& kmlPath) 
     // Modern implementation - same logic as field_new_from_KML(QString,QString)
     QDEBUG << fieldName << " " << kmlPath;
     field_new_from_KML(fieldName, kmlPath);
+}
+
+void FormGPS::fieldNewFromServer(const QString& fieldName, const QString& jsonData) {
+    QDEBUG << "Importing field from server:" << fieldName;
+    field_new_from_server(fieldName, jsonData);
 }
 
 void FormGPS::pathNew(const QString& pathName) {

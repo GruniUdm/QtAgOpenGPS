@@ -6,10 +6,10 @@
 #include "settingsmanager_macros.h"
 
 // Generated Q_PROPERTY declarations with Qt6 bindable support
-// Total properties: 398
+// Total properties: 401
 
 
-// QString Properties (50 properties) - DECLARATIONS ONLY
+// QString Properties (52 properties) - DECLARATIONS ONLY
 SETTINGS_PROPERTY_STRING_DECLARATIONS(menu_language, setMenu_language)
 SETTINGS_PROPERTY_STRING_DECLARATIONS(brand_HBrand, setBrand_HBrand)
 SETTINGS_PROPERTY_STRING_DECLARATIONS(brand_TBrand, setBrand_TBrand)
@@ -60,8 +60,10 @@ SETTINGS_PROPERTY_STRING_DECLARATIONS(rate_productName0, setRate_productName0)
 SETTINGS_PROPERTY_STRING_DECLARATIONS(rate_productName1, setRate_productName1)
 SETTINGS_PROPERTY_STRING_DECLARATIONS(rate_productName2, setRate_productName2)
 SETTINGS_PROPERTY_STRING_DECLARATIONS(rate_productName3, setRate_productName3)
+SETTINGS_PROPERTY_STRING_DECLARATIONS(serverImport_serverUrl, setServerImport_serverUrl)
+SETTINGS_PROPERTY_STRING_DECLARATIONS(serverImport_password, setServerImport_password)
 
-// bool Properties (133 properties) - DECLARATIONS ONLY
+// bool Properties (134 properties) - DECLARATIONS ONLY
 SETTINGS_PROPERTY_DECLARATIONS(bool, feature_isOffsetFixOn, setFeature_isOffsetFixOn)
 SETTINGS_PROPERTY_DECLARATIONS(bool, ardMac_isDanFoss, setArdMac_isDanFoss)
 SETTINGS_PROPERTY_DECLARATIONS(bool, ardMac_isHydEnabled, setArdMac_isHydEnabled)
@@ -195,6 +197,7 @@ SETTINGS_PROPERTY_DECLARATIONS(bool, mod_isMachineConnected, setMod_isMachineCon
 SETTINGS_PROPERTY_DECLARATIONS(bool, udp_isSendNMEAToUDP, setUdp_isSendNMEAToUDP)
 SETTINGS_PROPERTY_DECLARATIONS(bool, menu_isKeyboardOn, setMenu_isKeyboardOn)
 SETTINGS_PROPERTY_DECLARATIONS(bool, display_isPolygons, setDisplay_isPolygons)
+SETTINGS_PROPERTY_DECLARATIONS(bool, serverImport_autoLogin, setServerImport_autoLogin)
 
 // double Properties (104 properties) - DECLARATIONS ONLY
 SETTINGS_PROPERTY_DECLARATIONS(double, ab_lineLength, setAb_lineLength)

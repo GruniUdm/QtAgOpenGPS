@@ -1832,7 +1832,8 @@ void FormGPS::FileCreateField()
     writer << "0" << Qt::endl;
 
     writer << "StartFix" << Qt::endl;
-    writer << pn.latitude << "," << pn.longitude << Qt::endl;
+    writer << qSetRealNumberPrecision(9) << pn.latStart() << ","
+           << pn.lonStart() << Qt::endl;
     // Phase 6.3.1: Use PropertyWrapper for safe QObject access
     pn.SetLocalMetersPerDegree();
 

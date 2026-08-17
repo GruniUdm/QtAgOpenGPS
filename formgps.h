@@ -532,7 +532,11 @@ public:
     Q_INVOKABLE void fieldNew(const QString& fieldName);
     Q_INVOKABLE void fieldNewFrom(const QString& fieldName, const QString& sourceField, int fieldType);
     Q_INVOKABLE void fieldNewFromKML(const QString& fieldName, const QString& kmlPath);
+    Q_INVOKABLE void fieldNewFromServer(const QString& fieldName, const QString& jsonData);
     Q_INVOKABLE void fieldDelete(const QString& fieldName);
+    Q_INVOKABLE QString getFieldBoundaryJson(const QString& fieldName);
+    Q_INVOKABLE QString getFieldFullJson(const QString& fieldName);
+    Q_INVOKABLE bool importFieldFromJson(const QString &fieldName, const QString &jsonData);
 
     Q_INVOKABLE QString getCurrentFieldDirectory() const { return currentFieldDirectory; }
 
@@ -679,6 +683,8 @@ public slots:
     void field_new(QString field_name);
     void field_new_from(QString existing, QString field_name, int flags);
     void field_new_from_KML(QString field_name, QString file_name);
+    void field_new_from_server(QString field_name, QString json_data);
+    void LoadGeoJsonBoundary(const QJsonArray &points);
     void field_delete(QString field_name);
     void field_saveas(QString field_name);
     void field_load_json(QString field_name);

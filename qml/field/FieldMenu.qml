@@ -61,6 +61,26 @@ Drawer {
                 onClicked: fieldFromKML.visible = true
             }
             IconButtonTextBeside{
+                objectName: "btnFieldFromServer"
+                isChecked: false
+                text: qsTr("From Server")
+                icon.source: prefix + "/images/AgShare.png"
+                onClicked: {
+                    fieldMenu.visible = false
+                    fieldFromServer.show()
+                }
+            }
+            IconButtonTextBeside{
+                objectName: "btnFieldSendToServer"
+                isChecked: false
+                text: qsTr("Send to Server")
+                icon.source: prefix + "/images/AgShare.png"
+                onClicked: {
+                    fieldMenu.visible = false
+                    fieldSendToServer.show()
+                }
+            }
+            IconButtonTextBeside{
                 objectName: "btnFieldFromExisting"
                 isChecked: false
                 text: qsTr("From Existing")

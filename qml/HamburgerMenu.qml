@@ -183,6 +183,15 @@ Drawer{
                 visible: false//todo
             }
             Comp.IconButtonTextBeside{
+                text: qsTr("Server Settings")
+                visible: true
+                icon.source: prefix + "/images/AgShare.png"
+                onClicked: {
+                    hamburgerMenuRoot.visible = false
+                    serverSettings.show()
+                }
+            }
+            Comp.IconButtonTextBeside{
                 text: qsTr("HotKeys")
                 visible: true
                 icon.source: prefix + "/images/hotkey.png"

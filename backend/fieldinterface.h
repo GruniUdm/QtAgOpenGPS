@@ -46,6 +46,7 @@ signals:
     void openField(QString field_name);
     void newFieldFrom(QString existing_field, QString new_field, int flags);
     void newFieldFromKML(QString field_name, QString file_name);
+    void newFieldFromServer(QString field_name, QString json_data);
     void closeField();
     void deleteField(QString field_name);
 
