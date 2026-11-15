@@ -33,6 +33,9 @@ private:
     TextNode *m_aRefFlag = nullptr;
     TextNode *m_bRefFlag = nullptr;
     DotsNode *m_refDotsNode = nullptr;
+    TextNode *m_newAFlag = nullptr;
+    TextNode *m_newBFlag = nullptr;
+    DotsNode *m_newDotsNode = nullptr;
 
     QSGGeometryNode *m_shadowOutlineNode = nullptr;
     QSGGeometryNode *m_shadowFillNode = nullptr;
@@ -50,6 +53,7 @@ private:
     QVector<QSGGeometryNode*> m_stripPointsSparseLineNodes;  // Thin line strips (chunked)
     DotsNode *m_contourCurrentPointNode = nullptr;    // Current position on strip
     DotsNode *m_contourGoalPointNode = nullptr;       // Goal point
+    DotsNode *m_trackGoalPointNode = nullptr;         // AB/Curve goal point
     int m_lastContourLineCount = 0;
     int m_lastStripPointsNearbyCount = 0;
     int m_lastStripChunks = 0;

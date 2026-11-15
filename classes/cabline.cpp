@@ -317,203 +317,9 @@ void CABLine::GetCurrentABLine(Vec3 pivot, Vec3 steer,
     //mf.setAngVel = 0.277777 * mf.avgSpeed * (Math.Tan(glm::toRadians(steerAngleAB))) / mf.CVehicle::instance()->wheelbase;
     //mf.setAngVel = glm::toDegrees(mf.setAngVel);
 }
-void CABLine::DrawABLineNew(QOpenGLFunctions *gl, const QMatrix4x4 &mvp)
-{
-    GLHelperOneColor gldraw;
-    QColor color;
-    double lineWidth = SettingsManager::instance()->display_lineWidth();
-    gl->glLineWidth(lineWidth);
-    gldraw.append(QVector3D(desLineEndA.easting, desLineEndA.northing, 0.0));
-    gldraw.append(QVector3D(desLineEndB.easting, desLineEndB.northing, 0.0));
-    gldraw.draw(gl, mvp, QColor::fromRgbF(0.95f, 0.70f, 0.50f), GL_LINES, lineWidth);
-    gl->glLineWidth(1);
-    color.setRgbF(0.2f, 0.950f, 0.20f);
-    drawText3D(gl,mvp, desPtA.easting, desPtA.northing, "&A", 1.0, true, color);
-    if (isDesPtBSet)
-        drawText3D(gl,mvp, desPtB.easting, desPtB.northing, "&B", 1.0, true, color);
-}
-
-void CABLine::DrawABLines(QOpenGLFunctions *gl, const QMatrix4x4 &mvp,
-                          bool isFontOn,
-                          bool isRateMapOn,
-                          double camSetDistance,
-                          const CTrk &track,
-                          CYouTurn &yt)
-{
-    double tool_toolWidth = SettingsManager::instance()->vehicle_toolWidth();
-    double tool_toolOverlap = SettingsManager::instance()->vehicle_toolOverlap();
-    double tool_toolOffset = SettingsManager::instance()->vehicle_toolOffset();
-    bool isStanleyUsed = SettingsManager::instance()->vehicle_isStanleyUsed();
-    bool isSideGuideLines = SettingsManager::instance()->menu_isSideGuideLines();
-    double lineWidth = SettingsManager::instance()->display_lineWidth();
-    widthMinusOverlap = tool_toolWidth - tool_toolOverlap;
-
-    GLHelperOneColor gldraw;
-    GLHelperColors gldraw1;
-    ColorVertex cv;
-    QColor color;
-
-    //Draw AB Points
-    cv.color = QVector4D(0.95f, 0.0f, 0.0f, 1.0);
-    cv.vertex = QVector3D(track.ptB.easting, track.ptB.northing, 0.0);
-    gldraw1.append(cv);
-    cv.color = QVector4D(0.0f, 0.90f, 0.95f, 1.0);
-    cv.vertex = QVector3D(track.ptA.easting, track.ptA.northing, 0.0);
-    gldraw1.append(cv);
-    //cv.color = QVector4D(0.00990f, 0.990f, 0.095f,1.0);
-    //cv.vertex = QVector3D(bnd.iE, bnd.iN, 0.0);
-    //gldraw1.append(cv);
-    gldraw1.draw(gl,mvp,GL_POINTS,8.0f);
-
-    if (isFontOn && !isMakingABLine)
-    {
-        color.setRgbF(0.00990f, 0.990f, 0.095f);
-        drawText3D(gl,mvp, track.ptA.easting, track.ptA.northing, "&A", 1.0, true, color);
-        drawText3D(gl,mvp, track.ptB.easting, track.ptB.northing, "&B", 1.0, true, color);
-    }
-
-    //Draw reference AB line
-    color.setRgbF(0.930f, 0.2f, 0.2f);
-    gldraw.clear();
-    gldraw.append(QVector3D(track.endPtA.easting, track.endPtA.northing, 0));
-    gldraw.append(QVector3D(track.endPtB.easting, track.endPtB.northing, 0));
-
-    //TODO: figure out a way to make the line dashed
-    gl->glLineWidth(lineWidth);
-    gldraw.draw(gl, mvp, color, GL_LINES, 4.0f);
-    gl->glLineWidth(1);
-
-    if (!isRateMapOn)
-    {
-        double sinHR = sin(abHeading + glm::PIBy2) * (widthMinusOverlap * 0.5 + shadowOffset);
-        double cosHR = cos(abHeading + glm::PIBy2) * (widthMinusOverlap * 0.5 + shadowOffset);
-        double sinHL = sin(abHeading + glm::PIBy2) * (widthMinusOverlap * 0.5 - shadowOffset);
-        double cosHL = cos(abHeading + glm::PIBy2) * (widthMinusOverlap * 0.5 - shadowOffset);
-
-        //shadow
-        color.setRgbF(0.5, 0.5, 0.5, 0.3);
-
-        gldraw.clear();
-        gldraw.append(QVector3D(currentLinePtA.easting - sinHL, currentLinePtA.northing - cosHL, 0));
-        gldraw.append(QVector3D(currentLinePtA.easting + sinHR, currentLinePtA.northing + cosHR, 0));
-        gldraw.append(QVector3D(currentLinePtB.easting + sinHR, currentLinePtB.northing + cosHR, 0));
-        gldraw.append(QVector3D(currentLinePtB.easting - sinHL, currentLinePtB.northing - cosHR, 0));
-
-        gldraw.draw(gl,mvp,color,GL_TRIANGLE_FAN,lineWidth);
-
-        //shadow lines
-        color.setRgbF(0.55, 0.55, 0.55, 0.3);
-        gldraw.clear();
-        gldraw.append(QVector3D(currentLinePtA.easting - sinHL, currentLinePtA.northing - cosHL, 0));
-        gldraw.append(QVector3D(currentLinePtA.easting + sinHR, currentLinePtA.northing + cosHR, 0));
-        gldraw.append(QVector3D(currentLinePtB.easting + sinHR, currentLinePtB.northing + cosHR, 0));
-        gldraw.append(QVector3D(currentLinePtB.easting - sinHL, currentLinePtB.northing - cosHR, 0));
-
-        gldraw.draw(gl,mvp,color,GL_LINE_LOOP,1.0f);
-
-    }
-
-    //draw current AB line
-    color.setRgbF(0.95, 0.2f, 0.950f);
-    gldraw.clear();
-    gl->glLineWidth(lineWidth);
-    gldraw.append(QVector3D(currentLinePtA.easting, currentLinePtA.northing, 0));
-    gldraw.append(QVector3D(currentLinePtB.easting, currentLinePtB.northing, 0));
-    gldraw.draw(gl,mvp,color,GL_LINES,lineWidth);
-    gl->glLineWidth(1);
-
-    if (isSideGuideLines && camSetDistance > tool_toolWidth * -120)
-    {
-        //get the tool offset and width
-        double toolOffset = tool_toolOffset * 2;
-        double toolWidth = tool_toolWidth - tool_toolOverlap;
-        double cosHeading = cos(-abHeading);
-        double sinHeading = sin(-abHeading);
-
-        color.setRgbF(0.756f, 0.7650f, 0.7650f);
-        gldraw.clear();
-
-        /*
-                for (double i = -2.5; i < 3; i++)
-                {
-                    GL.Vertex3((cosHeading * ((mf.tool.toolWidth - mf.tool.toolOverlap) * (howManyPathsAway + i))) + refPoint1.easting, (sinHeading * ((mf.tool.toolWidth - mf.tool.toolOverlap) * (howManyPathsAway + i))) + refPoint1.northing, 0);
-                    GL.Vertex3((cosHeading * ((mf.tool.toolWidth - mf.tool.toolOverlap) * (howManyPathsAway + i))) + refPoint2.easting, (sinHeading * ((mf.tool.toolWidth - mf.tool.toolOverlap) * (howManyPathsAway + i))) + refPoint2.northing, 0);
-                }
-                */
-
-        if (isHeadingSameWay)
-        {
-            gldraw.append(QVector3D((cosHeading * (toolWidth + toolOffset)) + currentLinePtA.easting, (sinHeading * (toolWidth + toolOffset)) + currentLinePtA.northing, 0));
-            gldraw.append(QVector3D((cosHeading * (toolWidth + toolOffset)) + currentLinePtB.easting, (sinHeading * (toolWidth + toolOffset)) + currentLinePtB.northing, 0));
-            gldraw.append(QVector3D((cosHeading * (-toolWidth + toolOffset)) + currentLinePtA.easting, (sinHeading * (-toolWidth + toolOffset)) + currentLinePtA.northing, 0));
-            gldraw.append(QVector3D((cosHeading * (-toolWidth + toolOffset)) + currentLinePtB.easting, (sinHeading * (-toolWidth + toolOffset)) + currentLinePtB.northing, 0));
-
-            toolWidth *= 2;
-            gldraw.append(QVector3D((cosHeading * toolWidth) + currentLinePtA.easting, (sinHeading * toolWidth) + currentLinePtA.northing, 0));
-            gldraw.append(QVector3D((cosHeading * toolWidth) + currentLinePtB.easting, (sinHeading * toolWidth) + currentLinePtB.northing, 0));
-            gldraw.append(QVector3D((cosHeading * (-toolWidth)) + currentLinePtA.easting, (sinHeading * (-toolWidth)) + currentLinePtA.northing, 0));
-            gldraw.append(QVector3D((cosHeading * (-toolWidth)) + currentLinePtB.easting, (sinHeading * (-toolWidth)) + currentLinePtB.northing, 0));
-        }
-
-        else
-        {
-            gldraw.append(QVector3D((cosHeading * (toolWidth - toolOffset)) + currentLinePtA.easting, (sinHeading * (toolWidth - toolOffset)) + currentLinePtA.northing, 0));
-            gldraw.append(QVector3D((cosHeading * (toolWidth - toolOffset)) + currentLinePtB.easting, (sinHeading * (toolWidth - toolOffset)) + currentLinePtB.northing, 0));
-            gldraw.append(QVector3D((cosHeading * (-toolWidth - toolOffset)) + currentLinePtA.easting, (sinHeading * (-toolWidth - toolOffset)) + currentLinePtA.northing, 0));
-            gldraw.append(QVector3D((cosHeading * (-toolWidth - toolOffset)) + currentLinePtB.easting, (sinHeading * (-toolWidth - toolOffset)) + currentLinePtB.northing, 0));
-
-            toolWidth *= 2;
-            gldraw.append(QVector3D((cosHeading * toolWidth) + currentLinePtA.easting, (sinHeading * toolWidth) + currentLinePtA.northing, 0));
-            gldraw.append(QVector3D((cosHeading * toolWidth) + currentLinePtB.easting, (sinHeading * toolWidth) + currentLinePtB.northing, 0));
-            gldraw.append(QVector3D((cosHeading * (-toolWidth)) + currentLinePtA.easting, (sinHeading * (-toolWidth)) + currentLinePtA.northing, 0));
-            gldraw.append(QVector3D((cosHeading * (-toolWidth)) + currentLinePtB.easting, (sinHeading * (-toolWidth)) + currentLinePtB.northing, 0));
-        }
-        gl->glLineWidth(lineWidth);
-        gldraw.draw(gl,mvp,color,GL_LINES,lineWidth);
-        gl->glLineWidth(1);
-    }
-
-    if (!isStanleyUsed && camSetDistance > -200)
-    {
-        //Draw lookahead Point
-        gldraw.clear();
-        color.setRgbF(1.0f, 1.0f, 0.0f);
-        gldraw.append(QVector3D(goalPointAB.easting, goalPointAB.northing, 0.0));
-        gldraw.append(QVector3D(Backend::instance()->gyd().rEastSteer, Backend::instance()->gyd().rNorthSteer, 0.0));
-        gldraw.append(QVector3D(Backend::instance()->gyd().rEastPivot, Backend::instance()->gyd().rNorthPivot, 0.0));
-        gldraw.draw(gl,mvp,color,GL_POINTS,8.0f);
-
-        if (ppRadiusAB < 50 && ppRadiusAB > -50)
-        {
-            const int numSegments = 200;
-            double theta = glm::twoPI / numSegments;
-            double c = cos(theta);//precalculate the sine and cosine
-            double s = sin(theta);
-            //double x = ppRadiusAB;//we start at angle = 0
-            double x = 0;//we start at angle = 0
-            double y = 0;
-
-            gldraw.clear();
-            color.setRgbF(0.53f, 0.530f, 0.950f);
-            for (int ii = 0; ii < numSegments - 15; ii++)
-            {
-                //glVertex2f(x + cx, y + cy);//output vertex
-                gldraw.append(QVector3D(x + radiusPointAB.easting, y + radiusPointAB.northing, 0));//output vertex
-                double t = x;//apply the rotation matrix
-                x = (c * x) - (s * y);
-                y = (s * t) + (c * y);
-            }
-            gldraw.draw(gl,mvp,color,GL_LINES,2.0f);
-        }
-    }
-
-    yt.DrawYouTurn(gl,mvp);
-}
-
 void CABLine::BuildTram(const CTrk &track, CBoundary &bnd, CTram &tram)
 {
     double tramWidth = SettingsManager::instance()->tram_width();
-    double tool_halfWidth = (SettingsManager::instance()->vehicle_toolWidth() - SettingsManager::instance()->vehicle_toolOverlap()) / 2.0;
     double halfWheelTrack = SettingsManager::instance()->vehicle_trackWidth() * 0.5;
     int tram_passes = SettingsManager::instance()->tram_passes();
 
@@ -530,7 +336,9 @@ void CABLine::BuildTram(const CTrk &track, CBoundary &bnd, CTram &tram)
     tram.tramList.clear();
     tram.tramArr->clear();
 
-    if (tram.generateMode == 2) return;
+    if (tram.generateMode == 2) {
+        return;
+    }
 
     QVector<Vec2> tramRef;
 
@@ -538,16 +346,28 @@ void CABLine::BuildTram(const CTrk &track, CBoundary &bnd, CTram &tram)
 
     abHeading = track.heading;
 
+    // endPtA / endPtB are only filled in by BuildCurrentABLineList(), i.e. by
+    // the guidance loop, and they are not persisted in the track file.  Right
+    // after loading a field they are still (0,0), which makes len == 0,
+    // tramRef empty and every generated tram line come out with zero points -
+    // only the boundary rings survive.  Recompute them from the stored A/B
+    // points, the same way FormTram.cs btnSwapAB_Click() does.  Done on local
+    // copies: the incoming CTrk is const.
+    const Vec2 endPtA(track.ptA.easting - (sin(abHeading) * abLength),
+                      track.ptA.northing - (cos(abHeading) * abLength));
+    const Vec2 endPtB(track.ptB.easting + (sin(abHeading) * abLength),
+                      track.ptB.northing + (cos(abHeading) * abLength));
+
     double hsin = sin(abHeading);
     double hcos = cos(abHeading);
 
-    double len = glm::Distance(track.endPtA, track.endPtB);
+    double len = glm::Distance(endPtA, endPtB);
     //divide up the AB line into segments
     Vec2 P1;
     for (int i = 0; i < (int)len; i += 4)
     {
-        P1.easting = (hsin * i) + track.endPtA.easting;
-        P1.northing = (hcos * i) + track.endPtA.northing;
+        P1.easting = (hsin * i) + endPtA.easting;
+        P1.northing = (hcos * i) + endPtA.northing;
         tramRef.append(P1);
     }
 
@@ -571,12 +391,26 @@ void CABLine::BuildTram(const CTrk &track, CBoundary &bnd, CTram &tram)
 
     double widd = 0;
 
+    // The fence is tested once per generated tram point (passes x ref points),
+    // so compute its bounding box a single time here instead of per point.
+    // CABLine::BuildTram is called synchronously from the tram editor, and the
+    // unguarded version took 150-400 ms on a normal field, which froze the UI.
+    const glm::PolygonBounds fenceBounds =
+        isBndExist ? glm::PolygonBoundsOf(bnd.bndList[0].fenceLineEar)
+                   : glm::PolygonBounds();
+
     for (int i = cntr; i < tram_passes; i++)
     {
         tram.tramArr = QSharedPointer<QVector<Vec2>>(new QVector<Vec2>());
         tram.tramList.append(tram.tramArr);
 
-        widd = (tramWidth * 0.5) - tool_halfWidth - halfWheelTrack;
+        // CABLine.cs: widd = tramWidth * 0.5 - halfWheelTrack; widd += tramWidth * i
+        // The tool half width is deliberately NOT part of the offset - the
+        // original derives the tram track from the tool tram pattern only.  A
+        // - tool_halfWidth term here shifts every line sideways, which puts the
+        // wheel-track indicators (sampled at halfWheelTrack from the tool edge)
+        // off the lines.
+        widd = (tramWidth * 0.5) - halfWheelTrack;
         widd += (tramWidth * i);
 
         for (int j = 0; j < tramRef.count(); j++)
@@ -584,7 +418,7 @@ void CABLine::BuildTram(const CTrk &track, CBoundary &bnd, CTram &tram)
             P1.easting = hsin * widd + tramRef[j].easting;
             P1.northing = (hcos * widd) + tramRef[j].northing;
 
-            if (!isBndExist || glm::IsPointInPolygon(bnd.bndList[0].fenceLineEar,P1))
+            if (!isBndExist || glm::IsPointInPolygon(bnd.bndList[0].fenceLineEar, fenceBounds, P1))
             {
                 tram.tramArr->append(P1);
             }
@@ -596,7 +430,8 @@ void CABLine::BuildTram(const CTrk &track, CBoundary &bnd, CTram &tram)
         tram.tramArr = QSharedPointer<QVector<Vec2>>(new QVector<Vec2>());
         tram.tramList.append(tram.tramArr);
 
-        widd = (tramWidth * 0.5) - tool_halfWidth + halfWheelTrack;
+        // CABLine.cs: widd = tramWidth * 0.5 + halfWheelTrack; widd += tramWidth * i
+        widd = (tramWidth * 0.5) + halfWheelTrack;
         widd += (tramWidth * i);
 
         for (int j = 0; j < tramRef.count(); j++)
@@ -604,7 +439,7 @@ void CABLine::BuildTram(const CTrk &track, CBoundary &bnd, CTram &tram)
             P1.easting = (hsin * widd) + tramRef[j].easting;
             P1.northing = (hcos * widd) + tramRef[j].northing;
 
-            if (!isBndExist || glm::IsPointInPolygon(bnd.bndList[0].fenceLineEar,P1))
+            if (!isBndExist || glm::IsPointInPolygon(bnd.bndList[0].fenceLineEar, fenceBounds, P1))
             {
                 tram.tramArr->append(P1);
             }
@@ -618,4 +453,5 @@ void CABLine::BuildTram(const CTrk &track, CBoundary &bnd, CTram &tram)
     {
         //return;
     }
+
 }

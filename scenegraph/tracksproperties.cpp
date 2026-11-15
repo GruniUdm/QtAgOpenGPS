@@ -8,6 +8,11 @@ TracksProperties::TracksProperties(QObject *parent) : QObject(parent)
     connect(this, &TracksProperties::showRefFlagsChanged, this, &TracksProperties::tracksPropertiesChanged);
     connect(this, &TracksProperties::aRefFlagChanged, this, &TracksProperties::tracksPropertiesChanged);
     connect(this, &TracksProperties::bRefFlagChanged, this, &TracksProperties::tracksPropertiesChanged);
+    connect(this, &TracksProperties::trackGoalPointChanged, this, &TracksProperties::tracksPropertiesChanged);
+    connect(this, &TracksProperties::showNewPtAChanged, this, &TracksProperties::tracksPropertiesChanged);
+    connect(this, &TracksProperties::showNewPtBChanged, this, &TracksProperties::tracksPropertiesChanged);
+    connect(this, &TracksProperties::newPtAChanged, this, &TracksProperties::tracksPropertiesChanged);
+    connect(this, &TracksProperties::newPtBChanged, this, &TracksProperties::tracksPropertiesChanged);
 
     connect(this, &TracksProperties::shadowQuadChanged, this, &TracksProperties::tracksPropertiesChanged);
     connect(this, &TracksProperties::sideGuideLinesChanged, this, &TracksProperties::tracksPropertiesChanged);

@@ -11,6 +11,7 @@ void SettingsManager::initializeFromSettings()
 
     m_menu_language.setValue(m_qsettings->value("menu/language", "en").toString());
     m_feature_isOffsetFixOn.setValue(m_qsettings->value("feature/isOffsetFixOn", false).toBool());
+    m_feature_isKeepOffsetFixOn.setValue(m_qsettings->value("feature/isKeepOffsetFixOn", false).toBool());
     m_ab_lineLength.setValue(m_qsettings->value("ab/lineLength", 1600).toDouble());
     m_ardMac_hydLowerTime.setValue(m_qsettings->value("ardMac/hydLowerTime", 4).toInt());
     m_ardMac_hydRaiseTime.setValue(m_qsettings->value("ardMac/hydRaiseTime", 3).toInt());
@@ -50,7 +51,7 @@ void SettingsManager::initializeFromSettings()
     m_as_modeMultiplierStanley.setValue(m_qsettings->value("as/modeMultiplierStanley", 0.6).toDouble());
     m_as_modeTime.setValue(m_qsettings->value("as/modeTime", 1).toInt());
     m_as_modeXTE.setValue(m_qsettings->value("as/modeXTE", 0.1).toDouble());
-    m_as_numGuideLines.setValue(m_qsettings->value("as/numGuideLines", 10).toInt());
+    m_as_numGuideLines.setValue(m_qsettings->value("as/numGuideLines", 3).toInt());
     m_as_sideHillCompensation.setValue(m_qsettings->value("as/sideHillCompensation", 0).toDouble());
     m_as_snapDistance.setValue(m_qsettings->value("as/snapDistance", 20).toDouble());
     m_as_snapDistanceRef.setValue(m_qsettings->value("as/snapDistanceRef", 5).toDouble());

@@ -16,6 +16,14 @@
 #include "cabline.h"
 #include "ccontour.h"
 #include "tracksproperties.h"
+#include "models/fencelinemodel.h"
+#include "simpleproperty.h"
+#include <QMutex>
+#include <QPoint>
+#include <QColor>
+#include <QVariantList>
+#include <QMatrix4x4>
+#include <QVector3D>
 
 class QOpenGLFunctions;
 class CVehicle;
@@ -60,7 +68,6 @@ public:
 class CTrack : public QAbstractListModel
 {
     Q_OBJECT
-    // QML registration handled manually in main.cpp
        // ===== QML PROPERTIES - Qt 6.8 Unified Rectangle Pattern =====
     Q_PROPERTY(TracksProperties* properties READ properties NOTIFY propertiesChanged)
     Q_PROPERTY(int idx READ idx WRITE setIdx NOTIFY idxChanged BINDABLE bindableIdx)
@@ -75,7 +82,7 @@ class CTrack : public QAbstractListModel
     Q_PROPERTY(int newMode READ newMode WRITE setNewMode NOTIFY newModeChanged BINDABLE bindableNewMode)
     Q_PROPERTY(QString newName READ newName WRITE setNewName NOTIFY newNameChanged BINDABLE bindableNewName)
     Q_PROPERTY(double newHeading READ newHeading WRITE setNewHeading NOTIFY newHeadingChanged BINDABLE bindableNewHeading)
-    Q_PROPERTY(int count READ count WRITE setCount NOTIFY countChanged BINDABLE bindableCount)
+    Q_PROPERTY(int count READ count NOTIFY countChanged)
     Q_PROPERTY(QString currentName READ currentName WRITE setCurrentName NOTIFY currentNameChanged BINDABLE bindableCurrentName)
     Q_PROPERTY(QObject* tracksProperties READ properties CONSTANT)
 
@@ -108,14 +115,6 @@ public:
                           CNMEA &pn);
     void ResetCurveLine();
     void AddPathPoint(Vec3 point);
-    void DrawTrackNew(QOpenGLFunctions *gl, const QMatrix4x4 &mvp);
-    void DrawTrack(QOpenGLFunctions *gl, const QMatrix4x4 &mvp,
-                   bool isFontOn,
-                   bool isRateMapOn,
-                   double camSetDistance,
-                   CYouTurn &yt);
-    void DrawTrackGoalPoint(QOpenGLFunctions *gl, const QMatrix4x4 &mvp);
-    int getHowManyPathsAway();
     int getMode() { if (idx() >=0) return gArr[idx()].mode; else return 0; }
 
     void reloadModel() {
@@ -124,6 +123,7 @@ public:
         beginResetModel();
         endResetModel();
         emit modelChanged(); //not sure if this is necessary
+        emit countChanged(); // count is derived from gArr
     }
 
 
@@ -181,8 +181,6 @@ public:
     void setNewHeading(double new_heading);
     QBindable<double> bindableNewHeading(); // Qt 6.8 FIX: Moved to .cpp
 
-    QString getCurrentName(void);
-
     // Additional property getters/setters/bindables - Qt 6.8 FIX: Moved to .cpp
     int howManyPathsAway() const;
     void setHowManyPathsAway(int value);
@@ -192,9 +190,8 @@ public:
     void setMode(int value);
     QBindable<int> bindableMode();
 
+    // Derived from gArr, never stored - reloadModel() emits countChanged().
     int count() const;
-    void setCount(int value);
-    QBindable<int> bindableCount();
 
     QString currentName() const;
     void setCurrentName(const QString& value);
@@ -204,7 +201,6 @@ public:
 
     Q_INVOKABLE QString getTrackName(int index);
     Q_INVOKABLE bool getTrackVisible(int index);
-    Q_INVOKABLE double getTrackNudge(int index);
 
     // QML model interface
     virtual int rowCount(const QModelIndex &parent = QModelIndex()) const override;
@@ -220,7 +216,33 @@ protected:
 public:
     // Constructor declaration (implementation in .cpp)
     explicit CTrack(QObject* parent = nullptr);
-    
+
+    // ===== QML drawer state (merged from TrackInterface) =====
+    SIMPLE_BINDABLE_PROPERTY(int, sliceCount)
+    SIMPLE_BINDABLE_PROPERTY(bool, curveLine)
+    SIMPLE_BINDABLE_PROPERTY(double, lineDistance)
+    SIMPLE_BINDABLE_PROPERTY(double, zoom)
+    SIMPLE_BINDABLE_PROPERTY(double, sX)
+    SIMPLE_BINDABLE_PROPERTY(double, sY)
+    SIMPLE_BINDABLE_PROPERTY(QPoint, apoint)
+    SIMPLE_BINDABLE_PROPERTY(QPoint, bpoint)
+    SIMPLE_BINDABLE_PROPERTY(bool, showa)
+    SIMPLE_BINDABLE_PROPERTY(bool, showb)
+    SIMPLE_BINDABLE_PROPERTY(QColor, acolor)
+    SIMPLE_BINDABLE_PROPERTY(QColor, bcolor)
+    SIMPLE_BINDABLE_PROPERTY(QPoint, vehiclePoint)
+    SIMPLE_BINDABLE_PROPERTY(QVariantList, sliceLine)
+    SIMPLE_BINDABLE_PROPERTY(int, viewportWidth)
+    SIMPLE_BINDABLE_PROPERTY(int, viewportHeight)
+    SIMPLE_BINDABLE_PROPERTY(QString, trackName)
+    SIMPLE_BINDABLE_PROPERTY(int, trackCount)
+    SIMPLE_BINDABLE_PROPERTY(int, currentTrackIndex)
+    SIMPLE_BINDABLE_PROPERTY(QVariantList, currentTrackLine)
+    SIMPLE_BINDABLE_PROPERTY(QVariantList, refLine)
+    SIMPLE_BINDABLE_PROPERTY(bool, isTrackVisible)
+
+    Q_PROPERTY(FenceLineModel* boundaryLineModel READ boundaryLineModel CONSTANT)
+    FenceLineModel* boundaryLineModel() const { return m_boundaryLineModel; }
 
 signals:
     void propertiesChanged();
@@ -268,14 +290,32 @@ public slots:
     Q_INVOKABLE void moveDown(int index);
     Q_INVOKABLE void setAllVisible(bool visible);
 
+    // Track drawer (AB Draw) methods - replacing TrackInterface signals + FormTrackDrawer slots
+    Q_INVOKABLE void load();
+    Q_INVOKABLE void close();
+    Q_INVOKABLE void updateLines();
+    Q_INVOKABLE void mouseClicked(int mouseX, int mouseY);
+    Q_INVOKABLE void cycleForward();
+    Q_INVOKABLE void cycleBackward();
+    Q_INVOKABLE void deleteTrack();
+    Q_INVOKABLE void cancelTouch();
+    Q_INVOKABLE void createABLine();
+    Q_INVOKABLE void createCurve();
+    Q_INVOKABLE void createBoundaryCurve();
+    Q_INVOKABLE void cancelTrackCreation();
+    Q_INVOKABLE void alength();
+    Q_INVOKABLE void blength();
+    Q_INVOKABLE void ashrink();
+    Q_INVOKABLE void bshrink();
+    Q_INVOKABLE void setTrackVisible(bool visible);
+    Q_INVOKABLE void saveExit();
+
     Q_INVOKABLE void ref_nudge(double dist_m);
     Q_INVOKABLE void nudge_zero();
     Q_INVOKABLE void nudge_center();
     Q_INVOKABLE void nudge(double dist_m);
 
     Q_INVOKABLE void smoothAB(int smPts);
-    Q_INVOKABLE void smoothABSmoothMore();
-    Q_INVOKABLE void smoothABSmoothLess();
     Q_INVOKABLE void smoothABSmoothSave();
     Q_INVOKABLE void smoothABSmoothCancel();
 
@@ -283,7 +323,22 @@ private:
     // Used by QML model interface
     QHash<int, QByteArray> m_roleNames;
     TracksProperties *m_tracksProperties = nullptr;
+    FenceLineModel *m_boundaryLineModel = nullptr;
 
+    // Drawer state (merged from FormTrackDrawer)
+    bool isA = true;
+    int start = 99999;
+    int end = 99999;
+    int bndSelect = 0;
+    QVector<Vec3> sliceArr;
+    bool zoomToggle = false;
+    bool isLinesVisible = true;
+
+    // Drawer helpers (merged from FormTrackDrawer)
+    QVector3D mouseClickToField(int mouseX, int mouseY);
+    void setup_matrices(QMatrix4x4 &modelview, QMatrix4x4 &projection);
+    void updateABPoints();
+    void updateCurrentTrackLine(int idx);
 
     // ===== Qt 6.8 Q_OBJECT_BINDABLE_PROPERTY Private Members =====
     Q_OBJECT_BINDABLE_PROPERTY(CTrack, int, m_idx, &CTrack::idxChanged)
@@ -296,8 +351,31 @@ private:
     Q_OBJECT_BINDABLE_PROPERTY(CTrack, double, m_newHeading, &CTrack::newHeadingChanged)
     Q_OBJECT_BINDABLE_PROPERTY(CTrack, int, m_howManyPathsAway, &CTrack::howManyPathsAwayChanged)
     Q_OBJECT_BINDABLE_PROPERTY(CTrack, int, m_mode, &CTrack::modeChanged)
-    Q_OBJECT_BINDABLE_PROPERTY(CTrack, int, m_count, &CTrack::countChanged)
     Q_OBJECT_BINDABLE_PROPERTY(CTrack, QString, m_currentName, &CTrack::currentNameChanged)
+
+    // Drawer bindables (merged from TrackInterface)
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(CTrack, int, m_sliceCount, 0, &CTrack::sliceCountChanged)
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(CTrack, bool, m_curveLine, true, &CTrack::curveLineChanged)
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(CTrack, double, m_lineDistance, 0, &CTrack::lineDistanceChanged)
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(CTrack, double, m_zoom, 1, &CTrack::zoomChanged)
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(CTrack, double, m_sX, 0, &CTrack::sXChanged)
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(CTrack, double, m_sY, 0, &CTrack::sYChanged)
+    Q_OBJECT_BINDABLE_PROPERTY(CTrack, QPoint, m_apoint, &CTrack::apointChanged)
+    Q_OBJECT_BINDABLE_PROPERTY(CTrack, QPoint, m_bpoint, &CTrack::bpointChanged)
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(CTrack, bool, m_showa, false, &CTrack::showaChanged)
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(CTrack, bool, m_showb, false, &CTrack::showbChanged)
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(CTrack, QColor, m_acolor, Qt::red, &CTrack::acolorChanged)
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(CTrack, QColor, m_bcolor, Qt::blue, &CTrack::bcolorChanged)
+    Q_OBJECT_BINDABLE_PROPERTY(CTrack, QPoint, m_vehiclePoint, &CTrack::vehiclePointChanged)
+    Q_OBJECT_BINDABLE_PROPERTY(CTrack, QVariantList, m_sliceLine, &CTrack::sliceLineChanged)
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(CTrack, int, m_viewportWidth, 0, &CTrack::viewportWidthChanged)
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(CTrack, int, m_viewportHeight, 0, &CTrack::viewportHeightChanged)
+    Q_OBJECT_BINDABLE_PROPERTY(CTrack, QString, m_trackName, &CTrack::trackNameChanged)
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(CTrack, int, m_trackCount, 0, &CTrack::trackCountChanged)
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(CTrack, int, m_currentTrackIndex, -1, &CTrack::currentTrackIndexChanged)
+    Q_OBJECT_BINDABLE_PROPERTY(CTrack, QVariantList, m_currentTrackLine, &CTrack::currentTrackLineChanged)
+    Q_OBJECT_BINDABLE_PROPERTY(CTrack, QVariantList, m_refLine, &CTrack::refLineChanged)
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(CTrack, bool, m_isTrackVisible, true, &CTrack::isTrackVisibleChanged)
 
     void initializeModel() {
         // Initialize role names hash

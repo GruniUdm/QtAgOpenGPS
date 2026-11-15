@@ -136,6 +136,9 @@ void TracksNode::clearChildren()
     m_aRefFlag = nullptr;
     m_bRefFlag = nullptr;
     m_refDotsNode = nullptr;
+    m_newAFlag = nullptr;
+    m_newBFlag = nullptr;
+    m_newDotsNode = nullptr;
 
     m_shadowOutlineNode = nullptr;
     m_shadowFillNode = nullptr;
@@ -154,6 +157,7 @@ void TracksNode::clearChildren()
     m_lastStripChunks = 0;
     m_contourCurrentPointNode = nullptr;
     m_contourGoalPointNode = nullptr;
+    m_trackGoalPointNode = nullptr;
 }
 
 void TracksNode::update(const QMatrix4x4 &mv,
@@ -268,10 +272,29 @@ void TracksNode::update(const QMatrix4x4 &mv,
             m_refDotsNode->build();
             appendChildNode(m_refDotsNode);
 
-            m_aRefFlag = new TextNode(texture, "&A", textSize);
+            m_aRefFlag = new TextNode(texture, "A", textSize);
             appendChildNode(m_aRefFlag);
-            m_bRefFlag = new TextNode(texture, "&B", textSize);
+            m_bRefFlag = new TextNode(texture, "B", textSize);
             appendChildNode(m_bRefFlag);
+        }
+
+        // A/B points of the track being created
+        if (properties->showNewPtA() || properties->showNewPtB()) {
+            m_newDotsNode = new DotsNode();
+            if (properties->showNewPtA()) {
+                m_newDotsNode->addDot(properties->newPtA(),
+                                      QColor::fromRgbF(0.0f, 0.90f, 0.95f, 1.0f), glm::dp(10.0f));
+                m_newAFlag = new TextNode(texture, "A", textSize);
+                appendChildNode(m_newAFlag);
+            }
+            if (properties->showNewPtB()) {
+                m_newDotsNode->addDot(properties->newPtB(),
+                                      QColor::fromRgbF(0.95f, 0.0f, 0.0f, 1.0f), glm::dp(10.0f));
+                m_newBFlag = new TextNode(texture, "B", textSize);
+                appendChildNode(m_newBFlag);
+            }
+            m_newDotsNode->build();
+            appendChildNode(m_newDotsNode);
         }
 
         /*
@@ -318,17 +341,16 @@ void TracksNode::update(const QMatrix4x4 &mv,
             }
         }
 
-        // Curve side guide lines (1px lines)
+        // Curve side guide lines
         const auto &curveGuides = properties->curveGuideLines();
         for (const auto &guideLine : curveGuides) {
             if (guideLine.count() >= 2) {
-                auto *geo = AOGGeometry::createLineStripGeometry(guideLine);
+                auto *geo = AOGGeometry::createThickLineGeometry(guideLine);
                 if (geo) {
                     auto *node = new QSGGeometryNode();
                     node->setGeometry(geo);
                     node->setFlag(QSGNode::OwnsGeometry);
-                    auto *mat = new AOGFlatColorMaterial();
-                    mat->setColor(QColor::fromRgbF(0.567f, 0.650f, 0.567f));
+                    auto *mat = new ThickLineMaterial();
                     node->setMaterial(mat);
                     node->setFlag(QSGNode::OwnsMaterial);
                     appendChildNode(node);
@@ -369,6 +391,15 @@ void TracksNode::update(const QMatrix4x4 &mv,
                                            glm::dp(3.0f));
             m_youTurnDotsNode->build();
             appendChildNode(m_youTurnDotsNode);
+        }
+
+        // AB/Curve goal point (yellow dot, bigger) — not shown during contour mode
+        if (!properties->isContourOn() && !properties->trackGoalPoint().isNull()) {
+            m_trackGoalPointNode = new DotsNode();
+            m_trackGoalPointNode->addDot(properties->trackGoalPoint(),
+                                         QColor::fromRgbF(0.98f, 0.98f, 0.098f, 1.0f), glm::dp(10.0f));
+            m_trackGoalPointNode->build();
+            appendChildNode(m_trackGoalPointNode);
         }
 
         // === Contour rendering ===
@@ -567,6 +598,24 @@ void TracksNode::update(const QMatrix4x4 &mv,
     if (m_refDotsNode)
         m_refDotsNode->updateUniforms(mvp, viewportSize);
 
+    // CABLine.DrawABLineNew labels the design points in green
+    if (m_newAFlag) {
+        QMatrix4x4 flagMv = mv;
+        flagMv.translate(properties->newPtA());
+        m_newAFlag->updateUniforms(ndc * p * flagMv, viewportSize,
+                                   QColor::fromRgbF(0.2f, 0.95f, 0.2f), true);
+    }
+
+    if (m_newBFlag) {
+        QMatrix4x4 flagMv = mv;
+        flagMv.translate(properties->newPtB());
+        m_newBFlag->updateUniforms(ndc * p * flagMv, viewportSize,
+                                   QColor::fromRgbF(0.2f, 0.95f, 0.2f), true);
+    }
+
+    if (m_newDotsNode)
+        m_newDotsNode->updateUniforms(mvp, viewportSize);
+
     if (m_shadowOutlineNode)
         updateThickLineNode(m_shadowOutlineNode, mvp, viewportSize, 1,
                             QColor::fromRgbF(0.55f, 0.55f, 0.55f, 0.3f));
@@ -581,16 +630,12 @@ void TracksNode::update(const QMatrix4x4 &mv,
     }
 
     for (QSGGeometryNode *node : m_sideGuideNodes)
-        updateThickLineNode(node, mvp, viewportSize, 1,
+        updateThickLineNode(node, mvp, viewportSize, lineWidth,
                             QColor::fromRgbF(0.756f, 0.765f, 0.765f));
 
-    for (QSGGeometryNode *node : m_curveGuideNodes) {
-        auto *mat = static_cast<AOGFlatColorMaterial *>(node->material());
-        if (mat) {
-            mat->setMvpMatrix(mvp);
-            mat->setViewportSize(viewportSize);
-        }
-    }
+    for (QSGGeometryNode *node : m_curveGuideNodes)
+        updateThickLineNode(node, mvp, viewportSize, lineWidth,
+                            QColor::fromRgbF(0.567f, 0.650f, 0.567f));
 
     if (m_smoothedCurveNode)
         updateThickLineNode(m_smoothedCurveNode, mvp, viewportSize, lineWidth,
@@ -637,6 +682,9 @@ void TracksNode::update(const QMatrix4x4 &mv,
 
     if (m_contourGoalPointNode)
         m_contourGoalPointNode->updateUniforms(mvp, viewportSize);
+
+    if (m_trackGoalPointNode)
+        m_trackGoalPointNode->updateUniforms(mvp, viewportSize);
 }
 
 void TracksNode::updateThickLineNode(QSGGeometryNode *node,

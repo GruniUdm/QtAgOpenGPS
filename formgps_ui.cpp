@@ -109,7 +109,6 @@ void FormGPS::setupGui()
     // Original architecture: qmlRegisterSingletonInstance in formgps_ui.cpp (not main.cpp)
   //  rootContext()->setContextProperty("TracksInterface", &track);
     qmlRegisterSingletonInstance("AOG", 1, 0, "TracksInterface", &track);
-    qmlRegisterSingletonInstance("AOG", 1, 0, "TrackInterface", TrackInterface::instance());
     qmlRegisterSingletonInstance("AOG", 1, 0, "RecordedPathInterface", RecordedPathInterface::instance());
     rootContext()->setContextProperty("RecordedPathInterface", RecordedPathInterface::instance());
     // Expose RecordedPath singleton to QML for properties access
@@ -731,38 +730,11 @@ void FormGPS::setCurrentABCurve(int index) {
 
 // ===== AB Lines Methods - Phase 6.0.20 =====
 
-void FormGPS::swapABLineHeading(int index) {
-    BACKEND_TRACK(track);
-
-    if (index >= 0 && index < track.count()) {
-        track.swapAB(index);
-        updateABLines();
-    }
-}
-
-void FormGPS::deleteABLine(int index) {
-    BACKEND_TRACK(track);
-
-    if (index >= 0 && index < track.count()) {
-        track.delete_track(index);
-        updateABLines();
-    }
-}
-
 void FormGPS::addABLine(const QString& name) {
     // Note: AB Line creation is handled by TrackNewSet.qml interface
     // which uses TracksInterface.start_new() + mark_start() + finish_new()
     // This method is kept for API consistency but delegates to existing workflow
     qWarning() << "addABLine() called - Use TrackNewSet.qml interface for full creation workflow";
     updateABLines();
-}
-
-void FormGPS::changeABLineName(int index, const QString& newName) {
-    BACKEND_TRACK(track);
-
-    if (index >= 0 && index < track.count()) {
-        track.changeName(index, newName);
-        updateABLines();
-    }
 }
 

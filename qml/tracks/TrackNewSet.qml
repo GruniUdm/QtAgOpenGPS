@@ -38,6 +38,12 @@ Item{
     function showFromKML() {
         loadFromKML.open()
     }
+
+    // Field text may use the locale decimal separator (comma in ru); Number()
+    // only understands a dot and would return NaN.
+    function toNum(text) {
+        return Number(String(text).replace(',', '.'))
+    }
     //region setA+
 
     MoveablePopup {
@@ -84,9 +90,9 @@ Item{
                     btnAPlusOk.enabled = true
                     TracksInterface.start_new(2)
                     TracksInterface.newRefSide = setAPRefSide.refSideRight ? 1 : -1
-                    TracksInterface.mark_start(Backend.fixFrame.easting, Backend.fixFrame.northing, Number(aPlusHeading.text))
+                    TracksInterface.mark_start(Backend.fixFrame.easting, Backend.fixFrame.northing, Utils.deg_to_radians(toNum(aPlusHeading.text)))
                     TracksInterface.newHeading = -1
-                    TracksInterface.newHeading = Utils.deg_to_radians(Number(aPlusHeading.text))
+                    TracksInterface.newHeading = Utils.deg_to_radians(toNum(aPlusHeading.text))
                 }
             }
             NumberTextField {
@@ -101,7 +107,7 @@ Item{
                 implicitHeight: 50
 
                 onTextChanged: {
-                    TracksInterface.newHeading = (Utils.deg_to_radians(Number(text)))
+                    TracksInterface.newHeading = (Utils.deg_to_radians(toNum(text)))
                 }
             }
             IconButtonTransparent {
@@ -321,10 +327,10 @@ Item{
         }
 
         function update_ab() {
-            var pta = Backend.pn.convertWGS84ToLocal(Number(latPointA.text),
-                                              Number(lonPointA.text))
-            var ptb = Backend.pn.convertWGS84ToLocal(Number(latPointB.text),
-                                              Number(lonPointB.text))
+            var pta = Backend.pn.convertWGS84ToLocal(toNum(latPointA.text),
+                                              toNum(lonPointA.text))
+            var ptb = Backend.pn.convertWGS84ToLocal(toNum(latPointB.text),
+                                              toNum(lonPointB.text))
 
             TracksInterface.mark_start(pta[1], pta[0], 0)
             TracksInterface.mark_end(0, ptb[1], ptb[0])
@@ -408,8 +414,8 @@ Item{
                 Layout.row: 3
                 Layout.column: 1
                 implicitWidth: 200 * theme.scaleWidth
-                bottomVal: -90
-                topVal: 90
+                bottomVal: -180
+                topVal: 180
                 decimals: 7
                 text: "0"
                 TextLine {
@@ -452,8 +458,8 @@ Item{
                 Layout.row: 7
                 Layout.column: 1
                 implicitWidth: 200 * theme.scaleWidth
-                bottomVal: -90
-                topVal: 90
+                bottomVal: -180
+                topVal: 180
                 decimals: 7
                 text: "0"
                 TextLine {
@@ -498,11 +504,11 @@ Item{
         }
 
         function update_a_heading() {
-            var pta = Backend.pn.convertWGS84ToLocal(Number(latPointAA.text),
-                                              Number(lonPointAA.text))
+            var pta = Backend.pn.convertWGS84ToLocal(toNum(latPointAA.text),
+                                              toNum(lonPointAA.text))
 
             TracksInterface.mark_start(pta[1], pta[0], 0)
-            TracksInterface.newHeading = Utils.deg_to_radians(Number(latLonHeadingEntry.text))
+            TracksInterface.newHeading = Utils.deg_to_radians(toNum(latLonHeadingEntry.text))
         }
 
         GridLayout {
@@ -561,8 +567,8 @@ Item{
                 Layout.row: 2
                 Layout.column: 1
                 implicitWidth: 200 * theme.scaleWidth
-                bottomVal: -90
-                topVal: 90
+                bottomVal: -180
+                topVal: 180
                 decimals: 7
                 text: "0"
                 TextLine {
@@ -618,7 +624,14 @@ Item{
             if (visible) {
                 latPointAAA.text = parseFloat((Backend.fixFrame.latitude).toFixed(7))
                 lonPointAAA.text = parseFloat((Backend.fixFrame.longitude).toFixed(7)) //Backend.fixFrame.longitude
+                TracksInterface.start_new(64) //waterPivot
             }
+        }
+
+        function mark_center() {
+            var center = Backend.pn.convertWGS84ToLocal(toNum(latPointAAA.text),
+                                                 toNum(lonPointAAA.text))
+            TracksInterface.mark_start(center[1], center[0], 0)
         }
         GridLayout {
             id: circleTrackLayout
@@ -642,7 +655,10 @@ Item{
 
             IconButtonTransparent {
                 icon.source: prefix + "/images/Cancel64.png"
-                onClicked: circleTrack.visible = false
+                onClicked: {
+                    circleTrack.visible = false
+                    TracksInterface.cancel_new()
+                }
                 Layout.row: 3
                 Layout.column: 0
             }
@@ -670,8 +686,8 @@ Item{
                 Layout.row: 2
                 Layout.column: 1
                 implicitWidth: 200 * theme.scaleWidth
-                bottomVal: -90
-                topVal: 90
+                bottomVal: -180
+                topVal: 180
                 decimals: 7
                 text: "0"
                 TextLine {
@@ -686,6 +702,7 @@ Item{
                 Layout.column: 1
                 Layout.alignment: Qt.AlignRight
                 onClicked: {
+                    circleTrack.mark_center()
                     circleTrack.visible = false
                     trackAddName.show("Cir")
                 }

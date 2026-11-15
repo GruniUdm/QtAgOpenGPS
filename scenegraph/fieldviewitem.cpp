@@ -452,6 +452,152 @@ void FieldViewItem::requestUpdate()
     update();
 }
 
+// ============================================================================
+// Map Panning
+// ============================================================================
+
+bool FieldViewItem::screenPointToField(double px, double py, QVector3D *out) const
+{
+    const float w = static_cast<float>(width());
+    const float h = static_cast<float>(height());
+    if (w <= 0.0f || h <= 0.0f)
+        return false;
+
+    // buildViewMatrix() is
+    //     T(0,0,zDist) * Rx(pitch) * Rz(-rotation) * T(-focus, 0)
+    // so the inverse camera->world transform is Rz(rotation) * Rx(-pitch).
+    QMatrix4x4 viewToWorld;
+    viewToWorld.rotate(static_cast<float>(m_camera->rotation()), 0.0f, 0.0f, 1.0f);
+    viewToWorld.rotate(static_cast<float>(-m_camera->pitch()), 1.0f, 0.0f, 0.0f);
+
+    const float zDist = static_cast<float>(m_camera->zoom() * 0.5);
+    const QVector3D focus(static_cast<float>(m_camera->x() + m_camera->panOffsetX()),
+                          static_cast<float>(m_camera->y() + m_camera->panOffsetY()),
+                          0.0f);
+
+    // Camera origin in world space. mapVector() applies only the rotation part,
+    // so any future translation in this matrix cannot leak into the result.
+    const QVector3D origin = focus - viewToWorld.mapVector(QVector3D(0.0f, 0.0f, zDist));
+
+    // Ray for this pixel: built directly in view space (the camera looks down -Z)
+    // instead of inverting the MVP matrix. Unprojecting the far clip plane is not
+    // an option here because its clip-space w collapses towards 0 when zoomed out.
+    const float aspect = w / h;
+    const float tanHalfFov = static_cast<float>(qTan(qDegreesToRadians(m_camera->fov()) * 0.5));
+    const float ndcX = static_cast<float>((px / w) * 2.0 - 1.0);
+    const float ndcY = static_cast<float>(1.0 - (py / h) * 2.0);
+
+    const QVector3D dirView(ndcX * aspect * tanHalfFov, ndcY * tanHalfFov, -1.0f);
+    const QVector3D dir = viewToWorld.mapVector(dirView).normalized();
+
+    // Intersect the ray with the field plane (z = 0).
+    const float dirZ = dir.z();
+    if (qAbs(dirZ) < 1e-6f)
+        return false;  // ray parallel to the field plane
+
+    const float t = -origin.z() / dirZ;
+    if (t <= 0.0f)
+        return false;  // ray points away from the field (above the horizon)
+
+    const QVector3D hit = origin + t * dir;
+
+    // Reject absurdly distant hits: with a tilted 3D camera rays approach the
+    // horizon and the intersection runs off to infinity, which would make the map
+    // jump wildly. The caller falls back to a linear approximation instead.
+    const double maxDistance = 200.0 * qAbs(static_cast<double>(m_camera->zoom()));
+    if ((QVector2D(hit) - QVector2D(focus)).length() > maxDistance)
+        return false;
+
+    *out = hit;
+    return true;
+}
+
+void FieldViewItem::panBegin(double px, double py)
+{
+    m_panActive = true;
+    m_panFromX = px;
+    m_panFromY = py;
+    m_panPressX = px;
+    m_panPressY = py;
+
+    if (m_panDragged) {
+        m_panDragged = false;
+        emit panDraggedChanged();
+    }
+}
+
+void FieldViewItem::panMove(double px, double py)
+{
+    if (!m_panActive) {
+        panBegin(px, py);
+        return;
+    }
+
+    const double dx = px - m_panFromX;
+    const double dy = py - m_panFromY;
+    if (dx == 0.0 && dy == 0.0)
+        return;
+
+    // Track whether this is a drag rather than a click (suppresses flag marks).
+    if (!m_panDragged) {
+        const double travelX = px - m_panPressX;
+        const double travelY = py - m_panPressY;
+        if (travelX * travelX + travelY * travelY > 16.0) {  // > 4 px
+            m_panDragged = true;
+            emit panDraggedChanged();
+        }
+    }
+
+    // Preferred path: move the camera by the exact ground distance between the
+    // previous and the current cursor position. This is correct for any camera
+    // yaw, pitch and zoom because it uses the very matrices used for rendering.
+    QVector3D from;
+    QVector3D to;
+    double worldDX = 0.0;
+    double worldDY = 0.0;
+    if (screenPointToField(m_panFromX, m_panFromY, &from) &&
+        screenPointToField(px, py, &to)) {
+        // panOffset is subtracted in buildViewMatrix() before the camera is
+        // rotated, so it is a plain world-space offset: shifting it by
+        // (previous hit - current hit) keeps the grabbed ground point under the
+        // cursor.
+        worldDX = static_cast<double>(from.x()) - static_cast<double>(to.x());
+        worldDY = static_cast<double>(from.y()) - static_cast<double>(to.y());
+    } else {
+        // Fallback for degenerate geometry (rays parallel to / above the field
+        // plane, e.g. a strongly tilted 3D view): linear approximation of the
+        // ground scale at the camera focus distance.
+        const double distance = 0.5 * qAbs(m_camera->zoom());
+        const double unitsPerPixel = (distance * 2.0 * qTan(qDegreesToRadians(m_camera->fov()) * 0.5))
+                                     / qMax(1.0, static_cast<double>(height()));
+        worldDX = -dx * unitsPerPixel;
+        worldDY =  dy * unitsPerPixel;
+    }
+
+    m_panFromX = px;
+    m_panFromY = py;
+
+    m_camera->setPanOffsetX(m_camera->panOffsetX() + worldDX);
+    m_camera->setPanOffsetY(m_camera->panOffsetY() + worldDY);
+
+    // No explicit repaint request here: the panOffsetChanged connections above
+    // already schedule one whenever an offset actually changes, which is what
+    // makes the map follow the cursor during the drag.
+}
+
+void FieldViewItem::panEnd()
+{
+    m_panActive = false;
+}
+
+void FieldViewItem::resetPan()
+{
+    m_panActive = false;
+    m_camera->setPanOffsetX(0.0);
+    m_camera->setPanOffsetY(0.0);
+    requestUpdate();
+}
+
 void FieldViewItem::updateVehicle()
 {
     m_vehicleDirty = true;
@@ -507,6 +653,92 @@ void FieldViewItem::updatePolish()
         m_renderData.vehicleX = vehicle->pivotAxlePos.easting;
         m_renderData.vehicleY = vehicle->pivotAxlePos.northing;
         m_renderData.vehicleHeading = vehicle->fixHeading();
+
+        // Compute vehicle screen position using same matrices as rendering
+        QMatrix4x4 view = buildViewMatrix();
+        QMatrix4x4 projection = buildProjectionMatrix();
+        QMatrix4x4 mvp = projection * view;
+
+        // Vehicle center screen position
+        QVector4D worldPos(m_renderData.vehicleX, m_renderData.vehicleY, 0.0, 1.0);
+        QVector4D clipPos = mvp * worldPos;
+
+        if (!qFuzzyIsNull(clipPos.w())) {
+            float ndcX = clipPos.x() / clipPos.w();
+            float ndcY = clipPos.y() / clipPos.w();
+
+            float w = static_cast<float>(width());
+            float h = static_cast<float>(height());
+
+            double newX = (ndcX + 1.0f) * 0.5f * w;
+            double newY = (1.0f - ndcY) * 0.5f * h;
+
+            bool posChanged = false;
+
+            if (m_vehicleScreenX != newX || m_vehicleScreenY != newY) {
+                m_vehicleScreenX = newX;
+                m_vehicleScreenY = newY;
+                posChanged = true;
+            }
+
+            // Vehicle bounding box in screen space
+            double tw = SettingsManager::instance()->vehicle_trackWidth();
+            double wb = SettingsManager::instance()->vehicle_wheelbase();
+            double heading = m_renderData.vehicleHeading;
+            double cosH = qCos(heading);
+            double sinH = qSin(heading);
+
+            // 4 corners in local space (matches tractor body from cvehicle.cpp)
+            struct { double lx, ly; } localCorners[4] = {
+                {-tw,  wb * 1.5},
+                { tw,  wb * 1.5},
+                {-tw, -wb * 0.5},
+                { tw, -wb * 0.5},
+            };
+
+            double minSx = 1e30, minSy = 1e30;
+            double maxSx = -1e30, maxSy = -1e30;
+
+            for (int i = 0; i < 4; i++) {
+                // Rotate by heading to get world-space offset
+                double rx = localCorners[i].lx * cosH + localCorners[i].ly * sinH;
+                double ry = -localCorners[i].lx * sinH + localCorners[i].ly * cosH;
+
+                QVector4D cornerPos(m_renderData.vehicleX + rx, m_renderData.vehicleY + ry, 0.0, 1.0);
+                QVector4D cornerClip = mvp * cornerPos;
+
+                if (!qFuzzyIsNull(cornerClip.w())) {
+                    float cx = cornerClip.x() / cornerClip.w();
+                    float cy = cornerClip.y() / cornerClip.w();
+
+                    double sx = (cx + 1.0f) * 0.5f * w;
+                    double sy = (1.0f - cy) * 0.5f * h;
+
+                    minSx = qMin(minSx, sx);
+                    minSy = qMin(minSy, sy);
+                    maxSx = qMax(maxSx, sx);
+                    maxSy = qMax(maxSy, sy);
+                }
+            }
+
+            double newLeft = minSx;
+            double newTop = minSy;
+            double newWidth = maxSx - minSx;
+            double newHeight = maxSy - minSy;
+
+            if (m_vehicleScreenLeft != newLeft || m_vehicleScreenTop != newTop ||
+                m_vehicleScreenWidth != newWidth || m_vehicleScreenHeight != newHeight) {
+                m_vehicleScreenLeft = newLeft;
+                m_vehicleScreenTop = newTop;
+                m_vehicleScreenWidth = newWidth;
+                m_vehicleScreenHeight = newHeight;
+                posChanged = true;
+            }
+
+            if (posChanged)
+                emit vehicleScreenPosChanged();
+        }
+
         //qDebug(fieldviewitem_log) << glm::toDegrees(vehicle->fixHeading()) << m_renderData.vehicleX << m_renderData.vehicleY;
 
         // Note: steerAngle would need to come from another source

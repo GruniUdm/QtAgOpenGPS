@@ -72,6 +72,7 @@ SETTINGS_PROPERTY_STRING_DECLARATIONS(transport_yield, setTransport_yield)
 SETTINGS_PROPERTY_STRING_DECLARATIONS(transport_machine, setTransport_machine)
 
 SETTINGS_PROPERTY_DECLARATIONS(bool, feature_isOffsetFixOn, setFeature_isOffsetFixOn)
+SETTINGS_PROPERTY_DECLARATIONS(bool, feature_isKeepOffsetFixOn, setFeature_isKeepOffsetFixOn)
 SETTINGS_PROPERTY_DECLARATIONS(bool, ardMac_isDanFoss, setArdMac_isDanFoss)
 SETTINGS_PROPERTY_DECLARATIONS(bool, ardMac_isHydEnabled, setArdMac_isHydEnabled)
 SETTINGS_PROPERTY_DECLARATIONS(bool, as_isAutoSteerAutoOn, setAs_isAutoSteerAutoOn)

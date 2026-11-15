@@ -47,11 +47,7 @@ Comp.OutlineText {
 
     // Phase 6.0.43: Generate parallel line number text (matching C# AgOpenGPS format)
     function generate_parallel_line_text(lineNum) {
-        if (lineNum === 0) {
-            return "0"
-        } else if (lineNum > 0) {
-            // Phase 6.0.43 BUG FIX: Add +1 for display (matching C# UI layer logic)
-            // This adjustment belongs in UI layer, NOT backend (OpenGL.Designer.cs:2470)
+        if (lineNum > -1) {
             return (lineNum + 1).toString() + "R"
         } else {
             return (-lineNum).toString() + "L"

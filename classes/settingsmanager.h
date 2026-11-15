@@ -80,6 +80,7 @@ signals:
     // Required for Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS signal references
     void menu_languageChanged();
     void feature_isOffsetFixOnChanged();
+    void feature_isKeepOffsetFixOnChanged();
     void ab_lineLengthChanged();
     void ardMac_hydLowerTimeChanged();
     void ardMac_hydRaiseTimeChanged();

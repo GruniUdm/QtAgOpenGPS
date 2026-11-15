@@ -205,19 +205,19 @@ MoveablePopup {
             }
         }
 
-    // LineName {
-    //     id: editLineName
-    //     title: qsTr("Edit Track Name")
-    //     visible: false
-    //     z: parent.z + 1
-    //     onAccepted: {
-    //         var idx = trackView.currentIndex
-    //         if (idx >= 0) {
-    //             TracksInterface.changeName(idx, editLineName.currentText)
-    //         }
-    //         visible = false
-    //     }
-    // }
+    LineName {
+        id: editLineName
+        title: qsTr("Edit Track Name")
+        visible: false
+        z: parent.z + 1
+        onAccepted: {
+            var idx = index
+            if (idx >= 0) {
+                TracksInterface.changeName(idx, currentText)
+            }
+            visible = false
+        }
+    }
 }
 
 }

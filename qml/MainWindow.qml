@@ -1181,6 +1181,10 @@ Window {
             id: smoothABDialog
             visible: false
         }
+        Tracks.OffsetFix{
+            id: offsetFixDialog
+            visible: false
+        }
         SetSimCoords{
             id: setSimCoords
             anchors.fill: parent

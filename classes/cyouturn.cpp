@@ -57,6 +57,8 @@ bool CYouTurn::BuildCurveDubinsYouTurn(bool isTurnLeft,
                                        int secondsSinceStart
                                        )
 {
+    if (trk.idx() < 0 || trk.idx() >= trk.gArr.count()) return false;
+
     double tool_toolWidth = SettingsManager::instance()->vehicle_toolWidth();
     double tool_toolOffset = SettingsManager::instance()->vehicle_toolOffset();
     double tool_toolOverlap = SettingsManager::instance()->vehicle_toolOverlap();
@@ -94,6 +96,8 @@ bool CYouTurn::BuildABLineDubinsYouTurn(bool isTurnLeft,
                                         CTrack &trk,
                                         int secondsSinceStart)
 {
+    if (trk.idx() < 0 || trk.idx() >= trk.gArr.count()) return false;
+
     double tool_toolWidth = SettingsManager::instance()->vehicle_toolWidth();
     double tool_toolOffset = SettingsManager::instance()->vehicle_toolOffset();
     double tool_toolOverlap = SettingsManager::instance()->vehicle_toolOverlap();
@@ -157,7 +161,7 @@ bool CYouTurn::CreateCurveOmegaTurn(bool isTurnLeft,
     {
         if (!FindCurveTurnPoint(trk.curve, bnd))
         {
-            FailCreate();
+            FailCreate(__LINE__);
             return false;
         }
 
@@ -218,14 +222,14 @@ bool CYouTurn::CreateCurveOmegaTurn(bool isTurnLeft,
             ytList = dubYouTurnPath.GenerateDubins(currentPos, goal);
             if (ytList.count() == 0)
             {
-                FailCreate();
+                FailCreate(__LINE__);
                 return false;
             }
 
             if (stopIfWayOut == 300 || curveIndex < 1 || curveIndex > (trk.curve.curList.count() - 2))
             {
                 // for some reason it doesn't go inside boundary
-                FailCreate();
+                FailCreate(__LINE__);
                 return false;
             }
 
@@ -258,7 +262,7 @@ bool CYouTurn::CreateCurveOmegaTurn(bool isTurnLeft,
         ytList = MoveTurnInsideTurnLine(ytList, head, false, false, bnd);
         if (ytList.count() == 0)
         {
-            FailCreate();
+            FailCreate(__LINE__);
             return false;
         }
 
@@ -273,8 +277,11 @@ bool CYouTurn::CreateCurveOmegaTurn(bool isTurnLeft,
 
         // Determine offset sign: depends on isTurnLeft and isHeadingSameWay
         double rowSkipsSign = ((isTurnLeft != trk.curve.isHeadingSameWay) ? 1.0 : -1.0);
+        // Same offset as the pass BuildCurveCurrentList makes after the turn,
+        // where the heading is reversed (AOG: CYouTurn, BuildNewOffsetList call)
         double phase1Offset = widthMinusOverlap * (trk.curve.howManyPathsAway + rowSkipsWidth * rowSkipsSign)
-                              + (trk.curve.isHeadingSameWay ? -tool_toolOffset * 2.0 : tool_toolOffset * 2.0);
+                              + (trk.curve.isHeadingSameWay ? tool_toolOffset : -tool_toolOffset)
+                              + trk.gArr[trk.idx()].nudgeDistance;
         double distAwayNext = phase1Offset + (0.5 * widthMinusOverlap);
 
         // Get fenceLineEar from boundary (used for clipping)
@@ -286,34 +293,40 @@ bool CYouTurn::CreateCurveOmegaTurn(bool isTurnLeft,
         const CTrk &trackRef = trk.gArr[trk.idx()];
         if (trackRef.curvePts.count() < 2)
         {
-            FailCreate();
+            FailCreate(__LINE__);
             return false;
         }
 
         nextCurve.curList = nextCurve.BuildOffsetListSync(distAwayNext, CTrk(trackRef), fenceLineEar);
         if (nextCurve.curList.count() == 0)
         {
-            FailCreate();
+            FailCreate(__LINE__);
             return false;
         }
 
-        // Find exit point on turn line (similar to original code)
-        double dis = glm::DOUBLE_MAX;
-        for (int i = 0; i < nextCurve.curList.count() - 2; i++)
+        // Find exit point on turn line (match original C# CYouTurn.cs:393-414 - minimum distance)
+        if (nextCurve.curList.count() > 1)
         {
-            double newdis = glm::Distance(nextCurve.curList[i], ytList[ytList.count() - 1]);
-            if (newdis > dis)
+            double dis = glm::DOUBLE_MAX;
+            for (int i = 1; i < nextCurve.curList.count(); i++)
             {
-                if (trk.curve.isHeadingSameWay) outClosestTurnPt.curveIndex = i - 2;
-                else outClosestTurnPt.curveIndex = i;
-                break;
+                double newdis = glm::Distance(nextCurve.curList[i], ytList[ytList.count() - 1]);
+                if (newdis < dis)
+                {
+                    dis = newdis;
+                    if (trk.curve.isHeadingSameWay) outClosestTurnPt.curveIndex = i - 1;
+                    else outClosestTurnPt.curveIndex = i;
+                }
             }
-            else dis = newdis;
-        }
-        outClosestTurnPt.closePt = nextCurve.curList[outClosestTurnPt.curveIndex];
-        inClosestTurnPt.closePt = trk.curve.curList[inClosestTurnPt.curveIndex];
 
-        if (!AddCurveSequenceLines(trk.curve, nextCurve)) return false;
+            if (outClosestTurnPt.curveIndex >= 0)
+            {
+                outClosestTurnPt.closePt = nextCurve.curList[outClosestTurnPt.curveIndex];
+                inClosestTurnPt.closePt = trk.curve.curList[inClosestTurnPt.curveIndex];
+
+                if (!AddCurveSequenceLines(trk.curve, nextCurve)) return false;
+            }
+        }
 
         // fill in the gaps
         double distanc;
@@ -353,7 +366,7 @@ bool CYouTurn::CreateCurveOmegaTurn(bool isTurnLeft,
         // check to close
         if (glm::Distance(ytList[0], CVehicle::instance()->pivotAxlePos) < 3)
         {
-            FailCreate();
+            FailCreate(__LINE__);
             return false;
         }
 
@@ -398,7 +411,7 @@ bool CYouTurn::CreateCurveWideTurn(bool isTurnLeft,
         if (!FindCurveTurnPoint(trk.curve,bnd))
         {
             //error
-            FailCreate();
+            FailCreate(__LINE__);
             return false;
         }
 
@@ -444,7 +457,7 @@ bool CYouTurn::CreateCurveWideTurn(bool isTurnLeft,
             int cnt4 = ytList.count();
             if (cnt4 == 0)
             {
-                FailCreate();
+                FailCreate(__LINE__);
                 return false;
             }
 
@@ -465,7 +478,7 @@ bool CYouTurn::CreateCurveWideTurn(bool isTurnLeft,
                 ytList = MoveTurnInsideTurnLine(ytList, head, true, false, bnd);
                 if (ytList.count() == 0)
                 {
-                    FailCreate();
+                    FailCreate(__LINE__);
                     return false;
                 }
                 youTurnPhase = 1;
@@ -475,7 +488,7 @@ bool CYouTurn::CreateCurveWideTurn(bool isTurnLeft,
             if (stopIfWayOut == 300 || inClosestTurnPt.curveIndex < 1 || inClosestTurnPt.curveIndex > (trk.curve.curList.count() - 2))
             {
                 //for some reason it doesn't go inside boundary
-                FailCreate();
+                FailCreate(__LINE__);
                 return false;
             }
 
@@ -487,7 +500,7 @@ bool CYouTurn::CreateCurveWideTurn(bool isTurnLeft,
             //set the flag to Critical stop machine
             if (glm::Distance(ytList[0], CVehicle::instance()->pivotAxlePos) < 3)
             {
-                FailCreate();
+                FailCreate(__LINE__);
                 return false;
             }
         }
@@ -522,7 +535,7 @@ bool CYouTurn::CreateCurveWideTurn(bool isTurnLeft,
         const CTrk &trackRef = trk.gArr[trk.idx()];
         if (trackRef.curvePts.count() < 2)
         {
-            FailCreate();
+            FailCreate(__LINE__);
             return false;
         }
 
@@ -530,10 +543,13 @@ bool CYouTurn::CreateCurveWideTurn(bool isTurnLeft,
         // Reference: C# original uses mf.curve.BuildNewOffsetList(distAway, track) synchronously.
         double widthMinusOverlap = tool_toolWidth - tool_toolOverlap;
 
-        // Formula: widthMinusOverlap * (howManyPathsAway + rowSkipsWidth * rowSkipsSign) + (isHeadingSameWay ? -tool.offset : tool.offset)
+        // Same offset as the pass BuildCurveCurrentList makes after the turn,
+        // where the heading is reversed (AOG: CYouTurn, BuildNewOffsetList call)
         // XOR logic: when isTurnLeft and isHeadingSameWay differ, use +rowSkipsWidth
         double rowSkipsSign = ((isTurnLeft != trk.curve.isHeadingSameWay) ? 1.0 : -1.0);
-        double phase1Offset = widthMinusOverlap * (trk.curve.howManyPathsAway + rowSkipsWidth * rowSkipsSign) + (trk.curve.isHeadingSameWay ? -tool_toolOffset * 2.0 : tool_toolOffset * 2.0);
+        double phase1Offset = widthMinusOverlap * (trk.curve.howManyPathsAway + rowSkipsWidth * rowSkipsSign)
+                              + (trk.curve.isHeadingSameWay ? tool_toolOffset : -tool_toolOffset)
+                              + trk.gArr[trk.idx()].nudgeDistance;
         double distAwayNext = phase1Offset;
         distAwayNext += (0.5 * widthMinusOverlap);
 
@@ -559,7 +575,7 @@ bool CYouTurn::CreateCurveWideTurn(bool isTurnLeft,
         if (!FindCurveOutTurnPoint(trk.curve, nextCurve, startOfTurnPt, isTurnLineSameWay,bnd))
         {
             //error
-            FailCreate();
+            FailCreate(__LINE__);
             return false;
         }
         outClosestTurnPt = CClose(closestTurnPt);
@@ -574,7 +590,7 @@ bool CYouTurn::CreateCurveWideTurn(bool isTurnLeft,
 
             if (outClosestTurnPt.curveIndex < 0 || outClosestTurnPt.curveIndex >= nextCurve.curList.count())
             {
-                FailCreate();
+                FailCreate(__LINE__);
                 return false;
             }
 
@@ -611,7 +627,7 @@ bool CYouTurn::CreateCurveWideTurn(bool isTurnLeft,
             int cnt3 = ytList2.count();
             if (cnt3 == 0)
             {
-                FailCreate();
+                FailCreate(__LINE__);
                 return false;
             }
 
@@ -635,7 +651,7 @@ bool CYouTurn::CreateCurveWideTurn(bool isTurnLeft,
 
                 if (ytList2.count() == 0)
                 {
-                    FailCreate();
+                    FailCreate(__LINE__);
                     return false;
                 }
 
@@ -646,7 +662,7 @@ bool CYouTurn::CreateCurveWideTurn(bool isTurnLeft,
             if (outClosestTurnPt.curveIndex < 1 || outClosestTurnPt.curveIndex > (nextCurve.curList.count() - 2))
             {
                 //for some reason it doesn't go inside boundary
-                FailCreate();
+                FailCreate(__LINE__);
                 return false;
             }
 
@@ -657,7 +673,7 @@ bool CYouTurn::CreateCurveWideTurn(bool isTurnLeft,
 
             if (outClosestTurnPt.curveIndex < 0 || outClosestTurnPt.curveIndex >= nextCurve.curList.count())
             {
-                FailCreate();
+                FailCreate(__LINE__);
                 return false;
             }
 
@@ -688,7 +704,7 @@ bool CYouTurn::CreateCurveWideTurn(bool isTurnLeft,
         //we have 2 different turnLine crossings
         if (startClosestTurnPt.turnLineNum != goalClosestTurnPt.turnLineNum)
         {
-            FailCreate();
+            FailCreate(__LINE__);
             return false;
         }
 
@@ -796,7 +812,7 @@ bool CYouTurn::CreateCurveWideTurn(bool isTurnLeft,
         //check to close
         if (glm::Distance(ytList[0], CVehicle::instance()->pivotAxlePos) < 3)
         {
-            FailCreate();
+            FailCreate(__LINE__);
             return false;
         }
 
@@ -851,7 +867,7 @@ bool CYouTurn::CreateABOmegaTurn(bool isTurnLeft,
         else
         {
             //Full emergency stop code goes here, it thinks its auto turn, but its not!
-            FailCreate();
+            FailCreate(__LINE__);
             return false;
         }
         inClosestTurnPt = CClose(closestTurnPt);
@@ -891,7 +907,7 @@ bool CYouTurn::CreateABOmegaTurn(bool isTurnLeft,
 
         if (ytList.count() == 0)
         {
-            FailCreate();
+            FailCreate(__LINE__);
             return false;
         }
 
@@ -913,7 +929,7 @@ bool CYouTurn::CreateABOmegaTurn(bool isTurnLeft,
 
             if (ytList.count() == 0)
             {
-                FailCreate();
+                FailCreate(__LINE__);
                 return false;
             }
         }
@@ -943,7 +959,7 @@ bool CYouTurn::CreateABOmegaTurn(bool isTurnLeft,
 
         if (ytList.count() == 0)
         {
-            FailCreate();
+            FailCreate(__LINE__);
             return false;
         }
 
@@ -1006,7 +1022,7 @@ bool CYouTurn::CreateABWideTurn(bool isTurnLeft,
         //already no turnline
         if (inClosestTurnPt.turnLineIndex == -1)
         {
-            FailCreate();
+            FailCreate(__LINE__);
             return false;
         }
 
@@ -1039,7 +1055,7 @@ bool CYouTurn::CreateABWideTurn(bool isTurnLeft,
         //if it couldn't be done this will trigger
         if (ytList.count() == 0)
         {
-            FailCreate();
+            FailCreate(__LINE__);
             return false;
         }
 
@@ -1079,7 +1095,7 @@ bool CYouTurn::CreateABWideTurn(bool isTurnLeft,
         if (!FindABOutTurnPoint(trk.ABLine, nextLine, inClosestTurnPt, isTurnLineSameWay, trk.ABLine, bnd))
         {
             //error
-            FailCreate();
+            FailCreate(__LINE__);
             return false;
         }
         outClosestTurnPt = closestTurnPt;
@@ -1124,7 +1140,7 @@ bool CYouTurn::CreateABWideTurn(bool isTurnLeft,
 
         if (ytList2.count() == 0)
         {
-            FailCreate();
+            FailCreate(__LINE__);
             return false;
         }
 
@@ -1139,7 +1155,7 @@ bool CYouTurn::CreateABWideTurn(bool isTurnLeft,
 
         if (cnt1 == 0 || cnt2 == 0)
         {
-            FailCreate();
+            FailCreate(__LINE__);
             return false;
         }
 
@@ -1159,7 +1175,7 @@ bool CYouTurn::CreateABWideTurn(bool isTurnLeft,
         //we have 2 different turnLine crossings
         if (startClosestTurnPt.turnLineNum != goalClosestTurnPt.turnLineNum)
         {
-            FailCreate();
+            FailCreate(__LINE__);
             return false;
         }
 
@@ -1267,7 +1283,7 @@ bool CYouTurn::CreateABWideTurn(bool isTurnLeft,
         //check to close
         if (glm::Distance(ytList[0], CVehicle::instance()->pivotAxlePos) < 3)
         {
-            FailCreate();
+            FailCreate(__LINE__);
             return false;
         }
 
@@ -1315,7 +1331,7 @@ bool CYouTurn::KStyleTurnCurve(bool isTurnLeft,
 
     if (!FindCurveTurnPoints(trk.curve.curList,trk.curve,bnd))
     {
-        FailCreate();
+        FailCreate(__LINE__);
         return false;
     }
 
@@ -1341,7 +1357,7 @@ bool CYouTurn::KStyleTurnCurve(bool isTurnLeft,
         ytList.clear();
         if (curveIndex >= trk.curve.curList.count() || curveIndex < 0)
         {
-            FailCreate();
+            FailCreate(__LINE__);
             return false;
         }
         Vec3 currentPos(trk.curve.curList[curveIndex]);
@@ -1595,7 +1611,7 @@ bool CYouTurn::KStyleTurnAB(bool isTurnLeft,
         //if it couldn't be done this will trigger
         if (ytList.count() < 5 || semiCircleIndex == -1)
         {
-            FailCreate();
+            FailCreate(__LINE__);
             return false;
         }
 
@@ -2329,8 +2345,8 @@ bool CYouTurn::AddABSequenceLines(const CABLine &ABLine)
     if (isOutSameCurve) outhead += M_PI;
     if (outhead > glm::twoPI) outhead -= glm::twoPI;
 
-    //how many points straight out
-    double lenny = 15;
+    //how many points straight out (match original C# - use youTurnStartOffset setting)
+    double lenny = youTurnStartOffset * 2.0;
 
     Vec3 pt;
     for (int a = 0; a < lenny; a++)
@@ -2363,7 +2379,7 @@ bool CYouTurn::AddABSequenceLines(const CABLine &ABLine)
         else
         {
             //set the flag to Critical stop machine
-            FailCreate();
+            FailCreate(__LINE__);
             return false;
         }
     }
@@ -2376,8 +2392,8 @@ bool CYouTurn::AddCurveSequenceLines(const CABCurve &curve,
                                      const CABCurve &nextCurve
                                      )
 {
-    //how many points striaght out
-    double lenny = 5;
+    //how many points striaght out (match original C# - use youTurnStartOffset setting)
+    double lenny = youTurnStartOffset * 2.0;
     bool sameWay = curve.isHeadingSameWay;
     int a = sameWay ? -1 : 1;
 
@@ -2387,7 +2403,7 @@ bool CYouTurn::AddCurveSequenceLines(const CABCurve &curve,
         inClosestTurnPt.curveIndex += a;
         if (inClosestTurnPt.curveIndex < 2 || inClosestTurnPt.curveIndex > curve.curList.count() - 3)
         {
-            FailCreate();
+            FailCreate(__LINE__);
             return false;
         }
     }
@@ -2398,7 +2414,7 @@ bool CYouTurn::AddCurveSequenceLines(const CABCurve &curve,
     {
         if (outClosestTurnPt.curveIndex < 2 || outClosestTurnPt.curveIndex > nextCurve.curList.count() - 3)
         {
-            FailCreate();
+            FailCreate(__LINE__);
             return false;
         }
         ytList.append(Vec3(nextCurve.curList[outClosestTurnPt.curveIndex]));
@@ -2574,6 +2590,41 @@ void CYouTurn::SmoothYouTurn(int smPts)
 }
 
 //called to initiate turn
+// The turn path starts with an entry leg that is the current pass, so the
+// vehicle is on the path as soon as it drives along any part of it. Waiting
+// to pass within 1 m of one point (ytList[5]) missed the trigger when the
+// vehicle ran more than 1 m off a curve, and the turn started late.
+// The heading check keeps the exit leg, which runs the other way, from
+// counting. Same rule as AgOpenWeb (IsOnPath, #306).
+bool CYouTurn::IsOnTurnPath(const Vec3 &pos) const
+{
+    const double onPathLateral = 1.5;           // metres
+    const double alignmentTolerance = M_PI / 9; // 20 degrees
+
+    double bestD2 = glm::DOUBLE_MAX;
+    int best = -1;
+    for (int i = 0; i < ytList.count() - 1; i++)
+    {
+        double ax = ytList[i].easting, ay = ytList[i].northing;
+        double dx = ytList[i + 1].easting - ax, dy = ytList[i + 1].northing - ay;
+        double len2 = dx * dx + dy * dy;
+        if (len2 < 1e-9) continue;
+        double t = ((pos.easting - ax) * dx + (pos.northing - ay) * dy) / len2;
+        if (t < 0) t = 0; else if (t > 1) t = 1;
+        double ex = ax + t * dx - pos.easting, ey = ay + t * dy - pos.northing;
+        double d2 = ex * ex + ey * ey;
+        if (d2 < bestD2) { bestD2 = d2; best = i; }
+    }
+    if (best < 0 || bestD2 > onPathLateral * onPathLateral) return false;
+
+    double segHeading = atan2(ytList[best + 1].easting - ytList[best].easting,
+                              ytList[best + 1].northing - ytList[best].northing);
+    double diff = pos.heading - segHeading;
+    while (diff > M_PI) diff -= glm::twoPI;
+    while (diff < -M_PI) diff += glm::twoPI;
+    return fabs(diff) < alignmentTolerance;
+}
+
 void CYouTurn::YouTurnTrigger(CTrack &trk)
 {   qDebug()<<"CYouTurn you skip";
     //trigger pulled
@@ -2663,6 +2714,7 @@ void CYouTurn::YouTurnTrigger(CTrack &trk)
 //Normal copmpletion of youturn
 void CYouTurn::CompleteYouTurn()
 {
+    qCDebug(cyouturn_log) << "CompleteYouTurn, progress" << maxProgressIndexReached << "of" << ytList.count();
     isYouTurnTriggered = false;
     ResetCreatedYouTurn();
     //mf.sounds.isBoundAlarming = false;
@@ -2786,8 +2838,10 @@ void CYouTurn::toggleYouSkip() {
     }
 }
 
-void CYouTurn::FailCreate()
+void CYouTurn::FailCreate(int line)
 {
+    qCDebug(cyouturn_log) << "FailCreate from cyouturn.cpp line" << line << "phase" << youTurnPhase
+                          << "pivot" << CVehicle::instance()->pivotAxlePos.easting << CVehicle::instance()->pivotAxlePos.northing;
     BoundaryInterface::instance()->set_isOutOfBounds(true);
     isTurnCreationTooClose = true;
     youTurnPhase = 11;
@@ -3038,7 +3092,7 @@ bool CYouTurn::DistanceFromYouTurnLine( CNMEA &pn)
             if (abFixHeadingDelta < -0.74) abFixHeadingDelta = -0.74;
 
             //the non linear distance error part of stanley
-            steerAngleYT = atan((distanceFromCurrentLine * vehicle_stanleyDistanceErrorGain) / ((pn.speed * 0.277777) + 1));
+            steerAngleYT = atan((distanceFromCurrentLine * vehicle_stanleyDistanceErrorGain) / ((fabs(CVehicle::instance()->avgSpeed()) * 0.277777) + 1));
 
             //clamp it to max 42 degrees
             if (steerAngleYT > 0.74) steerAngleYT = 0.74;
@@ -3206,28 +3260,3 @@ bool CYouTurn::DistanceFromYouTurnLine( CNMEA &pn)
     }
 }
 
-//Duh.... What does this do....
-void CYouTurn::DrawYouTurn(QOpenGLFunctions *gl, const QMatrix4x4 &mvp)
-{
-    GLHelperOneColor gldraw;
-    QColor color;
-    float display_lineWidth = SettingsManager::instance()->display_lineWidth();
-
-    int ptCount = ytList.size();
-    if (ptCount < 3) return;
-
-    if (isYouTurnTriggered)
-        color = QColor::fromRgbF(0.95f, 0.5f, 0.95f);
-    else if (BoundaryInterface::instance()->isOutOfBounds())
-        color = QColor::fromRgbF(0.9495f, 0.395f, 0.325f);
-    else
-        color = QColor::fromRgbF(0.395f, 0.925f, 0.30f);
-
-    for (int i = 0; i < ptCount; i++)
-    {
-        gldraw.append(QVector3D(ytList[i].easting, ytList[i].northing, 0));
-    }
-
-    gldraw.draw(gl, mvp, color,
-                GL_POINTS, display_lineWidth);
-}

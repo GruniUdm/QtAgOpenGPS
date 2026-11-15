@@ -42,7 +42,7 @@ Rectangle{
         titleText: line_Name.title
     }
 
-    TextField {
+    Comp.KeyboardTextField{
         id: textInputBox
         width: parent.width -20
         anchors.left: parent.left
@@ -94,12 +94,7 @@ Rectangle{
         onClicked:{
             line_Name.visible = false
             abLineName = textInputBox.text
-            var idx = index
-            if (idx >= 0) {
-                TracksInterface.changeName(idx, editLineName.currentText)
-            }
-            visible = false
-            onClicked: trackList.show()
+            accepted()
         }
     }
 }

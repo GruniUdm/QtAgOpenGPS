@@ -59,7 +59,6 @@ CTrack::CTrack(QObject* parent) : QAbstractListModel(parent)
     m_newRefSide = 0;
     m_howManyPathsAway = 0;
     m_mode = 0;
-    m_count = 0;
     m_isAutoTrack = false;
     m_isAutoSnapToPivot = false;  // Match C# default
     m_isAutoSnapped = false;
@@ -76,6 +75,16 @@ CTrack::CTrack(QObject* parent) : QAbstractListModel(parent)
     setIdx(-1);
 
     m_tracksProperties = new TracksProperties(this);
+    m_boundaryLineModel = new FenceLineModel(this);
+
+    // A curve's side guides are built along with its pass, so they would
+    // only follow the menu switch or their number on the next pass: rebuild
+    // the pass when either changes.
+    auto rebuildCurveGuides = [this]() { curve.isCurveValid = false; };
+    connect(SettingsManager::instance(), &SettingsManager::menu_isSideGuideLinesChanged,
+            this, rebuildCurveGuides);
+    connect(SettingsManager::instance(), &SettingsManager::as_numGuideLinesChanged,
+            this, rebuildCurveGuides);
 }
 
 CTrack::~CTrack()
@@ -396,59 +405,6 @@ void CTrack::NudgeRefCurve(CTrk &track, double distAway)
     }
 }
 
-void CTrack::DrawTrackNew(QOpenGLFunctions *gl, const QMatrix4x4 &mvp)
-{
-    GLHelperOneColor gldraw;
-    QColor color;
-    double lineWidth = SettingsManager::instance()->display_lineWidth();
-
-    if (ABLine.isMakingABLine && newMode() == TrackMode::AB) {
-        ABLine.DrawABLineNew(gl, mvp);
-
-        gldraw.append(QVector3D(designRefLine[0].easting, designRefLine[0].northing, 0.0));
-        gldraw.append(QVector3D(designRefLine[1].easting, designRefLine[1].northing, 0.0));
-        color.setRgbF(0.930f, 0.4f, 0.4f);
-        gldraw.draw(gl, mvp, color, GL_LINES, lineWidth);
-
-    } else if (curve.isMakingCurve && newMode() == TrackMode::Curve) {
-        curve.DrawCurveNew(gl, mvp);
-    }
-}
-
-void CTrack::DrawTrack(QOpenGLFunctions *gl,
-                       const QMatrix4x4 &mvp,
-                       bool isFontOn, bool isRateMapOn,
-                       double camSetDistance,
-                       CYouTurn &yt)
-{
-    if (idx() >= 0) {
-        if (gArr[idx()].mode == TrackMode::AB)
-            ABLine.DrawABLines(gl, mvp, isFontOn, isRateMapOn, camSetDistance, gArr[idx()], yt);
-        else if (gArr[idx()].mode == TrackMode::Curve)
-            curve.DrawCurve(gl, mvp, isFontOn, camSetDistance, gArr[idx()], yt);
-    }
-}
-
-void CTrack::DrawTrackGoalPoint(QOpenGLFunctions *gl,
-                                const QMatrix4x4 &mvp)
-{
-    GLHelperOneColor gldraw1;
-    QColor color;
-
-    if (idx() >= 0) {
-        color.setRgbF(0.98, 0.98, 0.098);
-        if (gArr[idx()].mode == TrackMode::AB) {
-            gldraw1.append(QVector3D(ABLine.goalPointAB.easting, ABLine.goalPointAB.northing, 0));
-            gldraw1.draw(gl,mvp,QColor::fromRgbF(0,0,0),GL_POINTS,16);
-            gldraw1.draw(gl,mvp,color,GL_POINTS,10);
-        } else if (gArr[idx()].mode == TrackMode::Curve) {
-            gldraw1.append(QVector3D(curve.goalPointCu.easting, curve.goalPointCu.northing, 0));
-            gldraw1.draw(gl,mvp,QColor::fromRgbF(0,0,0),GL_POINTS,16);
-            gldraw1.draw(gl,mvp,color,GL_POINTS,10);
-        }
-    }
-}
-
 void CTrack::BuildCurrentLine(Vec3 pivot, double secondsSinceStart,
                               bool isBtnAutoSteerOn,
                               CYouTurn &yt,
@@ -503,18 +459,6 @@ void CTrack::AddPathPoint(Vec3 point)
     }
 }
 
-int CTrack::getHowManyPathsAway()
-{
-    if (idx() >= 0) {
-        if (gArr[idx()].mode == TrackMode::AB)
-            return ABLine.howManyPathsAway;
-        else
-            return curve.howManyPathsAway;
-    }
-
-    return 0;
-}
-
 void CTrack::setIdx(int new_idx)
 {
     // Allow -1 for deselection or valid indices within bounds
@@ -554,15 +498,6 @@ void CTrack::setNewName(QString new_name)
 
 
 
-
-QString CTrack::getCurrentName(void)
-{
-    if (idx() > -1) {
-        return gArr[idx()].name;
-    } else {
-        return "";
-    }
-}
 
 // ===== Qt 6.8 Q_OBJECT_BINDABLE_PROPERTY Implementations =====
 
@@ -607,10 +542,8 @@ int CTrack::mode() const {
 void CTrack::setMode(int value) { m_mode = value; }
 QBindable<int> CTrack::bindableMode() { return QBindable<int>(&m_mode); }
 
-// count property
-int CTrack::count() const { return m_count; }
-void CTrack::setCount(int value) { m_count = value; }
-QBindable<int> CTrack::bindableCount() { return QBindable<int>(&m_count); }
+// count property - derived from the track array so it can never go stale
+int CTrack::count() const { return gArr.count(); }
 
 // currentName property (depends on current track idx)
 QString CTrack::currentName() const {
@@ -668,22 +601,15 @@ QHash<int, QByteArray> CTrack::roleNames() const
 
 QString CTrack::getTrackName(int index)
 {
-    if (index < 0) return "";
+    if (index < 0 || index >= gArr.count()) return "";
     return gArr[index].name;
 }
 
 bool CTrack::getTrackVisible(int index)
 {
-    if (index < 0) return false;
+    if (index < 0 || index >= gArr.count()) return false;
 
     return gArr[index].isVisible;
-}
-
-double CTrack::getTrackNudge(int index)
-{
-    if (index < 0) return 0;
-
-    return gArr[index].nudgeDistance;
 }
 
 void CTrack::update_ab_refline()
@@ -1043,28 +969,6 @@ void CTrack::smoothAB(int smPts)
     curve.SmoothAB(smPts, gArr[idx()]);
 }
 
-void CTrack::smoothABSmoothMore()
-{
-    if (idx() < 0) return;
-    if (idx() >= gArr.length()) return;
-
-    static int smoothCount = 20;
-    smoothCount++;
-    if (smoothCount > 100) smoothCount = 100;
-    curve.SmoothAB(smoothCount * 2, gArr[idx()]);
-}
-
-void CTrack::smoothABSmoothLess()
-{
-    if (idx() < 0) return;
-    if (idx() >= gArr.length()) return;
-
-    static int smoothCount = 20;
-    smoothCount--;
-    if (smoothCount < 2) smoothCount = 2;
-    curve.SmoothAB(smoothCount * 2, gArr[idx()]);
-}
-
 void CTrack::smoothABSmoothSave()
 {
     if (idx() < 0) return;
@@ -1083,17 +987,39 @@ void CTrack::smoothABSmoothCancel()
 
 void CTrack::delete_track(int index)
 {
+    if (index < 0 || index >= gArr.count()) return;
+
     //if we are using the track we are deleting, cancel
     //autosteer
-    if (idx() == index) setIdx(-1);
-
+    if (idx() == index)
+        setIdx(-1);
     //otherwise we'll have to adjust the current index after
     //deleting this track.
     // Qt 6.8 FIX: Use direct member access to avoid binding loop
-    if (m_idx > index) m_idx = m_idx - 1;
+    else if (m_idx > index) {
+        m_idx = m_idx - 1;
+        emit idxChanged();
+        emit modeChanged();
+        emit currentNameChanged();
+    }
 
     gArr.removeAt(index);
     reloadModel();
+    set_currentTrackIndex(idx());
+    set_trackCount(gArr.count());
+
+    if (idx() >= 0 && idx() < gArr.count()) {
+        set_isTrackVisible(gArr[idx()].isVisible);
+        updateCurrentTrackLine(idx());
+    } else {
+        set_currentTrackLine(QVariantList());
+        set_refLine(QVariantList());
+        set_isTrackVisible(false);
+        set_showa(false);
+        set_showb(false);
+    }
+
+    emit saveTracks();
 }
 
 void CTrack::swapAB(int idx)
@@ -1154,14 +1080,19 @@ void CTrack::changeName(int index, QString new_name)
 
 void CTrack::setVisible(int index, bool isVisible)
 {
-    if (index >=0 && index <= gArr.count() ) {
+    if (index >= 0 && index < gArr.count()) {
         gArr[index].isVisible = isVisible;
     }
     reloadModel();
+    // the active track is always a visible one (see select()): hiding it
+    // turns it off, lines and guides included
+    if (!isVisible && index == idx()) select(-1);
 }
 
 void CTrack::copy(int index, QString new_name)
 {
+    if (index < 0 || index >= gArr.count()) return;
+
     CTrk new_track = CTrk(gArr[index]);
     new_track.name = new_name;
 
@@ -1210,6 +1141,7 @@ void CTrack::setAllVisible(bool visible)
         gArr[i].isVisible = visible;
     }
     reloadModel();
+    if (!visible && idx() >= 0) select(-1);
 }
 
 // Qt 6.8 QProperty getter/setter implementations
@@ -1254,19 +1186,48 @@ void CTrack::updateInterface()
 {
     TracksProperties *props = m_tracksProperties;
 
+    // Everything drawn for the active track.  It all has to go when there is
+    // no track to draw, or the last frame's side guides, shadow and goal
+    // point stay on screen.
+    auto clearTrackLines = [props]() {
+        props->set_showRefFlags(false);
+        props->set_refLine({});
+        props->set_currentLine({});
+        props->set_trackGoalPoint(QVector3D());
+        props->set_shadowQuad({});
+        props->set_sideGuideLines({});
+        props->set_curveGuideLines({});
+        props->set_smoothedCurve({});
+        props->set_showCurrentLineDots(false);
+        props->set_youTurnPoints({});
+    };
+
     // Design preview: show when making a new track (even before idx is valid)
+    // CABLine.DrawABLineNew(): the design line is shown as soon as A is
+    // marked (B follows the current heading until it is set), with A/B labels.
     QVector<QVector3D> des;
+    bool showA = false, showB = false;
     if (ABLine.isMakingABLine) {
+        des = { QVector3D(ABLine.desLineEndA.easting, ABLine.desLineEndA.northing, 0),
+                QVector3D(ABLine.desLineEndB.easting, ABLine.desLineEndB.northing, 0) };
+        showA = true;
+        props->set_newPtA(QVector3D(ABLine.desPtA.easting, ABLine.desPtA.northing, 0));
         if (ABLine.isDesPtBSet) {
-            des = { QVector3D(ABLine.desLineEndA.easting, ABLine.desLineEndA.northing, 0),
-                    QVector3D(ABLine.desLineEndB.easting, ABLine.desLineEndB.northing, 0) };
+            showB = true;
+            props->set_newPtB(QVector3D(ABLine.desPtB.easting, ABLine.desPtB.northing, 0));
         }
     } else if (curve.isMakingCurve) {
         des.reserve(curve.desList.count());
         for (const Vec3 &v : curve.desList)
             des.append(QVector3D(v.easting, v.northing, 0));
+        if (!curve.desList.isEmpty()) {
+            showA = true;
+            props->set_newPtA(QVector3D(curve.desList.first().easting, curve.desList.first().northing, 0));
+        }
     }
     props->set_newTrack(des);
+    props->set_showNewPtA(showA);
+    props->set_showNewPtB(showB);
 
     if (MainWindowState::instance()->isContourBtnOn()) {
         // contourLine - the current contour line being recorded/played
@@ -1322,9 +1283,7 @@ void CTrack::updateInterface()
         props->set_isContourOn(true);
 
         // clear out ABLine or Curve properties
-        props->set_showRefFlags(false);
-        props->set_refLine({});
-        props->set_currentLine({});
+        clearTrackLines();
     } else {
         //clear out contour properties
         props->set_isContourOn(false);
@@ -1337,9 +1296,7 @@ void CTrack::updateInterface()
         // Current track: only show if a valid track is selected
         int i = idx();
         if (i < 0 || i >= gArr.count()) {
-            props->set_showRefFlags(false);
-            props->set_refLine({});
-            props->set_currentLine({});
+            clearTrackLines();
             return;
         }
 
@@ -1388,6 +1345,16 @@ void CTrack::updateInterface()
         bool isABMode = (trackMode == TrackMode::AB
                          || trackMode == TrackMode::bndTrackOuter
                          || trackMode == TrackMode::bndTrackInner);
+
+        // Track goal point (lookahead point for autosteer guidance)
+        {
+            QVector3D goalPt;
+            if (isABMode && ABLine.isABValid)
+                goalPt = QVector3D(ABLine.goalPointAB.easting, ABLine.goalPointAB.northing, 0);
+            else if (!isABMode && curve.isCurveValid)
+                goalPt = QVector3D(curve.goalPointCu.easting, curve.goalPointCu.northing, 0);
+            props->set_trackGoalPoint(goalPt);
+        }
 
         // Shadow outline quad (AB modes only)
         {
@@ -1440,25 +1407,23 @@ void CTrack::updateInterface()
                         sinH * offsetX + cosH * offsetZ + ABLine.currentLinePtB.northing, 0));
                 };
 
-                if (ABLine.isHeadingSameWay) {
-                    addLine(toolWidth + toolOffset, 0);
-                    addLine(-toolWidth + toolOffset, 0);
-                    addLine(toolWidth * 2.0, 0);
-                    addLine(-toolWidth * 2.0, 0);
-                } else {
-                    addLine(toolWidth - toolOffset, 0);
-                    addLine(-toolWidth - toolOffset, 0);
-                    addLine(toolWidth * 2.0, 0);
-                    addLine(-toolWidth * 2.0, 0);
+                int numGuides = SettingsManager::instance()->as_numGuideLines();
+                double offset0 = ABLine.isHeadingSameWay ? toolOffset : -toolOffset;
+                for (int i = 1; i <= numGuides; ++i) {
+                    double off = (i == 1) ? offset0 : 0.0;
+                    addLine( toolWidth * i + off, 0);
+                    addLine(-toolWidth * i + off, 0);
                 }
             }
             props->set_sideGuideLines(guides);
         }
 
-        // Curve side guide lines
+        // Curve side guide lines; guideArr is only rebuilt on the next pass,
+        // so the menu setting is checked here as well
         {
             CurveGuideList curveGuides;
-            if (!isABMode && curve.isCurveValid && !curve.guideArr.isEmpty()) {
+            bool sideGuideOn = SettingsManager::instance()->menu_isSideGuideLines();
+            if (!isABMode && sideGuideOn && curve.isCurveValid && !curve.guideArr.isEmpty()) {
                 for (const auto &guideLine : curve.guideArr) {
                     QVector<QVector3D> line;
                     line.reserve(guideLine.count());

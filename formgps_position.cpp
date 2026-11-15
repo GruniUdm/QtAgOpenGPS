@@ -1138,8 +1138,15 @@ void FormGPS::UpdateFixPosition()
                     }*/
                     //yt.YouTurnTrigger(track, *CVehicle::instance());
                     //if we are close enough to pattern, trigger.
-                    if ((_distancePivotToTurnLine <= 1.0) && (_distancePivotToTurnLine >= 0) && !yt.isYouTurnTriggered)
+                    if (!yt.isYouTurnTriggered &&
+                        ((_distancePivotToTurnLine <= 1.0 && _distancePivotToTurnLine >= 0) ||
+                         yt.IsOnTurnPath(CVehicle::instance()->pivotAxlePos)))
                     {
+                        qCDebug(cyouturn_log) << "YouTurn triggered, distance to ytList[5]:" << _distancePivotToTurnLine
+                                              << "to ytList[0]:" << glm::Distance(yt.ytList[0], CVehicle::instance()->pivotAxlePos)
+                                              << "points" << yt.ytList.count()
+                                              << "pivot" << CVehicle::instance()->pivotAxlePos.easting << CVehicle::instance()->pivotAxlePos.northing
+                                              << "heading" << CVehicle::instance()->pivotAxlePos.heading;
                         yt.YouTurnTrigger(track);
                         //moved to QML
                         //sounds.isBoundAlarming = false;
@@ -1966,156 +1973,6 @@ void FormGPS::InitializeFirstFewGPSPositions()
             camera.SetZoom();
         }
         return;
-    }
-}
-
-// Phase 6.0.21: Receive parsed data from AgIOService broadcast signal
-void FormGPS::onParsedDataReady(const PGNParser::ParsedData& data)
-{
-    CNMEA &pn = *Backend::instance()->pn();
-    if (!data.isValid) return;
-
-    // Phase 6.0.21.12: Ignore UDP GPS data when simulation is ON
-    // Prevents conflict: simulation data vs real UDP data fighting for same Q_PROPERTY
-    // When simulation ON + AgIO ON + UDP ON → simulation has priority, ignore UDP
-    if (SettingsManager::instance()->menu_isSimulatorOn()) {
-        return;  // Simulation mode active - ignore real GPS data from UDP
-    }
-
-    // ===== Phase 6.0.23.4: Update INTERNAL structures at 40 Hz (real-time calculations) =====
-    // Phase 6.0.21.11: Update pn structure before UpdateFixPosition() (like simulation mode)
-    // CRITICAL: UpdateFixPosition() line 1246 checks "if (m_latitude != pn.latitude)"
-    // If pn.latitude is not updated, it overwrites m_latitude with stale value (0) → binding conflict
-
-    // ✅ Problem 14 Fix (Enhanced): Validate GPS FIX QUALITY before assigning ANY data
-    // NMEA Standard:
-    // - quality=0 → "Invalid" (no GPS fix)
-    // - satellites=0 → No satellites tracked (impossible to have position)
-    // Strategy: Reject entire fix if invalid, don't overwrite last valid position
-
-    // Always update quality/satellites (metadata about GPS state)
-    pn.fixQuality = data.quality;
-    pn.satellitesTracked = data.satellites;
-
-    // Check if GPS fix is VALID (quality > 0 AND satellites > 0)
-    bool validGpsFix = (data.quality > 0 && data.satellites > 0);
-
-    if (validGpsFix) {
-        // GPS fix valid → update coordinates IF non-zero (empty NMEA field protection)
-        if (data.latitude != 0.0 && data.longitude != 0.0) {
-            // PHASE 6.0.42: Check for GPS jump before updating position
-            // Handles SIM→REAL mode switch, GPS module change, position corrections
-            // If jump detected: closes field (if open), updates latStart/lonStart, resets flags
-            if (detectGPSJump(data.latitude, data.longitude)) {
-                handleGPSJump(data.latitude, data.longitude);
-            }
-
-            pn.latitude = data.latitude;
-            pn.longitude = data.longitude;
-        }
-
-        // Update other GPS data (only if fix valid)
-        // Note: altitude=0 is VALID (sea level), age=0 is VALID (no differential correction)
-        pn.altitude = data.altitude;
-        pn.hdop = data.hdop;
-        pn.age = data.age;
-    } else {
-        // GPS fix INVALID (quality=0 or satellites=0)
-        // Don't update position/altitude/hdop/age → preserve last valid values
-        // This prevents display from jumping to 0 when GPS signal lost momentarily
-        qDebug(qpos) << "❌ GPS fix INVALID - quality:" << data.quality
-                 << "satellites:" << data.satellites
-                 << "→ preserving last valid position";
-    }
-
-    // Update heading in pn structure
-    if (data.headingDual > 0) {
-        pn.headingTrue = pn.headingTrueDual = data.headingDual;
-        pn.headingTrueDual += pn.headingTrueDualOffset;
-        if (pn.headingTrueDual >= 360) pn.headingTrueDual -= 360;
-        else if (pn.headingTrueDual < 0) pn.headingTrueDual += 360;
-        Backend::instance()->m_fixFrame.dualHeading = pn.headingTrueDual;
-    } else if (data.heading > 0) {
-        pn.headingTrue = data.heading;
-        pn.headingTrueDual = 0;  // No dual antenna
-        Backend::instance()->m_fixFrame.dualHeading = 0;
-    }
-
-    // Speed
-    pn.vtgSpeed = data.speed;
-
-    // ✅ CRITICAL FIX: Convert lat/lon to northing/easting at EVERY packet (like simulation)
-    // BUG: Without this, northing/easting were only calculated ONCE (first position)
-    // → Lat/lon updated every packet but northing/easting stayed at old values
-    // → Roll corrections applied to stale northing/easting → tracteur pivote!
-    // Simulation does this correctly (formgps_sim.cpp:55) - real mode must match
-    if (validGpsFix) {
-        pn.ConvertWGS84ToLocal(pn.latitude, pn.longitude, pn.fix.northing, pn.fix.easting);
-    }
-
-    // ✅ Problem 14 Fix (Final): Store IMU data in ahrs structure (40 Hz)
-    // Update ahrs structure every time IMU data arrives
-    if (data.hasIMU) {
-        // Store in ahrs structure (used by calculations)
-        ahrs.imuHeading = data.imuHeading;
-        ahrs.imuRoll = data.imuRoll;
-        ahrs.imuPitch = data.imuPitch;
-        ahrs.imuYawRate = data.yawRate;
-
-        // ✅ NO THROTTLING: Assign directly to Q_PROPERTY (40 Hz)
-        // Qt optimizes: only triggers QML update if value actually changed
-        // Simpler architecture: no intermediate storage, no sync bugs
-        // Note: Roll filtering with rollZero/invert applied in onImuDataReady/onSteerDataReady
-        Backend::instance()->m_fixFrame.imuHeading = data.imuHeading;  // 0° = north (VALID)
-        Backend::instance()->m_fixFrame.imuPitch = data.imuPitch;      // 0° = no slope (VALID)
-        Backend::instance()->m_fixFrame.yawRate = data.yawRate;        // 0°/s = no rotation (VALID)
-    }
-
-    // PHASE 6.0.23: Store AutoSteer control data if present (PGN 253/250) - 40 Hz
-    if (data.hasSteerData) {
-        // Steer Angle Actual (from PGN 253 byte 5-6)
-        if (data.steerAngleActual != 0) {
-            ModuleComm::instance()->set_actualSteerAngleDegrees(data.steerAngleActual * 0.01);
-        }
-
-        // Switch Status (from PGN 253 byte 11)
-        if (data.switchByte != 0) {
-            ModuleComm::instance()->set_workSwitchHigh((data.switchByte & 0x01) == 0x01);
-            ModuleComm::instance()->set_steerSwitchHigh((data.switchByte & 0x02) == 0x02);
-            ModuleComm::instance()->CheckWorkAndSteerSwitch(MainWindowState::instance()->isBtnAutoSteerOn());
-        }
-
-        // PWM Display (from PGN 253 byte 12)
-        if (data.pwmDisplay != 0) {
-            ModuleComm::instance()->set_pwmDisplay(data.pwmDisplay);
-        }
-
-        // Sensor Value (from PGN 250 byte 5)
-        if (data.sensorValue != 0) {
-            ModuleComm::instance()->set_sensorData(data.sensorValue);
-        }
-    }
-
-    Backend::instance()->m_fixFrame.sentenceCounter = 0;
-
-    // Phase 6.0.24: UpdateFixPosition() moved to timerGPS callback (40 Hz fixed rate)
-    // onParsedDataReady() now ONLY stores data in pn/ahrs structures
-    // timerGPS (25ms = 40 Hz) calls onGPSTimerTimeout() → UpdateFixPosition()
-    // This prevents UpdateFixPosition() from being called at UDP packet rate (700 Hz bug!)
-    // Architecture now matches simulation mode: data storage separated from position update
-
-    // ===== Phase 6.0.23.4: Update Q_PROPERTY for QML at 10 Hz (display only) =====
-    static int qmlUpdateCounter = 0;
-    if (++qmlUpdateCounter % 4 == 0) {  // 40 Hz / 4 = 10 Hz for QML display
-        // Position data (10 Hz → QML)
-        // ✅ Problem 14 Fix: pn.latitude/longitude now validated above (not overwritten with 0)
-        // Safe to assign - will use last valid position if current data was 0
-
-        // Speed (10 Hz → QML)
-        // ✅ IMU data is now assigned directly at 40 Hz (see above, no throttling)
-        // Simpler: no need to duplicate assignment here
-
-        // AutoSteer display data (10 Hz → QML)
     }
 }
 

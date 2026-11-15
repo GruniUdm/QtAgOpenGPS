@@ -7,6 +7,7 @@
 
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, QString, m_menu_language, "en", &SettingsManager::menu_languageChanged)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, bool, m_feature_isOffsetFixOn, false, &SettingsManager::feature_isOffsetFixOnChanged)
+Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, bool, m_feature_isKeepOffsetFixOn, false, &SettingsManager::feature_isKeepOffsetFixOnChanged)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, double, m_ab_lineLength, 1600, &SettingsManager::ab_lineLengthChanged)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, int, m_ardMac_hydLowerTime, 4, &SettingsManager::ardMac_hydLowerTimeChanged)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, int, m_ardMac_hydRaiseTime, 3, &SettingsManager::ardMac_hydRaiseTimeChanged)
@@ -46,7 +47,7 @@ Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, double, m_as_minSteerSpeed
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, double, m_as_modeMultiplierStanley, 0.6, &SettingsManager::as_modeMultiplierStanleyChanged)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, int, m_as_modeTime, 1, &SettingsManager::as_modeTimeChanged)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, double, m_as_modeXTE, 0.1, &SettingsManager::as_modeXTEChanged)
-Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, int, m_as_numGuideLines, 10, &SettingsManager::as_numGuideLinesChanged)
+Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, int, m_as_numGuideLines, 3, &SettingsManager::as_numGuideLinesChanged)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, double, m_as_sideHillCompensation, 0, &SettingsManager::as_sideHillCompensationChanged)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, double, m_as_snapDistance, 20, &SettingsManager::as_snapDistanceChanged)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, double, m_as_snapDistanceRef, 5, &SettingsManager::as_snapDistanceRefChanged)

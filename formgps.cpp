@@ -505,20 +505,6 @@ void FormGPS::tmrWatchdog_timeout()
     }
 }
 
-void FormGPS::SwapDirection() {
-    BACKEND_YT(yt);
-
-    if (!yt.isYouTurnTriggered)
-    {
-        yt.isYouTurnRight = ! yt.isYouTurnRight;
-        yt.ResetCreatedYouTurn();
-    }
-    else if (MainWindowState::instance()->isYouTurnBtnOn())
-    {
-        MainWindowState::instance()->set_isYouTurnBtnOn(false);
-    }
-}
-
 
 void FormGPS::JobClose()
 {
@@ -537,8 +523,9 @@ void FormGPS::JobClose()
     sbGrid.clear();
 
     //reset field offsets
-
-    Backend::instance()->pn()->set_fixOffset(Vec2(0,0));
+    // Offset Fix: keep offset when feature_isKeepOffsetFixOn is enabled (matches C# isKeepOffsetsOn)
+    if (!SettingsManager::instance()->feature_isKeepOffsetFixOn())
+        Backend::instance()->pn()->set_fixOffset(Vec2(0,0));
 
     //turn off headland
     MainWindowState::instance()->set_isHeadlandOn(false); //this turns off the button

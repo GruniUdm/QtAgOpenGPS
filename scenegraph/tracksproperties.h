@@ -30,6 +30,13 @@ public:
     SIMPLE_BINDABLE_PROPERTY(bool, showRefFlags)
     SIMPLE_BINDABLE_PROPERTY(QVector3D, aRefFlag)
     SIMPLE_BINDABLE_PROPERTY(QVector3D, bRefFlag)
+    SIMPLE_BINDABLE_PROPERTY(QVector3D, trackGoalPoint)
+
+    // A/B points of the track being created (CABLine.DrawABLineNew)
+    SIMPLE_BINDABLE_PROPERTY(bool, showNewPtA)
+    SIMPLE_BINDABLE_PROPERTY(bool, showNewPtB)
+    SIMPLE_BINDABLE_PROPERTY(QVector3D, newPtA)
+    SIMPLE_BINDABLE_PROPERTY(QVector3D, newPtB)
 
     SIMPLE_BINDABLE_PROPERTY(QVector<QVector3D>, shadowQuad)
     SIMPLE_BINDABLE_PROPERTY(QVector<QVector3D>, sideGuideLines)
@@ -57,6 +64,12 @@ private:
     Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(TracksProperties, bool, m_showRefFlags, &TracksProperties::showRefFlagsChanged)
     Q_OBJECT_BINDABLE_PROPERTY(TracksProperties, QVector3D, m_aRefFlag, &TracksProperties::aRefFlagChanged)
     Q_OBJECT_BINDABLE_PROPERTY(TracksProperties, QVector3D, m_bRefFlag, &TracksProperties::bRefFlagChanged)
+    Q_OBJECT_BINDABLE_PROPERTY(TracksProperties, QVector3D, m_trackGoalPoint, &TracksProperties::trackGoalPointChanged)
+
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(TracksProperties, bool, m_showNewPtA, false, &TracksProperties::showNewPtAChanged)
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(TracksProperties, bool, m_showNewPtB, false, &TracksProperties::showNewPtBChanged)
+    Q_OBJECT_BINDABLE_PROPERTY(TracksProperties, QVector3D, m_newPtA, &TracksProperties::newPtAChanged)
+    Q_OBJECT_BINDABLE_PROPERTY(TracksProperties, QVector3D, m_newPtB, &TracksProperties::newPtBChanged)
 
     Q_OBJECT_BINDABLE_PROPERTY(TracksProperties, QVector<QVector3D>, m_shadowQuad, &TracksProperties::shadowQuadChanged)
     Q_OBJECT_BINDABLE_PROPERTY(TracksProperties, QVector<QVector3D>, m_sideGuideLines, &TracksProperties::sideGuideLinesChanged)

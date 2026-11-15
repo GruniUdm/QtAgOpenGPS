@@ -104,7 +104,7 @@ void CBoundary::BuildTurnLines()
 {
     if (bndList.count() == 0)
     {
-        emit TimedMessage(1500, " No Boundaries", "No Turn Lines Made");
+        emit TimedMessage(1500, tr(" No Boundaries"), tr("No Turn Lines Made"));
         return;
     }
 

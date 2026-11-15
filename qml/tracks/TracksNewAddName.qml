@@ -28,7 +28,7 @@ MoveablePopup {
             text: qsTr("Enter Track Name:")
             Layout.columnSpan: 2
         }
-        TextField {
+        KeyboardTextField{
             id: trackName
             Layout.columnSpan: 2
             //text: trackAddName.defaultText //?

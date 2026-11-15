@@ -55,7 +55,7 @@ QtObject {
 	property double as_modeMultiplierStanley: 0.6
 	property int as_modeTime: 1
 	property double as_modeXTE: 0.1
-	property int as_numGuideLines: 10
+    property int as_numGuideLines: 3
 	property double as_sideHillCompensation: 0
 	property double as_snapDistance: 20
 	property double as_snapDistanceRef: 5

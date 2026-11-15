@@ -19,14 +19,14 @@ Popup {
 
     function show() {
         lineDrawer.visible = true
-        TrackInterface.load()
+        TracksInterface.load()
     }
 
     onVisibleChanged: {
         if (visible) {
-            TrackInterface.load()
+            TracksInterface.load()
         } else {
-            TrackInterface.close()
+            TracksInterface.close()
         }
     }
 
@@ -34,13 +34,13 @@ Popup {
         target: trackRenderer
 
         function onWidthChanged() {
-            TrackInterface.viewportWidth = trackRenderer.width
-            TrackInterface.updateLines()
+            TracksInterface.viewportWidth = trackRenderer.width
+            TracksInterface.updateLines()
         }
 
         function onHeightChanged() {
-            TrackInterface.viewportHeight = trackRenderer.height
-            TrackInterface.updateLines()
+            TracksInterface.viewportHeight = trackRenderer.height
+            TracksInterface.updateLines()
         }
     }
 
@@ -63,28 +63,36 @@ Popup {
             width: parent.width > parent.height ? parent.height : parent.width
             height: width
             color: "black"
+            clip: true
+
+            Comp.SatelliteUnderlay {
+                shown: lineDrawer.visible
+                zoom: TracksInterface.zoom
+                sX: TracksInterface.sX
+                sY: TracksInterface.sY
+            }
 
             Rectangle {
                 id: a_rect
-                visible: TrackInterface.showa
+                visible: TracksInterface.showa
                 width: 24
                 height: 24
                 radius: 12
                 color: "#ff0000"
-                x: TrackInterface.apoint.x - 12
-                y: TrackInterface.apoint.y - 12
+                x: TracksInterface.apoint.x - 12
+                y: TracksInterface.apoint.y - 12
                 z: 1
             }
 
             Rectangle {
                 id: b_rect
-                visible: TrackInterface.showb
+                visible: TracksInterface.showb
                 width: 24
                 height: 24
                 radius: 12
                 color: "#00E5F3"
-                x: TrackInterface.bpoint.x - 12
-                y: TrackInterface.bpoint.y - 12
+                x: TracksInterface.bpoint.x - 12
+                y: TracksInterface.bpoint.y - 12
                 z: 1
             }
 
@@ -95,13 +103,13 @@ Popup {
                 height: 24
                 radius: 12
                 color: "#f33033"
-                x: TrackInterface.vehiclePoint.x - 12
-                y: TrackInterface.vehiclePoint.y - 12
+                x: TracksInterface.vehiclePoint.x - 12
+                y: TracksInterface.vehiclePoint.y - 12
             }
 
             Repeater {
                 id: boundaryRepeater
-                model: TrackInterface.boundaryLineModel
+                model: TracksInterface.boundaryLineModel
 
                 Shape {
                     smooth: true
@@ -127,20 +135,20 @@ Popup {
 
             Shape {
                 id: currentTrackShape
-                visible: TrackInterface.zoom === 1.0 && TrackInterface.isTrackVisible && TrackInterface.currentTrackLine && TrackInterface.currentTrackLine.length > 1
+                visible: TracksInterface.zoom === 1.0 && TracksInterface.isTrackVisible && TracksInterface.currentTrackLine && TracksInterface.currentTrackLine.length > 1
                 anchors.fill: parent
                 ShapePath {
                     id: currentTrackShapePath
                     strokeColor: "#4AF74A"
                     strokeWidth: 4
                     fillColor: "transparent"
-                    startX: TrackInterface.currentTrackLine && TrackInterface.currentTrackLine.length > 0 ? TrackInterface.currentTrackLine[0].x : 0
-                    startY: TrackInterface.currentTrackLine && TrackInterface.currentTrackLine.length > 0 ? TrackInterface.currentTrackLine[0].y : 0
+                    startX: TracksInterface.currentTrackLine && TracksInterface.currentTrackLine.length > 0 ? TracksInterface.currentTrackLine[0].x : 0
+                    startY: TracksInterface.currentTrackLine && TracksInterface.currentTrackLine.length > 0 ? TracksInterface.currentTrackLine[0].y : 0
                     joinStyle: ShapePath.RoundJoin
 
                     PathPolyline {
                         id: currentTrackPolyLine
-                        path: TrackInterface.currentTrackLine ? TrackInterface.currentTrackLine : []
+                        path: TracksInterface.currentTrackLine ? TracksInterface.currentTrackLine : []
                     }
                 }
             }
@@ -153,29 +161,23 @@ Popup {
                 property int fromY: 0
 
                 onClicked: {
-                    if (cboxIsZoom.checked && TrackInterface.zoom === 1) {
-                        TrackInterface.sX = ((parent.width / 2 - mouseX) / parent.width) * 1.1
-                        TrackInterface.sY = ((parent.height / 2 - mouseY) / -parent.height) * 1.1
-                        TrackInterface.zoom = 0.1
-                        TrackInterface.updateLines()
+                    if (cboxIsZoom.checked && TracksInterface.zoom === 1) {
+                        TracksInterface.sX = ((parent.width / 2 - mouseX) / parent.width) * 1.1
+                        TracksInterface.sY = ((parent.height / 2 - mouseY) / -parent.height) * 1.1
+                        TracksInterface.zoom = 0.1
+                        TracksInterface.updateLines()
                     } else {
-                        TrackInterface.mouseClicked(mouseX, mouseY)
-                        if (TrackInterface.zoom !== 1.0) {
-                            TrackInterface.zoom = 1.0
-                            TrackInterface.sX = 0
-                            TrackInterface.sY = 0
-                            TrackInterface.updateLines()
+                        TracksInterface.mouseClicked(mouseX, mouseY)
+                        if (TracksInterface.zoom !== 1.0) {
+                            TracksInterface.zoom = 1.0
+                            TracksInterface.sX = 0
+                            TracksInterface.sY = 0
+                            TracksInterface.updateLines()
                         }
                     }
                 }
 
                 onPressed: {
-                    fromX = mouseX
-                    fromY = mouseY
-                }
-
-                onPositionChanged: {
-                    TrackInterface.mouseDragged(fromX, fromY, mouseX, mouseY)
                     fromX = mouseX
                     fromY = mouseY
                 }
@@ -185,9 +187,9 @@ Popup {
 
     Comp.TopLine {
         id: topLine
-        titleText: TrackInterface.sliceCount === 0 ? qsTr("Click 1st point on Boundary") :
-                   TrackInterface.sliceCount === 1 ? qsTr("Click 2nd point on Boundary") :
-                   TrackInterface.sliceCount >= 2 ? qsTr("Ready - Choose AB Line or Curve") : qsTr("Click 2 points on the Boundary to Begin")
+        titleText: TracksInterface.sliceCount === 0 ? qsTr("Click 1st point on Boundary") :
+                   TracksInterface.sliceCount === 1 ? qsTr("Click 2nd point on Boundary") :
+                   TracksInterface.sliceCount >= 2 ? qsTr("Ready - Choose AB Line or Curve") : qsTr("Click 2 points on the Boundary to Begin")
     }
 
     GridLayout {
@@ -204,33 +206,33 @@ Popup {
             objectName: "btnBLength"
             icon.source: prefix + "/images/APlusPlusB.png"
             Layout.alignment: Qt.AlignCenter
-            onClicked: TrackInterface.blength()
+            onClicked: TracksInterface.blength()
         }
         Comp.IconButtonTransparent {
             objectName: "btnALength"
             icon.source: prefix + "/images/APlusPlusA.png"
             Layout.alignment: Qt.AlignCenter
-            onClicked: TrackInterface.alength()
+            onClicked: TracksInterface.alength()
         }
         Comp.IconButtonTransparent {
             icon.source: prefix + "/images/ABTrackCurve.png"
             Layout.alignment: Qt.AlignCenter
             onClicked: {
-                TrackInterface.curveLine = true
+                TracksInterface.curveLine = true
             }
         }
         Comp.IconButtonTransparent {
             icon.source: prefix + "/images/ABTrackAB.png"
             Layout.alignment: Qt.AlignCenter
             onClicked: {
-                TrackInterface.curveLine = false
+                TracksInterface.curveLine = false
             }
         }
         Comp.IconButtonTransparent {
             icon.source: prefix + "/images/Boundary.png"
             Layout.columnSpan: 2
             Layout.alignment: Qt.AlignCenter
-            onClicked: TrackInterface.createBoundaryCurve()
+            onClicked: TracksInterface.createBoundaryCurve()
         }
 
         Comp.IconButtonTransparent {
@@ -245,28 +247,28 @@ Popup {
             objectName: "btnDeletePoints"
             icon.source: prefix + "/images/HeadlandReset.png"
             Layout.alignment: Qt.AlignCenter
-            onClicked: TrackInterface.cancelTouch()
+            onClicked: TracksInterface.cancelTouch()
         }
 
         Comp.IconButtonTransparent {
             icon.source: prefix + "/images/ABLineCycleBk.png"
             Layout.alignment: Qt.AlignCenter
-            onClicked: TrackInterface.cycleBackward()
+            onClicked: TracksInterface.cycleBackward()
         }
         Comp.IconButtonTransparent {
             icon.source: prefix + "/images/ABLineCycle.png"
             Layout.alignment: Qt.AlignCenter
-            onClicked: TrackInterface.cycleForward()
+            onClicked: TracksInterface.cycleForward()
         }
         Comp.IconButtonTransparent {
             icon.source: prefix + "/images/TrackVisible.png"
             Layout.alignment: Qt.AlignCenter
-            onClicked: TrackInterface.setTrackVisible(!TrackInterface.isTrackVisible)
+            onClicked: TracksInterface.setTrackVisible(!TracksInterface.isTrackVisible)
         }
         Comp.IconButtonTransparent {
             icon.source: prefix + "/images/Trash.png"
             Layout.alignment: Qt.AlignCenter
-            onClicked: TrackInterface.deleteTrack()
+            onClicked: TracksInterface.deleteTrack()
         }
         Comp.IconButtonTransparent {
             icon.source: prefix + "/images/Time.png"
@@ -278,7 +280,7 @@ Popup {
         }
 
         Text {
-            text: TrackInterface.trackCount > 0 ? "%1/%2".arg(TrackInterface.currentTrackIndex + 1).arg(TrackInterface.trackCount) : "0/0"
+            text: TracksInterface.trackCount > 0 ? "%1/%2".arg(TracksInterface.currentTrackIndex + 1).arg(TracksInterface.trackCount) : "0/0"
             Layout.alignment: Qt.AlignCenter
         }
 
@@ -291,13 +293,13 @@ Popup {
             border.color: "darkgray"
             border.width: 1
             height: 40
-            TextInput {
+            Comp.KeyboardTextInput{
                 id: newLine
                 objectName: "drawerCurveName"
                 anchors.fill: parent
                 anchors.margins: 4
-                text: TrackInterface.trackName
-                onTextChanged: TrackInterface.trackName = text
+                text: TracksInterface.trackName
+                onTextChanged: TracksInterface.trackName = text
             }
         }
 
@@ -305,7 +307,7 @@ Popup {
             icon.source: prefix + "/images/Cancel64.png"
             Layout.alignment: Qt.AlignCenter
             onClicked: {
-                TrackInterface.cancelTrackCreation()
+                TracksInterface.cancelTrackCreation()
                 lineDrawer.visible = false
             }
         }
@@ -314,9 +316,9 @@ Popup {
             objectName: "btnDrawerSave"
             icon.source: prefix + "/images/OK64.png"
             onClicked: {
-                TrackInterface.trackName = newLine.text
-                TrackInterface.curveLine?TrackInterface.createCurve():TrackInterface.createABLine()
-                TrackInterface.saveExit()
+                TracksInterface.trackName = newLine.text
+                TracksInterface.curveLine?TracksInterface.createCurve():TracksInterface.createABLine()
+                TracksInterface.saveExit()
             }
             Layout.alignment: Qt.AlignCenter
         }

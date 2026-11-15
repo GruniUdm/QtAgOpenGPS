@@ -226,6 +226,7 @@ qt_add_executable(QtAgOpenGPS
     classes/ctraffic.cpp
     classes/ntripworker.cpp
     classes/ctrack.cpp
+    classes/ctrackdrawer.cpp
     classes/cvehicle.cpp
 )
 
@@ -376,6 +377,7 @@ qt_add_qml_module(QtAgOpenGPS
     # NOTE: settingsmanager_implementations.cpp is INCLUDED, not compiled separately
     classes/ctrack.cpp
     classes/ctrack.h
+    classes/ctrackdrawer.cpp
     classes/cvehicle.cpp
     classes/cvehicle.h
     classes/agioservice.cpp

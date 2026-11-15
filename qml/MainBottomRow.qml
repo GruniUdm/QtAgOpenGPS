@@ -242,22 +242,22 @@ Item {
             iconChecked: prefix + "/images/TrackOn.png"
             buttonText: qsTr("Track")
             onClicked: {
-                console.log("TRACK BUTTON: Clicked - isOn:", isOn, "count:", TracksInterface.count, "idx:", TracksInterface.idx)
+                // console.log("TRACK BUTTON: Clicked - isOn:", isOn, "count:", TracksInterface.count, "idx:", TracksInterface.idx)
 
-                if (!isOn && TracksInterface.count > 0) {
-                    if (TracksInterface.idx >= 0) {
-                        console.log("TRACK: Reactivating restored track index:", TracksInterface.idx)
-                        TracksInterface.select(TracksInterface.idx)
-                    } else {
-                        console.log("TRACK: No previous track, selecting first track (index 0)")
-                        TracksInterface.select(0)
-                    }
-                    btnTrack.isChecked = false
-                    isOn = true
-                } else {
-                    console.log("TRACK: Opening track menu - isOn:", isOn, "count:", TracksInterface.count)
+                // if (!isOn && TracksInterface.count > 0) {
+                //     if (TracksInterface.idx >= 0) {
+                //         console.log("TRACK: Reactivating restored track index:", TracksInterface.idx)
+                //         TracksInterface.select(TracksInterface.idx)
+                //     } else {
+                //         console.log("TRACK: No previous track, selecting first track (index 0)")
+                //         TracksInterface.select(0)
+                //     }
+                //     btnTrack.isChecked = false
+                //     isOn = true
+                // } else {
+                //     console.log("TRACK: Opening track menu - isOn:", isOn, "count:", TracksInterface.count)
                     trackButtons.visible = !trackButtons.visible
-                }
+                //}
             }
         }
     }

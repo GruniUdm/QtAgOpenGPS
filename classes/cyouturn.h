@@ -260,6 +260,7 @@ public:
 
     //called to initiate turn
     void YouTurnTrigger(CTrack &trk);
+    bool IsOnTurnPath(const Vec3 &pos) const;
 
     //Normal copmpletion of youturn
     void CompleteYouTurn();
@@ -272,7 +273,7 @@ public:
 
     //void ResetCreatedYouTurn();
 
-    void FailCreate();
+    void FailCreate(int line = 0);
 
     //build the points and path of youturn to be scaled and transformed
     void BuildManualYouLateral(bool isTurnLeft,
@@ -286,7 +287,6 @@ public:
     bool DistanceFromYouTurnLine(CNMEA &pn);
 
     //Duh.... What does this do....
-    void DrawYouTurn(QOpenGLFunctions *gl, const QMatrix4x4 &mvp);
 signals:
     //void setTriggerSequence(bool);
     //void resetSequenceEventTriggers();

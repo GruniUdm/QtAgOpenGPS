@@ -102,8 +102,6 @@ public:
                                const CBoundary &bnd,
                                const CYouTurn &yt);
 
-    void waitForBuildFinished();
-
     static void BuildNewOffsetList(QPromise<QVector<Vec3>> &promise,
                                    double distAway, CTrk track,
                                    QVector<Vec2> fenceLineEar);
@@ -120,14 +118,6 @@ public:
                              const CAHRS &ahrs,
                              CNMEA &pn);
 
-
-    void DrawCurveNew(QOpenGLFunctions *gl, const QMatrix4x4 &mvp);
-
-    void DrawCurve(QOpenGLFunctions *gl, const QMatrix4x4 &mvp,
-                   bool isFontOn, double camSetDistance,
-                   const CTrk &track,
-                   CYouTurn &yt);
-
     //void drawTram(QOpenGLFunctions *gl, const QMatrix4x4 &mvp);
 
     void BuildTram(CBoundary &bnd, CTram &tram, const CTrk &track);
@@ -137,7 +127,6 @@ public:
     void MakePointMinimumSpacing(QVector<Vec3> &xList, double minDistance);
     void SaveSmoothList(CTrk &track);
     void MoveABCurve(double dist);
-    bool PointOnLine(Vec3 pt1, Vec3 pt2, Vec3 pt);
     void AddFirstLastPoints(QVector<Vec3> &xList);
 
     static void BuildCurveGuidelines(QPromise<QVector<QVector<Vec3>>> &promise,

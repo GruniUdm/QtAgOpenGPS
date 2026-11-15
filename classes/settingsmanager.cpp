@@ -491,6 +491,22 @@ void SettingsManager::syncPropertiesFromQSettings()
         else if (key == "as/guidanceLookAheadTime") m_as_guidanceLookAheadTime.setValue(value.toDouble());
         else if (key == "as/modeMultiplierStanley") m_as_modeMultiplierStanley.setValue(value.toDouble());
 
+        // ⚡ MISSING as/ properties (were not synced before Phase 6.0.35)
+        else if (key == "as/Kp") m_as_Kp.setValue(value.toInt());
+        else if (key == "as/countsPerDegree") m_as_countsPerDegree.setValue(value.toInt());
+        else if (key == "as/ackerman") m_as_ackerman.setValue(value.toInt());
+        else if (key == "as/wasOffset") m_as_wasOffset.setValue(value.toDouble());
+        else if (key == "as/highSteerPWM") m_as_highSteerPWM.setValue(value.toInt());
+        else if (key == "as/lowSteerPWM") m_as_lowSteerPWM.setValue(value.toInt());
+        else if (key == "as/minSteerPWM") m_as_minSteerPWM.setValue(value.toInt());
+        else if (key == "as/deadZoneDelay") m_as_deadZoneDelay.setValue(value.toInt());
+        else if (key == "as/deadZoneDistance") m_as_deadZoneDistance.setValue(value.toInt());
+        else if (key == "as/deadZoneHeading") m_as_deadZoneHeading.setValue(value.toInt());
+        else if (key == "as/snapDistance") m_as_snapDistance.setValue(value.toDouble());
+        else if (key == "as/snapDistanceRef") m_as_snapDistanceRef.setValue(value.toDouble());
+        else if (key == "as/uTurnSmoothing") m_as_uTurnSmoothing.setValue(value.toInt());
+        else if (key == "as/numGuideLines") m_as_numGuideLines.setValue(value.toInt());
+        else if (key == "as/sideHillCompensation") m_as_sideHillCompensation.setValue(value.toDouble());
     }
 
     qDebug() << "SettingsManager: syncPropertiesFromQSettings() completed";

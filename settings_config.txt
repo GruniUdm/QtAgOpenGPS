@@ -4,6 +4,8 @@
 menu_language|menu/language|"en"|QString|
 # OFFSET FIX FEATURE - Added Phase 6.0.19 from backup
 feature_isOffsetFixOn|feature/isOffsetFixOn|false|bool|
+# KEEP OFFSET FIX ON - persist GPS drift offset across field sessions
+feature_isKeepOffsetFixOn|feature/isKeepOffsetFixOn|false|bool|
 ab_lineLength|ab/lineLength|1600|double|
 ardMac_hydLowerTime|ardMac/hydLowerTime|4|int|
 ardMac_hydRaiseTime|ardMac/hydRaiseTime|3|int|
@@ -43,7 +45,7 @@ as_minSteerSpeed|as/minSteerSpeed|0|double|
 as_modeMultiplierStanley|as/modeMultiplierStanley|0.6|double|
 as_modeTime|as/modeTime|1|int|
 as_modeXTE|as/modeXTE|0.1|double|
-as_numGuideLines|as/numGuideLines|10|int|
+as_numGuideLines|as/numGuideLines|3|int|
 as_sideHillCompensation|as/sideHillCompensation|0|double|
 as_snapDistance|as/snapDistance|20|double|
 as_snapDistanceRef|as/snapDistanceRef|5|double|

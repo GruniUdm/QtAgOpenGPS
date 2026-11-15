@@ -73,6 +73,7 @@ SETTINGS_PROPERTY_STRING_IMPL(transport_machine, transport, "transport/machine",
 
 
 SETTINGS_PROPERTY_IMPL(bool, feature_isOffsetFixOn, feature, "feature/isOffsetFixOn", false, setFeature_isOffsetFixOn)
+SETTINGS_PROPERTY_IMPL(bool, feature_isKeepOffsetFixOn, feature, "feature/isKeepOffsetFixOn", false, setFeature_isKeepOffsetFixOn)
 SETTINGS_PROPERTY_IMPL(bool, ardMac_isDanFoss, ardMac, "ardMac/isDanFoss", false, setArdMac_isDanFoss)
 SETTINGS_PROPERTY_IMPL(bool, ardMac_isHydEnabled, ardMac, "ardMac/isHydEnabled", 0, setArdMac_isHydEnabled)
 SETTINGS_PROPERTY_IMPL(bool, as_isAutoSteerAutoOn, as, "as/isAutoSteerAutoOn", false, setAs_isAutoSteerAutoOn)
@@ -349,7 +350,7 @@ SETTINGS_PROPERTY_IMPL(int, as_Kp, as, "as/Kp", 50, setAs_Kp)
 SETTINGS_PROPERTY_IMPL(int, as_lowSteerPWM, as, "as/lowSteerPWM", 30, setAs_lowSteerPWM)
 SETTINGS_PROPERTY_IMPL(int, as_minSteerPWM, as, "as/minSteerPWM", 25, setAs_minSteerPWM)
 SETTINGS_PROPERTY_IMPL(int, as_modeTime, as, "as/modeTime", 1, setAs_modeTime)
-SETTINGS_PROPERTY_IMPL(int, as_numGuideLines, as, "as/numGuideLines", 10, setAs_numGuideLines)
+SETTINGS_PROPERTY_IMPL(int, as_numGuideLines, as, "as/numGuideLines", 3, setAs_numGuideLines)
 SETTINGS_PROPERTY_IMPL(int, as_uTurnSmoothing, as, "as/uTurnSmoothing", 14, setAs_uTurnSmoothing)
 SETTINGS_PROPERTY_IMPL(int, display_antiAliasSamples, display, "display/antiAliasSamples", 0, setDisplay_antiAliasSamples)
 SETTINGS_PROPERTY_IMPL(int, display_brightness, display, "display/brightness", 40, setDisplay_brightness)

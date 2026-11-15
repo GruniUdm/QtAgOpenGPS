@@ -12,10 +12,11 @@ import "../components" as Comp
 import ".."
 
 Comp.TimedRectangle {
+    property var mainWindowRef: mainWindow
     id: trackButtons
     color: "white"
     z: 1
-    width: (TracksInterface.idx > -1)?marker.width*7+40:marker.width*2+15
+    width: (TracksInterface.idx > -1)?marker.width*7+40:marker.width*3+25
     height: marker.height+10
     RowLayout{
         anchors.fill: parent
@@ -24,7 +25,7 @@ Comp.TimedRectangle {
             id: marker
             icon.source: prefix + "/images/ABSnapNudgeMenuRef.png"
             Layout.alignment: Qt.AlignCenter
-            onClicked: refNudge.show()
+            onClicked: { if (mainWindowRef && mainWindowRef.refNudge) mainWindowRef.refNudge.show(); else if (refNudge) refNudge.show() }
             visible: TracksInterface.idx > -1
         }
         Comp.IconButtonColor{
@@ -46,25 +47,25 @@ Comp.TimedRectangle {
         Comp.IconButtonTransparent{
             icon.source: prefix + "/images/ABTracks.png"
             Layout.alignment: Qt.AlignCenter
-			onClicked: trackList.show()
+            onClicked: { if (mainWindowRef && mainWindowRef.trackList) mainWindowRef.trackList.show(); else if (trackList) trackList.show(); }
         }
         Comp.IconButtonTransparent{
             icon.source: prefix + "/images/AddNew.png"
             Layout.alignment: Qt.AlignCenter
             onClicked: {
-                trackNewButtons.show()
+                if (mainWindowRef && mainWindowRef.trackNewButtons) mainWindowRef.trackNewButtons.show(); else if (trackNewButtons) trackNewButtons.show()
             }
         }
         Comp.IconButtonTransparent{
             icon.source: prefix + "/images/ABDraw.png"
             Layout.alignment: Qt.AlignCenter
-            onClicked: lineDrawer.show()
-            visible: TracksInterface.idx > -1
+            onClicked: { if (mainWindowRef && mainWindowRef.lineDrawer) mainWindowRef.lineDrawer.show(); else if (lineDrawer) lineDrawer.show() }
+            //visible: TracksInterface.idx > -1
         }
         Comp.IconButtonTransparent{
             icon.source: prefix + "/images/ABSnapNudgeMenu.png"
             Layout.alignment: Qt.AlignCenter
-            onClicked: lineNudge.show()
+            onClicked: { if (mainWindowRef && mainWindowRef.lineNudge) mainWindowRef.lineNudge.show(); else if (lineNudge) lineNudge.show() }
             visible: TracksInterface.idx > -1
         }
     }

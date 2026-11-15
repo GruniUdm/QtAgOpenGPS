@@ -38,14 +38,6 @@ void CABCurve::onBuildFinished()
     m_findGlobalNearestCurvePoint = true;
 }
 
-void CABCurve::waitForBuildFinished()
-{
-    if (m_buildWatcher.isRunning())
-    {
-        m_buildWatcher.waitForFinished();
-    }
-}
-
 QVector<Vec3> CABCurve::BuildOffsetListSync(double distAway, CTrk track,
                                            QVector<Vec2> fenceLineEar)
 {
@@ -205,59 +197,70 @@ QVector<Vec3> CABCurve::BuildOffsetListSync(double distAway, CTrk track,
                 if (pt33.heading < 0) pt33.heading += glm::twoPI;
                 result.append(pt33);
 
-                if (fenceLineEar.count() > 0)
+                // Extend both ends past the boundary the same way as the current
+                // pass (BuildCurveCurrentList, AOG BuildNewOffsetList), so the next
+                // pass always crosses the turn line for the U-turn.
+                if (fenceLineEar.count() > 0 && track.mode != (int)TrackMode::bndCurve)
                 {
-                    int numAPts = 1;
-                    Vec2 newPt1, newPt2, lastPt = Vec2(result[0].easting, result[0].northing);
-                    for (int i = 1; i < result.count(); i++)
+                    const int maxSteps = 100; // 100 * 18 m, guards a heading that never leaves the fence
+                    int ptCnt = result.count() - 1;
+                    bool isAdding = false;
+                    //end
+                    for (int n = 0; n < maxSteps && glm::IsPointInPolygon(fenceLineEar, result[result.count() - 1]); n++)
                     {
-                        Vec2 pt = Vec2(result[i].easting, result[i].northing);
-                        double dist = glm::Distance(lastPt, pt);
-                        if (dist > 5)
+                        isAdding = true;
+                        for (int i = 1; i < 10; i++)
                         {
-                            numAPts++;
-                            lastPt = pt;
+                            Vec3 pt = Vec3(result[ptCnt]);
+                            pt.easting += (sin(pt.heading) * i * 2);
+                            pt.northing += (cos(pt.heading) * i * 2);
+                            result.append(pt);
+                        }
+                        ptCnt = result.count() - 1;
+                    }
+
+                    if (isAdding)
+                    {
+                        Vec3 pt = Vec3(result[result.count() - 1]);
+                        for (int i = 1; i < 5; i++)
+                        {
+                            pt.easting += (sin(pt.heading) * 2);
+                            pt.northing += (cos(pt.heading) * 2);
+                            result.append(pt);
                         }
                     }
 
-                    QVector<Vec2> arr2D(numAPts);
-                    numAPts = 1;
-                    arr2D[0] = Vec2(result[0].easting, result[0].northing);
-                    lastPt = arr2D[0];
-                    for (int i = 1; i < result.count(); i++)
+                    isAdding = false;
+
+                    //and the beginning
+                    for (int n = 0; n < maxSteps && glm::IsPointInPolygon(fenceLineEar, result[0]); n++)
                     {
-                        Vec2 pt = Vec2(result[i].easting, result[i].northing);
-                        double dist = glm::Distance(lastPt, pt);
-                        if (dist > 5)
+                        isAdding = true;
+                        Vec3 first = Vec3(result[0]);
+                        for (int i = 1; i < 10; i++)
                         {
-                            arr2D[numAPts] = pt;
-                            numAPts++;
-                            lastPt = pt;
+                            Vec3 pt = Vec3(first);
+                            pt.easting -= (sin(pt.heading) * i * 2);
+                            pt.northing -= (cos(pt.heading) * i * 2);
+                            result.insert(0, pt);
                         }
                     }
 
-                    for (int i = 0; i < numAPts; i++)
+                    if (isAdding)
                     {
-                        Vec2 pointE = Vec2(arr2D[i].easting, arr2D[i].northing);
-                        for (int j = 0; j < fenceLineEar.count(); j += 2)
+                        Vec3 pt = Vec3(result[0]);
+                        for (int i = 1; i < 5; i++)
                         {
-                            double intersectionX, intersectionZ;
-                            int res = glm::GetLineIntersection(fenceLineEar[j].easting, fenceLineEar[j].northing,
-                                                         fenceLineEar[j + 1].easting, fenceLineEar[j + 1].northing,
-                                                         pointE.easting - 1, pointE.northing,
-                                                         pointE.easting + 1, pointE.northing,
-                                                         intersectionX, intersectionZ);
-                            if (res == 1)
-                            {
-                                pointE.easting = intersectionX;
-                                pointE.northing = intersectionZ;
-                                break;
-                            }
+                            pt.easting -= (sin(pt.heading) * 2);
+                            pt.northing -= (cos(pt.heading) * 2);
+                            result.insert(0, pt);
                         }
-                        result[i].easting = pointE.easting;
-                        result[i].northing = pointE.northing;
                     }
                 }
+
+                // Same 1 m spacing as the current pass: the U-turn walks both by index
+                if (result.count() > 2)
+                    result = ResampleCurveToUniformSpacing(result, 1.0);
             }
         }
     }
@@ -758,6 +761,11 @@ void CABCurve::BuildCurveGuidelines(QPromise<QVector<QVector<Vec3>>> &promise,
 
     bool isBndExist = fenceLineEar.count() > 0;
 
+    // Fence bbox computed once for the whole generation pass (see
+    // CABLine::BuildTram for why this matters).
+    const glm::PolygonBounds fenceBounds =
+        isBndExist ? glm::PolygonBoundsOf(fenceLineEar) : glm::PolygonBounds();
+
     bool isSwitch = isHeadingSameWay;
 
     int refCount = track.curvePts.count();
@@ -768,7 +776,7 @@ void CABCurve::BuildCurveGuidelines(QPromise<QVector<QVector<Vec3>>> &promise,
     }
 
     // Left side guidelines
-    for (int numGuides = -1; numGuides > -numPasses; numGuides--)
+    for (int numGuides = -1; numGuides >= -numPasses; numGuides--)
     {
         if (promise.isCanceled())
             break;
@@ -778,13 +786,13 @@ void CABCurve::BuildCurveGuidelines(QPromise<QVector<QVector<Vec3>>> &promise,
         double nextGuideDist = 0;
         if (isHeadingSameWay)
         {
-            nextGuideDist = widthMinusOverlap * numGuides + track.nudgeDistance;
+            nextGuideDist = widthMinusOverlap * numGuides; // distAway already holds the nudge
             nextGuideDist += (isSwitch ? toolOffset * 2 : 0);
             isSwitch = !isSwitch;
         }
         else
         {
-            nextGuideDist = widthMinusOverlap * -numGuides + track.nudgeDistance;
+            nextGuideDist = widthMinusOverlap * -numGuides; // distAway already holds the nudge
             nextGuideDist += (isSwitch ? 0 : -toolOffset * 2);
             isSwitch = !isSwitch;
         }
@@ -827,13 +835,13 @@ void CABCurve::BuildCurveGuidelines(QPromise<QVector<QVector<Vec3>>> &promise,
                         + ((point.northing - newGuideList.last().northing) * (point.northing - newGuideList.last().northing));
                     if (dist > step)
                     {
-                        if (!isBndExist || glm::IsPointInPolygon(fenceLineEar, point))
+                        if (!isBndExist || glm::IsPointInPolygon(fenceLineEar, fenceBounds, point))
                             newGuideList.append(point);
                     }
                 }
                 else
                 {
-                    if (!isBndExist || glm::IsPointInPolygon(fenceLineEar, point))
+                    if (!isBndExist || glm::IsPointInPolygon(fenceLineEar, fenceBounds, point))
                         newGuideList.append(point);
                 }
             }
@@ -847,7 +855,7 @@ void CABCurve::BuildCurveGuidelines(QPromise<QVector<QVector<Vec3>>> &promise,
     }
 
     // Right side guidelines
-    for (int numGuides = 1; numGuides < numPasses; numGuides++)
+    for (int numGuides = 1; numGuides <= numPasses; numGuides++)
     {
         if (promise.isCanceled())
             break;
@@ -857,13 +865,13 @@ void CABCurve::BuildCurveGuidelines(QPromise<QVector<QVector<Vec3>>> &promise,
         double nextGuideDist = 0;
         if (isHeadingSameWay)
         {
-            nextGuideDist = widthMinusOverlap * numGuides + track.nudgeDistance;
+            nextGuideDist = widthMinusOverlap * numGuides; // distAway already holds the nudge
             nextGuideDist += (isSwitch ? toolOffset * 2 : 0);
             isSwitch = !isSwitch;
         }
         else
         {
-            nextGuideDist = widthMinusOverlap * -numGuides + track.nudgeDistance;
+            nextGuideDist = widthMinusOverlap * -numGuides; // distAway already holds the nudge
             nextGuideDist += (isSwitch ? 0 : -toolOffset * 2);
             isSwitch = !isSwitch;
         }
@@ -906,13 +914,13 @@ void CABCurve::BuildCurveGuidelines(QPromise<QVector<QVector<Vec3>>> &promise,
                         + ((point.northing - newGuideList.last().northing) * (point.northing - newGuideList.last().northing));
                     if (dist > step)
                     {
-                        if (!isBndExist || glm::IsPointInPolygon(fenceLineEar, point))
+                        if (!isBndExist || glm::IsPointInPolygon(fenceLineEar, fenceBounds, point))
                             newGuideList.append(point);
                     }
                 }
                 else
                 {
-                    if (!isBndExist || glm::IsPointInPolygon(fenceLineEar, point))
+                    if (!isBndExist || glm::IsPointInPolygon(fenceLineEar, fenceBounds, point))
                         newGuideList.append(point);
                 }
             }
@@ -1247,143 +1255,6 @@ void CABCurve::GetCurrentCurveLine(Vec3 pivot,
     }
 }
 
-void CABCurve::DrawCurveNew(QOpenGLFunctions *gl, const QMatrix4x4 &mvp)
-{
-    GLHelperOneColor gldraw;
-
-    for (int h = 0; h < desList.count(); h++) gldraw.append(QVector3D(desList[h].easting, desList[h].northing, 0));
-    gl->glLineWidth(5);
-    gldraw.draw(gl, mvp, QColor::fromRgbF(0.95f, 0.42f, 0.750f), GL_LINE_STRIP, 4.0f); //TODO is 4 pixels right?  check main form call
-    gl->glLineWidth(1);
-}
-
-void CABCurve::DrawCurve(QOpenGLFunctions *gl, const QMatrix4x4 &mvp,
-                         bool isFontOn,
-                         double camSetDistance,
-                         const CTrk &track,
-                         CYouTurn &yt)
-{
-    //double tool_toolWidth = SettingsManager::instance()->getValue("Vehicle_toolWidth;
-    //double tool_toolOverlap = SettingsManager::instance()->getValue("Vehicle_toolOverlap;
-
-
-    GLHelperColors gldraw_colors;
-    GLHelperOneColor gldraw;
-    ColorVertex cv;
-    QColor color;
-
-    double lineWidth = SettingsManager::instance()->display_lineWidth();
-    bool vehicle_isStanleyUsed = SettingsManager::instance()->vehicle_isStanleyUsed();
-
-    if (desList.count() > 0)
-    {
-        for (int h = 0; h < desList.count(); h++)
-            gldraw.append(QVector3D(desList[h].easting, desList[h].northing, 0));
-        gl->glLineWidth(lineWidth);
-        gldraw.draw(gl,mvp,QColor::fromRgbF(0.95f, 0.42f, 0.750f),GL_LINE_STRIP,lineWidth);
-        gl->glLineWidth(1);
-    }
-
-    int ptCount = track.curvePts.count();
-    if (track.mode != TrackMode::waterPivot)
-    {
-        if (track.curvePts.count() == 0) return;
-
-        gldraw.clear();
-        //cv.color = QVector4D(0.96, 0.2f, 0.2f, 1.0f);
-        for (int h = 0; h < ptCount; h++) {
-            gldraw.append(QVector3D(track.curvePts[h].easting, track.curvePts[h].northing, 0));
-        }
-        gl->glLineWidth(lineWidth);
-        gldraw.draw(gl,mvp,QColor::fromRgbF(0.96, 0.2f, 0.2f), GL_LINES, 4.0);
-        gl->glLineWidth(1);
-        if (isFontOn)
-        {
-            color.setRgbF(0.40f, 0.90f, 0.95f);
-            drawText3D(gl, mvp, track.curvePts[0].easting, track.curvePts[0].northing, "&A", 1.0, true, color);
-            drawText3D(gl, mvp, track.curvePts[track.curvePts.count() - 1].easting, track.curvePts[track.curvePts.count() - 1].northing, "&B", 1.0, true, color);
-        }
-
-        //just draw ref and smoothed line if smoothing window is open
-        if (isSmoothWindowOpen)
-        {
-            if (smooList.count() == 0) return;
-
-            gldraw.clear();
-
-            for (int h = 0; h < smooList.count(); h++)
-                gldraw.append(QVector3D(smooList[h].easting, smooList[h].northing, 0));
-            gl->glLineWidth(lineWidth);
-            gldraw.draw(gl,mvp,QColor::fromRgbF(0.930f, 0.92f, 0.260f),GL_LINES,lineWidth);
-            gl->glLineWidth(1);
-        }
-        else //normal. Smoothing window is not open.
-        {
-            if (curList.count() > 0)
-            {
-                color.setRgbF(0.95f, 0.2f, 0.95f);
-                gldraw.clear();
-
-                for (int h = 0; h < curList.count(); h++)
-                    gldraw.append(QVector3D(curList[h].easting, curList[h].northing, 0));
-
-                //ablines and curves are a line - the rest a loop
-
-                if(track.mode <= (int)TrackMode::Curve){
-                    gl->glLineWidth(lineWidth);
-                    gldraw.draw(gl,mvp,color,GL_LINE_STRIP,lineWidth);
-                    gl->glLineWidth(1);}
-                else{
-                    gl->glLineWidth(lineWidth);
-                    gldraw.draw(gl,mvp,color,GL_LINE_LOOP,lineWidth);
-                    gl->glLineWidth(1);}
-
-                if (!vehicle_isStanleyUsed && camSetDistance > -200)
-                {
-                    gldraw.clear();
-                    //Draw lookahead Point
-                    color.setRgbF(1.0f, 0.95f, 0.195f);
-                    gl->glLineWidth(lineWidth);
-                    gldraw.append(QVector3D(goalPointCu.easting, goalPointCu.northing, 0.0));
-                    gldraw.draw(gl,mvp,color,GL_POINTS,8.0f);
-                    gl->glLineWidth(1);
-                }
-
-                yt.DrawYouTurn(gl,mvp);
-
-                gldraw.clear();
-                for (int h = 0; h < curList.count(); h++)
-                    gldraw.append(QVector3D(curList[h].easting, curList[h].northing, 0));
-                gl->glLineWidth(lineWidth);
-                gldraw.draw(gl, mvp, QColor::fromRgbF(0.920f, 0.6f, 0.950f), GL_POINTS, 3.0f);
-                gl->glLineWidth(1);
-            }
-        }
-    }
-
-    else
-    {
-        if (curList.count() > 0)
-        {
-            gldraw.clear();
-            gldraw.append(QVector3D(track.ptA.easting, track.ptA.northing, 0));
-            for (int h = 0; h < curList.count(); h++)
-                gldraw.append(QVector3D(curList[h].easting, curList[h].northing, 0));
-            gl->glLineWidth(lineWidth);
-            gldraw.draw(gl, mvp, QColor::fromRgbF(0.95f, 0.2f, 0.95f),GL_LINE_STRIP, lineWidth);
-            gl->glLineWidth(1);
-
-            if (!vehicle_isStanleyUsed && camSetDistance > -200)
-            {
-                //Draw lookahead Point
-                gldraw.clear();
-                gldraw.append(QVector3D(goalPointCu.easting, goalPointCu.northing, 0.0));
-                gldraw.draw(gl, mvp, QColor::fromRgbF(1.0f, 0.95f, 0.195f), GL_POINTS, 8.0f);
-            }
-        }
-    }
-}
-
 void CABCurve::BuildTram(CBoundary &bnd, CTram &tram, const CTrk &track)
 {
     double halfWheelTrack = SettingsManager::instance()->vehicle_trackWidth() * 0.5;
@@ -1407,6 +1278,12 @@ void CABCurve::BuildTram(CBoundary &bnd, CTram &tram, const CTrk &track)
     if (tram.generateMode == 2) return;
 
     bool isBndExist = bnd.bndList.count() != 0;
+
+    // Same optimisation as CABLine::BuildTram: the fence bbox is computed once
+    // instead of walking every fence vertex for each generated tram point.
+    const glm::PolygonBounds fenceBounds =
+        isBndExist ? glm::PolygonBoundsOf(bnd.bndList[0].fenceLineEar)
+                   : glm::PolygonBounds();
 
     int refCount = track.curvePts.count();
 
@@ -1459,7 +1336,7 @@ void CABCurve::BuildTram(CBoundary &bnd, CTram &tram, const CTrk &track)
                 if (dist > 2)
                 {
                     //if inside the boundary, add
-                    if (!isBndExist || glm::IsPointInPolygon(bnd.bndList[0].fenceLineEar,point))
+                    if (!isBndExist || glm::IsPointInPolygon(bnd.bndList[0].fenceLineEar, fenceBounds, point))
                     {
                         tram.tramArr->append(point);
                     }
@@ -1507,7 +1384,7 @@ void CABCurve::BuildTram(CBoundary &bnd, CTram &tram, const CTrk &track)
                 if (dist > 2)
                 {
                     //if inside the boundary, add
-                    if (!isBndExist || glm::IsPointInPolygon(bnd.bndList[0].fenceLineEar,point))
+                    if (!isBndExist || glm::IsPointInPolygon(bnd.bndList[0].fenceLineEar, fenceBounds, point))
                     {
                         tram.tramArr->append(point);
                     }
@@ -1682,31 +1559,6 @@ void CABCurve::SaveSmoothList(CTrk &track)
         if (arr[i].heading < 0) arr[i].heading += glm::twoPI;
         track.curvePts.append(arr[i]);
     }
-}
-
-bool CABCurve::PointOnLine(Vec3 pt1, Vec3 pt2, Vec3 pt)
-{
-    Vec2 r(0, 0);
-    if (pt1.northing == pt2.northing && pt1.easting == pt2.easting) { pt1.northing -= 0.00001; }
-
-    double U = ((pt.northing - pt1.northing) * (pt2.northing - pt1.northing)) + ((pt.easting - pt1.easting) * (pt2.easting - pt1.easting));
-
-    double Udenom = pow(pt2.northing - pt1.northing, 2) + pow(pt2.easting - pt1.easting, 2);
-
-    U /= Udenom;
-
-    r.northing = pt1.northing + (U * (pt2.northing - pt1.northing));
-    r.easting = pt1.easting + (U * (pt2.easting - pt1.easting));
-
-    double minx, maxx, miny, maxy;
-
-    minx = fmin(pt1.northing, pt2.northing);
-    maxx = fmax(pt1.northing, pt2.northing);
-
-    miny = fmin(pt1.easting, pt2.easting);
-    maxy = fmax(pt1.easting, pt2.easting);
-    return (r.northing >= minx && r.northing <= maxx && (r.easting >= miny && r.easting <= maxy));
-
 }
 
 void CABCurve::AddFirstLastPoints(QVector<Vec3> &xList)

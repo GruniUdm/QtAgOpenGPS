@@ -14,6 +14,16 @@ Item {
     readonly property real padding: 5 * theme.scaleWidth
     property bool statAutoSteer: false
 
+    Connections {
+        target: mainWindow
+        function onHotKeyPressed(index) {
+            switch (index) {
+            case 8: if (btnAutoSteer.enabled) btnAutoSteer.clicked(); break
+            case 9: if (btnTrackCycle.visible) btnTrackCycle.clicked(); break
+            }
+        }
+    }
+
     onHeightChanged: {
 
         if (column.children.length > 0) {
