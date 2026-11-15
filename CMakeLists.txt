@@ -688,7 +688,7 @@ target_link_libraries(QtAgOpenGPS PRIVATE
 
 qt_add_shaders(QtAgOpenGPS "rhi_shaders"
     PREFIX "/AOG"
-    GLSL "100es,300es,150"
+    GLSL "100es,300es,140,150"
     HLSL 50
     MSL 12
     FILES
