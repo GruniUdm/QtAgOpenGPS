@@ -18,11 +18,9 @@
 #include <QLabel>
 #include <QPainter>
 #include "glm.h"
-#include "aogrenderer.h"
 #include "cpgn.h"
 #include "qmlutil.h"
 #include "glutils.h"
-#include "rendering.h"
 #include "backend.h"
 #include "mainwindowstate.h"
 #include "boundaryinterface.h"
@@ -72,7 +70,6 @@ void FormGPS::UpdateFixPosition()
     //swFrame.Stop();
     //Measure the frequency of the GPS updates
     //timeSliceOfLastFix = (double)(swFrame.elapsed()) / 1000;
-    qDebug(qpos) << "swFrame time at new frame: " << swFrame.elapsed();
     //lock.lockForWrite(); //stop GL from updating while we calculate a new position
 
     // Phase 6.0.21: Calculate Hz from CPU timer (AgIOService.nowHz/gpsHz removed)
@@ -926,8 +923,6 @@ void FormGPS::UpdateFixPosition()
                       << "isRecPath:" << RecordedPath::instance()->isFollowingRecPath;
             p_254.pgn[CPGN_FE::status] = 1;  // PHASE 6.0.29: Force ON (match C# original)
         }
-        qWarning() << "YYY Final status before send:" << (int)p_254.pgn[CPGN_FE::status] << "steerAngle:" << CVehicle::instance()->guidanceLineSteerAngle;
-
         // PHASE 6.0.42.8: Auto-snap track to pivot when autosteer turns ON
         // C# original: OpenGL.Designer.cs:1858-1876
         // Behavior: When autosteer activates, automatically center track to current tractor position
@@ -1211,11 +1206,6 @@ void FormGPS::UpdateFixPosition()
         //oglZoom_Paint();
         //processOverlapCount();
     }
-
-    qDebug(qpos) << "Time before painting field: " << (float)swFrame.nsecsElapsed() / 1000000;
-#ifdef USE_INDIRECT_RENDERING
-    oglMain_Paint();
-#endif
 
     //Both the framebuffer and the qquickitem renderer share the same interface here.
     QQuickItem *renderer = qobject_cast<QQuickItem *>(Backend::instance()->aogRenderer);

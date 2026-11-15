@@ -25,13 +25,3 @@ void CAHRS::loadSettings()
 
 }
 
-void CAHRS::changeImuHeading(double newImuHeading) {
-    imuHeading = newImuHeading;
-    qDebug() << "changed imuHeading to " << newImuHeading;
-}
-
-void CAHRS::changeImuRoll(double newImuRoll) {
-    //new roll number
-    imuRoll = newImuRoll;
-    qDebug() << "changed imuRoll to " << newImuRoll;
-}

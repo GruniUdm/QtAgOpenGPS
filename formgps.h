@@ -50,7 +50,6 @@
 //forward declare classes referred to below, to break circular
 //references in the code
 class QOpenGLShaderProgram;
-class AOGRendererInSG;
 class QQuickCloseEvent;
 class QVector3D;
 
@@ -120,17 +119,6 @@ public:
     QOffscreenSurface backSurface;
     std::unique_ptr<QOpenGLFramebufferObject> backFBO; // C++17 RAII - automatic cleanup
 
-    QSurfaceFormat zoomSurfaceFormat;
-    QOpenGLContext zoomOpenGLContext;
-    QOffscreenSurface zoomSurface;
-    std::unique_ptr<QOpenGLFramebufferObject> zoomFBO; // C++17 RAII - automatic cleanup
-
-    QSurfaceFormat mainSurfaceFormat;
-    QOpenGLContext mainOpenGLContext;
-    QOffscreenSurface mainSurface;
-
-    std::unique_ptr<QOpenGLFramebufferObject> mainFBO[2]; // C++17 RAII - automatic cleanup
-    int active_fbo=-1;
 
     /*******************
      * from FormGPS.cs *
@@ -455,13 +443,11 @@ public:
     void FileCreateElevation();
     void FileSaveSections();
     void FileCreateSections();
-    void FileCreateFlags();
     void FileCreateContour();
     void FileSaveContour();
     void FileCreateBoundary();
     void FileSaveBoundary();
     void FileSaveTram();
-    void FileSaveBackPic();
     void FileCreateRecPath();
     void FileSaveHeadland();
     void FileSaveRecPath();
@@ -610,13 +596,10 @@ private:
     void setupGui();
     void setupAgIOService();
     void connectToAgIOFactoryInstance(); // New: connect to factory-created instance
-    void testAgIOConfiguration();
     void connectFormLoopToAgIOService();
     void cleanupAgIOService();
 
     // PHASE 6.0.42: GPS jump detection helper functions
-    bool detectGPSJump(double newLat, double newLon);
-    void handleGPSJump(double newLat, double newLon);
 
 
     /**************
@@ -629,7 +612,6 @@ public:
     /****************
      * form_sim.cpp *
      ****************/
-    void simConnectSlots();
 
     /**************************
      * UI/Qt object callbacks *
@@ -637,7 +619,6 @@ public:
 
 public slots:
     // Phase 6.0.21: Receive parsed data from AgIOService
-    void onParsedDataReady(const PGNParser::ParsedData& data);
 
     // Phase 6.0.25: Separated data handlers for optimal performance
     void onNmeaDataReady(const PGNParser::ParsedData& data);    // GPS position updates
@@ -713,8 +694,6 @@ public slots:
     void snapToPivot();
 
     //displaybuttons.qml
-
-    void SwapDirection();
     void turnOffBoundAlarm();
 
     void centerOgl();
@@ -724,18 +703,11 @@ public slots:
     /***************************
      * from OpenGL.Designer.cs *
      ***************************/
-    void render_main_fbo();
-    void oglMain_Paint();
-    void openGLControl_Initialized();
-    void openGLControl_Shutdown();
     //void openGLControl_Resize();
     void onGLControl_clicked(const QVariant &event);
     void onGLControl_dragged(int startX, int startY, int mouseX, int mouseY);
 
     void oglBack_Paint();
-    void openGLControlBack_Initialized();
-
-    void oglZoom_Paint();
 
     /***
      * UDPCOMM.Designer.cs

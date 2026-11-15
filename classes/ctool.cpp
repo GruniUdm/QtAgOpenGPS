@@ -20,7 +20,6 @@
 #include <QLoggingCategory>
 
 extern QLabel *overlapPixelsWindow;
-extern QOpenGLShaderProgram *interpColorShader;
 
 Q_LOGGING_CATEGORY (ctool_log, "ctool.qtagopengps")
 

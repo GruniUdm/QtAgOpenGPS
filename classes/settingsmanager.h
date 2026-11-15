@@ -66,7 +66,6 @@ public:
     // Active vehicle profile management
     Q_INVOKABLE void setActiveVehicleProfile(const QString& profilePath);
     Q_INVOKABLE QString getActiveVehicleProfile() const;
-    Q_INVOKABLE void clearActiveVehicleProfile();
 
     // Active field profile management
     Q_INVOKABLE void setActiveFieldProfile(const QString& profilePath);
@@ -78,7 +77,6 @@ public:
     #include "settingsmanager_properties.h"
 
 signals:
-    // ===== GENERATED NOTIFY SIGNALS (401 signals) =====
     // Required for Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS signal references
     void menu_languageChanged();
     void feature_isOffsetFixOnChanged();

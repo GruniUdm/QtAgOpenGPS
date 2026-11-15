@@ -85,45 +85,6 @@ Comp.TimedRectangle{
                 BrightnessController.brightnessDown()
                 displayButtons.resetTimer()
             }
-            visible: SettingsManager.display_isBrightnessOn
-        }
-        Comp.IconButtonTransparent {
-            id: btnTiltUp
-            icon.source: prefix + "/images/TiltUp.png"
-            onClicked: {
-                Backend.tiltUp() // Qt 6.8 MODERN: Direct Q_INVOKABLE call
-                displayButtons.resetTimer() 
-            }
-        }
-        Comp.IconButtonTransparent {
-            id: btnCamera3d
-            icon.source: prefix + "/images/Camera3D64.png"
-            onClicked: {
-                Backend.view3D() // Qt 6.8 MODERN: Direct Q_INVOKABLE call
-                displayButtons.resetTimer() 
-            }
-        }
-        Comp.IconButtonTransparent {
-            id: btnCameraNorth3d
-            icon.source: prefix + "/images/CameraNorth64.png"
-            onClicked: {
-                Backend.normal3D() // Qt 6.8 MODERN: Direct Q_INVOKABLE call
-                displayButtons.resetTimer() 
-            }
-        }
-        Comp.IconButtonTransparent {
-            id: btnZoomIn
-            icon.source: prefix + "/images/ZoomIn48.png"
-            onClicked: {
-                Backend.zoomIn() // Qt 6.8 MODERN: Direct Q_INVOKABLE call
-                displayButtons.resetTimer() 
-            }
-        }
-        Rectangle {
-            id: btnHZ
-            width: btnCameraNorth3d.width
-            height: btnCameraNorth3d.height
-            radius: 10
         }
         Comp.IconButtonTransparent {
             id: btnBrightnessUp

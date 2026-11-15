@@ -84,8 +84,6 @@ public:
     void StartContourLine();
     void AddPoint(Vec3 pivot);
     void StopContourLine(QVector<QSharedPointer<QVector<Vec3>>> &contourSaveList);
-    void BuildFenceContours(CBoundary &bnd, double spacingInt, int patchCounter);
-    void DrawContourLine(QOpenGLFunctions *gl, const QMatrix4x4 &mvp, QElapsedTimer &swFrame);
     void ResetContour();
 public slots:
     void setLockToLine();

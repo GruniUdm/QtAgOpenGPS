@@ -78,66 +78,6 @@ void Tool::clearSections(QQmlListProperty<SectionProperties> *list)
 // C++ wrapper methods for sections list manipulation
 // ============================================================================
 
-void Tool::addSection(SectionProperties *section)
-{
-    if (!section)
-        return;
-
-    section->setParent(this);
-    watchSectionProperties(section);
-
-    m_sections.append(section);
-    emit sectionsChanged();
-    emit toolChanged();
-}
-
-void Tool::removeSection(SectionProperties *section)
-{
-    if (!section)
-        return;
-
-    int index = m_sections.indexOf(section);
-    if (index >= 0) {
-        m_sections.removeAt(index);
-        section->disconnect(this);
-        emit sectionsChanged();
-        emit toolChanged();
-    }
-}
-
-void Tool::removeSectionAt(int index)
-{
-    if (index < 0 || index >= m_sections.count())
-        return;
-
-    SectionProperties *section = m_sections.at(index);
-    m_sections.removeAt(index);
-    if (section) {
-        section->disconnect(this);
-    }
-    emit sectionsChanged();
-    emit toolChanged();
-}
-
-void Tool::clearAllSections()
-{
-    for (SectionProperties *section : m_sections) {
-        if (section) {
-            section->disconnect(this);
-        }
-    }
-    m_sections.clear();
-    emit sectionsChanged();
-    emit toolChanged();
-}
-
-SectionProperties* Tool::getSection(int index) const
-{
-    if (index < 0 || index >= m_sections.count())
-        return nullptr;
-    return m_sections.at(index);
-}
-
 SectionProperties* Tool::createSection()
 {
     auto *section = new SectionProperties(this);

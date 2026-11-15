@@ -49,12 +49,6 @@ public:
 
     explicit CAHRS(QObject *parent = 0);
     void loadSettings();
-
-signals:
-
-public slots:
-    void changeImuHeading(double newImuHeading);
-    void changeImuRoll(double newImuRoll);
 };
 
 #endif // CAHRS_H

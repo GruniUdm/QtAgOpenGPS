@@ -108,32 +108,6 @@ void BoundariesProperties::addOuter(BoundaryProperties *boundary)
     emit outerChanged();
 }
 
-void BoundariesProperties::removeOuter(BoundaryProperties *boundary)
-{
-    if (!boundary)
-        return;
-
-    int index = m_outer.indexOf(boundary);
-    if (index >= 0) {
-        m_outer.removeAt(index);
-        boundary->disconnect(this);
-        emit outerChanged();
-    }
-}
-
-void BoundariesProperties::removeOuterAt(int index)
-{
-    if (index < 0 || index >= m_outer.count())
-        return;
-
-    BoundaryProperties *boundary = m_outer.at(index);
-    m_outer.removeAt(index);
-    if (boundary) {
-        boundary->disconnect(this);
-    }
-    emit outerChanged();
-}
-
 void BoundariesProperties::clearAllOuter()
 {
     for (BoundaryProperties *boundary : m_outer) {
@@ -164,32 +138,6 @@ void BoundariesProperties::addInner(BoundaryProperties *boundary)
     boundary->setParent(this);
     connect(boundary, &BoundaryProperties::boundaryChanged, this, &BoundariesProperties::innerChanged);
     m_inner.append(boundary);
-    emit innerChanged();
-}
-
-void BoundariesProperties::removeInner(BoundaryProperties *boundary)
-{
-    if (!boundary)
-        return;
-
-    int index = m_inner.indexOf(boundary);
-    if (index >= 0) {
-        m_inner.removeAt(index);
-        boundary->disconnect(this);
-        emit innerChanged();
-    }
-}
-
-void BoundariesProperties::removeInnerAt(int index)
-{
-    if (index < 0 || index >= m_inner.count())
-        return;
-
-    BoundaryProperties *boundary = m_inner.at(index);
-    m_inner.removeAt(index);
-    if (boundary) {
-        boundary->disconnect(this);
-    }
     emit innerChanged();
 }
 

@@ -93,9 +93,3 @@ void ToolsWithSectionsModel::clear()
     endResetModel();
 }
 
-int ToolsWithSectionsModel::toolIndexAt(int row) const
-{
-    if (row < 0 || row >= m_toolIndices.count())
-        return -1;
-    return m_toolIndices[row];
-}

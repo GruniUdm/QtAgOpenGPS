@@ -142,11 +142,6 @@ public:
     void saveSettings();
 
     double UpdateGoalPointDistance();
-    void DrawVehicle(QOpenGLFunctions *gl, QMatrix4x4 modelview, QMatrix4x4 projection,
-                     double steerAngle,
-                     double markLeft,
-                     double markRight, double camSetDistance,
-                     QRect viewport);
 
     //C++ code should use Qt 6.8 QProperty setters above
     //QML bindings work automatically with BINDABLE functions

@@ -95,7 +95,6 @@ endif()
 #find_package(Qt6 REQUIRED COMPONENTS Core)
  find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets) #used only for opengl ?
  find_package(Qt6 REQUIRED COMPONENTS Gui)
-# find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)  # Required for QRhi (rhiresources.cpp)
  find_package(Qt6 REQUIRED COMPONENTS SerialPort)
 # find_package(Qt6 REQUIRED COMPONENTS OpenGL)
 find_package(Qt6 REQUIRED COMPONENTS Quick)
@@ -152,7 +151,6 @@ qt_add_executable(QtAgOpenGPS
     QtAgOpenGPS.rc
     # agopengps.qrc removed - resources now handled by qt_add_qml_module
     # $<$<NOT:$<BOOL:${LOCAL_QML}>>:agopengps.qrc>
-    aogrenderer.h aogrenderer.cpp
     # Phase 6.0.19: SettingsManager Qt6 Pure Architecture with generated files
     classes/settingsmanager.h classes/settingsmanager.cpp
     classes/settingsmanager_macros.h
@@ -176,10 +174,7 @@ qt_add_executable(QtAgOpenGPS
     formgps_ui_vehicle.cpp
     formheadache.h formheadache.cpp
     formheadland.h formheadland.cpp
-    formtrackdrawer.h formtrackdrawer.cpp
     glutils.h glutils.cpp
-    #rhiresources.h rhiresources.cpp
-    #rhihelpers.h rhihelpers.cpp
     qmlutil.h
     setter.h
 
@@ -194,13 +189,11 @@ qt_add_executable(QtAgOpenGPS
     classes/cdubins.h classes/cdubins.cpp
     classes/cfence.cpp
     classes/cfielddata.h classes/cfielddata.cpp
-    classes/cflag.h classes/cflag.cpp
     classes/chead.cpp
     classes/cheadline.h classes/cheadline.cpp
     classes/cnmea.h classes/cnmea.cpp
     classes/cpatches.h classes/cpatches.cpp
     classes/cpgn.h classes/cpgn.cpp
-    classes/headachedesigner.h classes/headachedesigner.cpp
     classes/csection.h classes/csection.cpp
 
     classes/ctool.h classes/ctool.cpp
@@ -228,7 +221,6 @@ qt_add_executable(QtAgOpenGPS
     classes/satellitemodel.cpp
     classes/ctraffic.cpp
     classes/ntripworker.cpp
-    classes/serialworker.cpp
     classes/ctrack.cpp
     classes/cvehicle.cpp
 )
@@ -318,7 +310,6 @@ if(NOT LOCAL_QML) #LOCAL_QML OFF or ANDROID
     process_qml_files("${CMAKE_CURRENT_SOURCE_DIR}/qml/config" CONFIG_REL_PATHS)
     process_qml_files("${CMAKE_CURRENT_SOURCE_DIR}/qml/config/steercomponents" STEERCOMPONENTS_REL_PATHS)
     process_qml_files("${CMAKE_CURRENT_SOURCE_DIR}/qml/field" FIELD_REL_PATHS)
-    process_qml_files("${CMAKE_CURRENT_SOURCE_DIR}/qml/interfaces" INTERFACES_REL_PATHS)
     process_qml_files("${CMAKE_CURRENT_SOURCE_DIR}/qml/steerconfig" STEERCONFIG_REL_PATHS)
     process_qml_files("${CMAKE_CURRENT_SOURCE_DIR}/qml/tracks" TRACKS_REL_PATHS)
     process_qml_files("${CMAKE_CURRENT_SOURCE_DIR}/qml/recpath" RECPATH_REL_PATHS)
@@ -337,7 +328,6 @@ if(NOT LOCAL_QML) #LOCAL_QML OFF or ANDROID
         ${CONFIG_REL_PATHS}
         ${STEERCOMPONENTS_REL_PATHS}
         ${FIELD_REL_PATHS}
-        ${INTERFACES_REL_PATHS}
         ${STEERCONFIG_REL_PATHS}
         ${TRACKS_REL_PATHS}
         ${RECPATH_REL_PATHS}
@@ -370,8 +360,6 @@ qt_add_qml_module(QtAgOpenGPS
     QML_FILES
     ${ALL_REL_PATHS} #all qml files
     SOURCES
-    aogrenderer.cpp
-    aogrenderer.h
     classes/settingsmanager.cpp
     classes/settingsmanager.h
     classes/settingsmanager_macros.h
@@ -392,17 +380,11 @@ qt_add_qml_module(QtAgOpenGPS
     classes/ntripworker.cpp
     classes/ntripworker.h
     # Phase 6.0.24: udpworker removed (event-driven QUdpSocket in main thread)
-    # classes/udpworker.cpp
-    # classes/udpworker.h
-    classes/serialworker.cpp
-    classes/serialworker.h
 
     RESOURCES
     ${IMAGE_REL_PATHS}
     ${SHADER_REL_PATHS}
     ${SOUND_REL_PATHS}
-    RESOURCES android/AndroidManifest.xml android/build.gradle android/res/values/libs.xml android/res/xml/qtprovider_paths.xml android/gradle/wrapper/gradle-wrapper.jar android/gradle/wrapper/gradle-wrapper.properties android/gradle.properties android/gradlew android/gradlew.bat
-    SOURCES rendering.h
     SOURCES backend/backend.h backend/backend.cpp
     SOURCES backend/brightnesscontroller.h backend/brightnesscontroller.cpp
     SOURCES backend/screenbrightness.h backend/screenbrightness.cpp
@@ -416,7 +398,6 @@ qt_add_qml_module(QtAgOpenGPS
     SOURCES backend/fieldinfo.h backend/fieldinfo.cpp
     SOURCES backend/headlandinterface.h backend/headlandinterface.cpp
     SOURCES backend/headacheinterface.h backend/headacheinterface.cpp
-    SOURCES backend/trackinterface.h backend/trackinterface.cpp
     SOURCES backend/flagsinterface.h backend/flagsinterface.cpp
     SOURCES backend/recordedpath.h backend/recordedpath.cpp
     SOURCES backend/recordedpathinterface.h backend/recordedpathinterface.cpp
@@ -439,9 +420,7 @@ qt_add_qml_module(QtAgOpenGPS
     SOURCES models/flagmodel.h models/flagmodel.cpp
     SOURCES models/blockagemodel.h models/blockagemodel.cpp
     SOURCES models/sectionbuttonsmodel.h models/sectionbuttonsmodel.cpp
-    SOURCES models/toolssectionbuttonsmodel.h models/toolssectionbuttonsmodel.cpp
     SOURCES models/toolswithsectionsmodel.h models/toolswithsectionsmodel.cpp
-    SOURCES models/fieldsmodel.h models/fieldsmodel.cpp
     SOURCES models/rcmodel.h models/rcmodel.cpp
     SOURCES backendaccess.h
 
@@ -456,7 +435,6 @@ qt_add_qml_module(QtAgOpenGPS
     SOURCES scenegraph/thicklinematerial.h scenegraph/thicklinematerial.cpp
     SOURCES scenegraph/thicklinecolorsmaterial.h scenegraph/thicklinecolorsmaterial.cpp
     SOURCES scenegraph/dashedthicklinematerial.h scenegraph/dashedthicklinematerial.cpp
-    SOURCES scenegraph/roundpointmaterial.h scenegraph/roundpointmaterial.cpp
     SOURCES scenegraph/roundpointsizematerial.h scenegraph/roundpointsizematerial.cpp
 
     #scenegraph QML properties objects
@@ -468,7 +446,6 @@ qt_add_qml_module(QtAgOpenGPS
     SOURCES scenegraph/boundaryproperties.h scenegraph/boundaryproperties.cpp
     SOURCES scenegraph/boundariesproperties.h scenegraph/boundariesproperties.cpp
     SOURCES scenegraph/tracksproperties.h scenegraph/tracksproperties.cpp
-    SOURCES scenegraph/trackproperties.h scenegraph/trackproperties.cpp
     SOURCES scenegraph/lineproperties.h scenegraph/lineproperties.cpp
     SOURCES scenegraph/layersproperties.h scenegraph/layersproperties.cpp
     SOURCES scenegraph/recordedpathproperties.h scenegraph/recordedpathproperties.cpp
@@ -485,7 +462,6 @@ qt_add_qml_module(QtAgOpenGPS
     SOURCES scenegraph/tracksnode.h scenegraph/tracksnode.cpp
     SOURCES scenegraph/recordedpathnode.h scenegraph/recordedpathnode.cpp
     SOURCES scenegraph/layersnode.h scenegraph/layersnode.cpp
-    SOURCES scenegraph/linenode.h scenegraph/linenode.cpp
 )
 
 ###### End Script of Handling QML in module ######
@@ -565,7 +541,6 @@ target_link_libraries(QtAgOpenGPS PRIVATE
     Qt6::Core
     Qt6::Widgets
     Qt6::Gui
-#    Qt6::GuiPrivate  # Required for QRhi (rhiresources.cpp)
 #   Qt6::OpenGL
     Qt6::Quick
     Qt6::QuickWidgets
@@ -612,8 +587,6 @@ qt_add_shaders(QtAgOpenGPS "rhi_shaders"
         shaders/thicklinecolors.frag
         shaders/dashedthickline.vert
         shaders/dashedthickline.frag
-        shaders/roundpoint.vert
-        shaders/roundpoint.frag
         shaders/roundpointsize.frag
         shaders/roundpointsize.vert
 )

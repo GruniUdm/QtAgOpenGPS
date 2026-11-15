@@ -57,13 +57,6 @@ QHash<int, QByteArray> FlagModel::roleNames() const
     return roles;
 }
 
-void FlagModel::setFlags(const QVector<Flag> &new_flags)
-{
-    beginResetModel();
-    flags = new_flags;
-    endResetModel();
-}
-
 void FlagModel::addFlag(const Flag &flag)
 {
     beginInsertRows(QModelIndex(), flags.count(), flags.count());

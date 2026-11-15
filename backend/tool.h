@@ -36,12 +36,7 @@ public:
     const QList<SectionProperties*>& sections() const { return m_sections; }
 
     // C++ wrapper methods for sections list manipulation
-    void addSection(SectionProperties *section);
-    void removeSection(SectionProperties *section);
-    void removeSectionAt(int index);
-    void clearAllSections();
     int numSections() const { return m_sections.count(); }
-    SectionProperties* getSection(int index) const;
     SectionProperties* createSection();  // Creates new SectionProperties and adds it
 
     // Position and orientation (updated by core logic)

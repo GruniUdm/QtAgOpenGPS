@@ -148,7 +148,6 @@ public:
     void ProcessLookAhead(int gpsHz, SectionState::State autoBtnState,
                           const CBoundary &bnd, CTram &tram);
     void BuildMachineByte(CTram &tram);
-    void DoRemoteSwitches();
 
     void clearPatches();
     void loadPatches();
@@ -170,7 +169,6 @@ public slots:
     void resetTool();
 
 signals:
-    void SetHydPosition(SectionState::State autoBtnState);
 
 };
 

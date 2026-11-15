@@ -57,7 +57,6 @@ public:
     Q_INVOKABLE void slowdown();
     Q_INVOKABLE void stop();
     Q_INVOKABLE void forward();
-    Q_INVOKABLE void reverse();
     Q_INVOKABLE void reset();
 
     Q_INVOKABLE void rotate();

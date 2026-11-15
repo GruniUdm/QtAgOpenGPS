@@ -13,10 +13,6 @@
 #include "modulecomm.h"
 
 /* Callback for Simulator new position */
-void FormGPS::simConnectSlots()
-{
-}
-
 void FormGPS::onSimNewPosition(double vtgSpeed,
                      double headingTrue,
                      double latitude,

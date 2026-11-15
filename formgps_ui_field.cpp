@@ -589,42 +589,6 @@ void FormGPS::field_delete(QString field_name) {
     field_update_list();
 }
 
-void FormGPS::field_saveas(QString field_name) {
-#ifdef __ANDROID__
-    QString directoryName = androidDirectory + QCoreApplication::applicationName() + "/Fields";
-#else
-    QString directoryName = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
-                            + "/" + QCoreApplication::applicationName() + "/Fields";
-#endif
-
-    QDir saveDir(directoryName);
-    if (!saveDir.exists()) {
-        bool ok = saveDir.mkpath(directoryName);
-        if (!ok) {
-            qWarning() << "Couldn't create path " << directoryName;
-            return;
-        }
-    }
-
-    QString jsonFilename = directoryName + "/" + field_name + "_settings.json";
-
-    // Save current field settings to JSON for auto-sync
-    qDebug() << "Field saveas: Scheduling async saveJson:" << jsonFilename;
-    QTimer::singleShot(50, this, [this, jsonFilename, field_name]() {
-        qDebug() << "Field saveas: Executing async saveJson:" << jsonFilename;
-        SettingsManager::instance()->saveJson(jsonFilename);
-
-        // Set as active field profile for future auto-saving
-        SettingsManager::instance()->setActiveFieldProfile(jsonFilename);
-        qDebug() << "Field saveas: JSON saved and set as active profile:" << jsonFilename;
-
-        // Also save traditional .txt files (existing system)
-        // This keeps compatibility with existing Field.txt, Boundary.txt etc.
-        this->field_update_list();
-        qDebug() << "Field saveas: Field list updated";
-    });
-}
-
 void FormGPS::field_load_json(QString field_name) {
 #ifdef __ANDROID__
     QString directoryName = androidDirectory + QCoreApplication::applicationName() + "/Fields";

@@ -71,18 +71,6 @@ QHash<int, QByteArray> SectionButtonsModel::roleNames() const
     return roles;
 }
 
-void SectionButtonsModel::setButtonStates(const QVector<ButtonState> &new_sectionstates)
-{
-    beginResetModel();
-
-    buttonStates = new_sectionstates;
-    //force secNumber to align with real index number
-    for (int i = 0 ; i < buttonStates.count(); i++) {
-        buttonStates[i].index = i;
-    }
-    endResetModel();
-}
-
 void SectionButtonsModel::addSectionState(const ButtonState &sectionState)
 {
     beginInsertRows(QModelIndex(), buttonStates.count(), buttonStates.count());

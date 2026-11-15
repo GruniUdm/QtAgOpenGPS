@@ -15,7 +15,6 @@
 #include <QCoreApplication>
 #include <functional>
 #include <assert.h>
-#include "aogrenderer.h"
 //include "qmlsectionbuttons.h"
 #include "cboundarylist.h"
 #include "classes/satellitemodel.h"
@@ -24,13 +23,11 @@
 #include <QTranslator>
 // FormLoop removed - Phase 4.4: AgIOService standalone
 #include <algorithm>
-#include "rendering.h"
 #include "backend.h"
 #include "backendaccess.h"
 #include "boundaryinterface.h"
 #include "recordedpathinterface.h"
 #include "fieldinterface.h"
-#include "trackinterface.h"
 #include "mainwindowstate.h"
 #include "flagsinterface.h"
 #include "recordedpath.h"
@@ -434,11 +431,6 @@ void FormGPS::pathNew(const QString& pathName) {
     qDebug() << "Path saved as:" << filename;
 }
 
-void FormGPS::fieldDelete(const QString& fieldName) {
-    // Modern implementation - same logic as field_delete(QString)
-    field_delete(fieldName);
-}
-
 void FormGPS::loadBoundaryFromKML(QString filename) {
     // Modern implementation
     boundary_new_from_KML(filename);
@@ -573,13 +565,10 @@ void FormGPS::on_language_changed() {
     }
 
     if (!translationLoaded) {
-        // qDebug() << "Failed to load translation for:" << lang;
-
         if (lang != "en") {
             for (const QString &path : paths) {
                 if (m_translator->load(path.arg("en"))) {
                     translationLoaded = true;
-                    //qDebug() << "Loaded English fallback from:" << path.arg("en");
                     break;
                 }
             }

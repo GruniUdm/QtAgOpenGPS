@@ -269,13 +269,6 @@ QString SettingsManager::getActiveVehicleProfile() const
     return m_activeVehicleProfilePath;
 }
 
-void SettingsManager::clearActiveVehicleProfile()
-{
-    QMutexLocker locker(&m_accessMutex);
-    m_activeVehicleProfilePath.clear();
-    qDebug() << "SettingsManager: Active vehicle profile cleared";
-}
-
 void SettingsManager::setActiveFieldProfile(const QString& profilePath)
 {
     // Step 1: Save current profile if one is active
@@ -498,8 +491,6 @@ void SettingsManager::syncPropertiesFromQSettings()
         else if (key == "as/guidanceLookAheadTime") m_as_guidanceLookAheadTime.setValue(value.toDouble());
         else if (key == "as/modeMultiplierStanley") m_as_modeMultiplierStanley.setValue(value.toDouble());
 
-        // All critical vehicle and autosteer properties now synchronized
-        // TODO Phase 7: Generate complete mapping from settingsmanager_properties.h for ALL 385 properties
     }
 
     qDebug() << "SettingsManager: syncPropertiesFromQSettings() completed";

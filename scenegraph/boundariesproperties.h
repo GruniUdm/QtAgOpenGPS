@@ -40,16 +40,12 @@ public:
 
     // C++ wrapper methods for outer list manipulation
     void addOuter(BoundaryProperties *boundary);
-    void removeOuter(BoundaryProperties *boundary);
-    void removeOuterAt(int index);
     void clearAllOuter();
     int outerCount() const { return m_outer.count(); }
     BoundaryProperties* outerAt(int index) const;
 
     // C++ wrapper methods for inner list manipulation
     void addInner(BoundaryProperties *boundary);
-    void removeInner(BoundaryProperties *boundary);
-    void removeInnerAt(int index);
     void clearAllInner();
     int innerCount() const { return m_inner.count(); }
     BoundaryProperties* innerAt(int index) const;

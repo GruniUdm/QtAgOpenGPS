@@ -43,7 +43,6 @@ public:
     QHash<int, QByteArray> roleNames() const override;
 
     // Data management
-    void setFlags(const QVector<Flag> &flags);
     void addFlag(const Flag &flag);
     void removeFlag(int id);
     void clear();

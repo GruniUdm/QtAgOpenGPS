@@ -198,11 +198,6 @@ void SimInterface::stop() {
     m_stepDistance = 0;
 }
 
-void SimInterface::reverse() {
-    m_stepDistance = 0;
-    isAccelBack = true;
-}
-
 void SimInterface::forward() {
     m_stepDistance = 0;
     isAccelForward = true;

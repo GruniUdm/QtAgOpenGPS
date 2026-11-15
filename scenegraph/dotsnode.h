@@ -30,7 +30,6 @@ public:
     void addDot(const ColorSizeVertexVectors &dot);
 
     // Add multiple dots
-    void addDots(const QVector<ColorSizeVertexVectors> &dots);
 
     // Build or rebuild the geometry from accumulated dots
     // Call this after adding dots to create/update the geometry node

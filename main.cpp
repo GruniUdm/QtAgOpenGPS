@@ -8,7 +8,6 @@
 #include <QCoreApplication>
 #include <QLabel>
 #include "classes/settingsmanager.h"  // MASSIVE MIGRATION: New SettingsManager
-#include "aogrenderer.h"
 #include "classes/agioservice.h"      // For auto-registration + C++ usage
 #include "backend/serverimportservice.h"
 #include "classes/ctrack.h"           // For auto-registration + C++ usage

@@ -121,7 +121,6 @@ Drawer {
                     anchors.bottom: parent.bottom
                     anchors.bottomMargin: 5
                     font.pixelSize: 20
-                    // Threading Phase 1: Current field directory display
                     text: SettingsManager.f_currentDir
                 }
             }

@@ -62,11 +62,6 @@ public:
     static WorldGrid *create(QQmlEngine *qmlEngine, QJSEngine *jsEngine);
 
     // Drawing methods
-    void DrawFieldSurface(QOpenGLFunctions *gl, const QMatrix4x4 &mvp,
-                          bool isTextureOn, QColor fieldColor, double _gridZoom);
-    void DrawWorldGrid(QOpenGLFunctions *gl, QMatrix4x4 modelview, QMatrix4x4 projection,
-                       double _gridZoom, QColor gridColor);
-    void destroyGLBuffers();
 
     // ===== QML PROPERTIES =====
     SIMPLE_BINDABLE_PROPERTY(double, northingMax)

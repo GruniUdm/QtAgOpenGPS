@@ -124,20 +124,3 @@ inline void CNMEA::updateMPerDegreeLat() {
 }
 
 
-QString CNMEA::GetLocalToWSG84_KML(double Easting, double Northing)
-{
-    double latStart = m_latStart;
-    double lonStart = m_lonStart;
-    double mPerDegreeLat = m_mPerDegreeLat;
-
-    double Lat = (Northing / mPerDegreeLat) + latStart;
-
-    // Phase 6.0.20 Task 24 Step 3.5: Calculate mPerDegreeLon locally with calculated latitude
-    double mPerDegreeLon = 111412.84 * cos(Lat * 0.01745329251994329576923690766743)
-                         - 93.5 * cos(3.0 * Lat * 0.01745329251994329576923690766743)
-                         + 0.118 * cos(5.0 * Lat * 0.01745329251994329576923690766743);
-
-    double Lon = (Easting / mPerDegreeLon) + lonStart;
-
-    return QString("%1, %2, 0").arg(Lon,0,'g',7).arg(Lat,0,'g',7); //shouldn't use locale
-}

@@ -20,11 +20,6 @@ void DotsNode::addDot(const ColorSizeVertexVectors &dot)
     m_dots.append(dot);
 }
 
-void DotsNode::addDots(const QVector<ColorSizeVertexVectors> &dots)
-{
-    m_dots.append(dots);
-}
-
 void DotsNode::build()
 {
     if (m_dots.isEmpty()) {

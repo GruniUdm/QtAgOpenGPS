@@ -31,7 +31,6 @@ public:
 
     // Utility
     int count() const { return m_toolIndices.count(); }
-    int toolIndexAt(int row) const;
 
 signals:
     void toolAdded(int toolIndex);

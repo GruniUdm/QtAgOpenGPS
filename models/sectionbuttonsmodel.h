@@ -36,7 +36,6 @@ public:
     QHash<int, QByteArray> roleNames() const override;
 
     // Data management
-    void setButtonStates(const QVector<ButtonState> &new_sectionstates);
     void addSectionState(const ButtonState &sectionState);
     void removeRowAt(int at_index);
     void clear();

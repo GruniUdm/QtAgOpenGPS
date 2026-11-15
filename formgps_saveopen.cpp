@@ -50,17 +50,6 @@ QString caseInsensitiveFilename(const QString &directory, const QString &filenam
 
 }
 
-void FormGPS::ExportFieldAs_ISOXMLv3()
-{
-    //TODO use xml library
-}
-
-void FormGPS::ExportFieldAs_ISOXMLv4()
-{
-    //TODO use xml library
-
-}
-
 void FormGPS::FileSaveHeadLines()
 {
 #ifdef __ANDROID__
@@ -2020,35 +2009,6 @@ void FormGPS::FileCreateBoundary()
     writer << "$Boundary" << Qt::endl;
 }
 
-void FormGPS::FileCreateFlags()
-{
-    //create a new flags file, overwriting if it alraedy existis.
-#ifdef __ANDROID__
-    QString directoryName = androidDirectory + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
-#else
-    QString directoryName = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
-                            + "/" + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
-#endif
-
-    QDir saveDir(directoryName);
-    if (!saveDir.exists()) {
-        bool ok = saveDir.mkpath(directoryName);
-        if (!ok) {
-            qWarning() << "Couldn't create path " << directoryName;
-            return;
-        }
-    }
-
-    QString filename = directoryName + "/" + caseInsensitiveFilename(directoryName, "Flags.txt");
-
-    QFile flagsFile(filename);
-    if (!flagsFile.open(QIODevice::WriteOnly))
-    {
-        qWarning() << "Couldn't open " << filename << "for writing!";
-        return;
-    }
-}
-
 void FormGPS::FileCreateContour()
 {
     QString myFilename;
@@ -2262,59 +2222,6 @@ void FormGPS::FileSaveTram()
                 << (*tram.tramList[i])[h].northing << Qt::endl;
             }
         }
-    }
-}
-
-void FormGPS::FileSaveBackPic()
-{
-    WorldGrid &worldGrid = *WorldGrid::instance();
-
-#ifdef __ANDROID__
-    QString directoryName = androidDirectory + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
-#else
-    QString directoryName = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
-                            + "/" + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
-#endif
-
-    QDir saveDir(directoryName);
-    if (!saveDir.exists()) {
-        bool ok = saveDir.mkpath(directoryName);
-        if (!ok) {
-            qWarning() << "Couldn't create path " << directoryName;
-            return;
-        }
-    }
-
-    QString filename = directoryName + "/" + caseInsensitiveFilename(directoryName, "BackPic.txt");
-
-    QFile backFile(filename);
-    if (!backFile.open(QIODevice::WriteOnly))
-    {
-        qWarning() << "Couldn't open " << filename << "for writing!";
-        return;
-    }
-
-    QTextStream writer(&backFile);
-    writer.setLocale(QLocale::C);
-    writer.setRealNumberNotation(QTextStream::FixedNotation);
-
-    writer << "$BackPic" << Qt::endl;
-
-    if (worldGrid.isGeoMap())
-    {
-        writer << "True" << Qt::endl;
-        writer << worldGrid.eastingMaxGeo() << Qt::endl;
-        writer << worldGrid.eastingMinGeo() << Qt::endl;
-        writer << worldGrid.northingMaxGeo() << Qt::endl;
-        writer << worldGrid.northingMinGeo() << Qt::endl;
-    }
-    else
-    {
-        writer << "False" << Qt::endl;
-        writer << 300 << Qt::endl;
-        writer << -300 << Qt::endl;
-        writer << 300 << Qt::endl;
-        writer << -300 << Qt::endl;
     }
 }
 
@@ -2975,11 +2882,5 @@ QString FormGPS::GetBoundaryPointsLatLon(int bndNum)
     }
 
     return sb;
-}
-
-void FormGPS::FileUpdateAllFieldsKML()
-{
-    //Update or add the current field to the Field.kml file
-    //TODO: use XML library
 }
 
