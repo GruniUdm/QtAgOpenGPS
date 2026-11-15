@@ -223,6 +223,7 @@ void SettingsManager::initializeFromSettings()
     m_sound_autoSteerSound.setValue(m_qsettings->value("sound/autoSteerSound", true).toBool());
     m_sound_isHydLiftOn.setValue(m_qsettings->value("sound/isHydLiftOn", true).toBool());
     m_sound_isSectionOn.setValue(m_qsettings->value("sound/isSectionOn", true).toBool());
+    m_sound_isRCAlarmOn.setValue(m_qsettings->value("sound/isRCAlarmOn", false).toBool());
     m_sound_isUturnOn.setValue(m_qsettings->value("sound/isUturnOn", true).toBool());
     m_tool_defaultSectionWidth.setValue(m_qsettings->value("tool/defaultSectionWidth", 2).toDouble());
     m_tool_isDirectionMarkers.setValue(m_qsettings->value("tool/isDirectionMarkers", true).toBool());

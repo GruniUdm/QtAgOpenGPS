@@ -222,5 +222,17 @@ Item {
     SoundEffect{
         id: youturnFail
         source: prefix + "/sounds/TF012.wav"
+    }
+    SoundEffect{
+        id: rateAlarmSound
+        source: prefix + "/sounds/RC_alarm.wav"
     }//endregion sounds
+
+    Connections{
+        target: RateControl
+        function onIsRateAlarmChanged(){
+            if(RateControl.isRateAlarm)
+                rateAlarmSound.play()
+        }
+    }
  }

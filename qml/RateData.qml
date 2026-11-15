@@ -20,14 +20,33 @@ Comp.MoveablePopup {
     property double currentActualRate: 0
     property double currentQuantity: 0
     property double currentSetRate: 0
+    property double currentPWM: 0
+    property double currentActualPWM: 0
     property string currentProductName: ""
     property bool currentProductActive: false
+    property double tankQtty: 0
 
     // Свойства для активности кнопок
     property bool product1Active: false
     property bool product2Active: false
     property bool product3Active: false
     property bool product4Active: false
+
+    // Единица нормы продукта: «л/га», «кг/мин», «об/ч» и т.п. (слоты 17 и 13)
+    function rateUnits(idx) {
+        var s = SettingsManager["rate_confProduct" + idx];
+        var u = (s && s.length > 17) ? s[17] : 0;
+        var c = (s && s.length > 13) ? s[13] : 0;
+        var qabbr = ["л", "гал", "кг", "г", "lb", "об"];
+        var cabbr = ["акр", "га", "мин", "ч"];
+        return qabbr[u] + "/" + cabbr[c];
+    }
+
+    // Фактический ШИМ с модуля (PGN 240, byte 10)
+    function actualPWM(idx) {
+        var d = rcModel.get(idx);
+        return d ? (d.productActualPWM || 0) : 0;
+    }
 
     // Функция для обновления всех данных
     function updateAllData() {
@@ -41,10 +60,14 @@ Comp.MoveablePopup {
                 currentActualRate = data.productActualRate || 0;
                 currentQuantity = data.productQuantity || 0;
                 currentSetRate = data.productSetRate || 0;
+                currentPWM = data.productPWM || 0;
+                currentActualPWM = data.productActualPWM || 0;
                 currentProductName = data.productName || ("Product " + (currentProductIndex + 1));
                 currentProductActive = data.productIsActive || false;
             }
         }
+
+        tankQtty = SettingsManager["rate_confProduct" + currentProductIndex][16] || 0;
 
         // Обновляем активности кнопок
         for (var i = 0; i < 4 && i < rcModel.count; i++) {
@@ -96,7 +119,8 @@ Comp.MoveablePopup {
 
         Comp.TopLine {
             id: rcDataTopLine
-            onBtnCloseClicked: rcDataPopup.visible = false
+            maximize: true
+            onBtnCloseClicked: rcDataPopup.visible = false;
             titleText: currentProductName
         }
 
@@ -194,7 +218,7 @@ Comp.MoveablePopup {
 
                 Text {
                     anchors.fill: parent
-                    text: qsTr("Уставка")
+                    text: RateControl.manualMode ? qsTr("Man PWM") : qsTr("Rate Target: %1").arg(rateUnits(currentProductIndex))
                     font.pixelSize: 18 * theme.scaleHeight
                     color: aogInterface.backgroundColor
                     verticalAlignment: Text.AlignVCenter
@@ -202,7 +226,7 @@ Comp.MoveablePopup {
                 }
             }
 
-            // Поле уставки - занимает 2 колонки, текст по центру
+            // Поле уставки/ручного PWM - занимает 2 колонки, текст по центру
             Rectangle {
                 id: target
                 Layout.row: 1
@@ -218,7 +242,7 @@ Comp.MoveablePopup {
 
                 Text {
                     anchors.fill: parent
-                    text: Math.round(currentSetRate)
+                    text: RateControl.manualMode ? Math.round(currentPWM) : Math.round(currentSetRate)
                     font.pixelSize: 18 * theme.scaleHeight
                     verticalAlignment: Text.AlignVCenter
                     horizontalAlignment: Text.AlignHCenter
@@ -243,7 +267,7 @@ Comp.MoveablePopup {
 
                 Text {
                     anchors.fill: parent
-                    text: qsTr("Расход")
+                    text: applied.pwmShow ? qsTr("PWM:") : (applied.clicked ? qsTr("Rate Act: %1").arg(rateUnits(currentProductIndex)):qsTr("Rate Mom: %1").arg(rateUnits(currentProductIndex)))
                     font.pixelSize: 18 * theme.scaleHeight
                     color: aogInterface.backgroundColor
                     verticalAlignment: Text.AlignVCenter
@@ -261,13 +285,14 @@ Comp.MoveablePopup {
                 Layout.fillHeight: true
                 Layout.preferredHeight: 40 * theme.scaleHeight
                 property bool clicked: false
+                property bool pwmShow: false
                 color: aogInterface.backgroundColor
                 border.color: "black"
                 radius: 10
 
                 Text {
                     anchors.fill: parent
-                    text: applied.clicked ? Math.round(currentActualRate) : Math.round(currentSmoothRate)
+                    text: applied.pwmShow ? Math.round(currentActualPWM) : (applied.clicked ? Math.round(currentActualRate) : Math.round(currentSmoothRate))
                     font.pixelSize: 18 * theme.scaleHeight
                     color: "black"
                     verticalAlignment: Text.AlignVCenter
@@ -276,7 +301,17 @@ Comp.MoveablePopup {
 
                 MouseArea {
                     anchors.fill: parent
-                    onClicked: applied.clicked = !applied.clicked
+                    onClicked: {
+                        // Цикл: плавная → фактическая → ШИМ → плавная
+                        if (applied.clicked) {
+                            applied.clicked = false;
+                            applied.pwmShow = true;
+                        } else if (applied.pwmShow) {
+                            applied.pwmShow = false;
+                        } else {
+                            applied.clicked = true;
+                        }
+                    }
                 }
             }
 
@@ -293,11 +328,26 @@ Comp.MoveablePopup {
 
                 Text {
                     anchors.fill: parent
-                    text: qsTr("Применено")
+                    text: qtty.clicked ? qsTr("Applied") : qsTr("Left")
                     font.pixelSize: 18 * theme.scaleHeight
                     color: aogInterface.backgroundColor
                     verticalAlignment: Text.AlignVCenter
                     horizontalAlignment: Text.AlignHCenter
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: {
+                        if (qtty.clicked) {
+                            RateControl.resetQuantity(currentProductIndex);
+                        } else {
+                            tankQtty = SettingsManager["rate_confProduct" + currentProductIndex][16];
+                        }
+                    }
+                    onPressAndHold: {
+                        tankVol.value = SettingsManager["rate_confProduct" + currentProductIndex][16];
+                        resetTank.visible = true;
+                    }
                 }
             }
 
@@ -317,7 +367,7 @@ Comp.MoveablePopup {
 
                 Text {
                     anchors.fill: parent
-                    text: qtty.clicked ? Math.round(currentQuantity) : "0 л"
+                    text: qtty.clicked ? Math.round(currentQuantity) : Math.round(tankQtty - currentQuantity)
                     font.pixelSize: 18 * theme.scaleHeight
                     verticalAlignment: Text.AlignVCenter
                     horizontalAlignment: Text.AlignHCenter
@@ -330,24 +380,33 @@ Comp.MoveablePopup {
             }
 
             // Строка 4: Нижняя панель
-            // Имя продукта - 2 колонки, текст по центру
+            // Кнопка режима Авто/Руч - 2 колонки
             Rectangle {
+                id: automan
                 Layout.row: 4
                 Layout.column: 0
                 Layout.columnSpan: 2
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.preferredHeight: 40 * theme.scaleHeight
-                color: "transparent"
+                color: RateControl.manualMode ? "green" : aogInterface.backgroundColor
+                border.color: "black"
+                radius: 10
 
                 Text {
                     anchors.fill: parent
-                    text: " "
+                    text: RateControl.manualMode ? qsTr("Man")
+                        : (MainWindowState.autoBtnState == SectionState.Auto
+                           || MainWindowState.manualBtnState == SectionState.On)
+                            ? qsTr("Auto") : qsTr("Off")
                     font.pixelSize: 18 * theme.scaleHeight
-                    color: aogInterface.backgroundColor
                     verticalAlignment: Text.AlignVCenter
                     horizontalAlignment: Text.AlignHCenter
-                    elide: Text.ElideRight
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: RateControl.manualMode = !RateControl.manualMode
                 }
             }
 
@@ -361,7 +420,12 @@ Comp.MoveablePopup {
                 Layout.preferredHeight: 40 * theme.scaleHeight
                 icon.source: prefix + "/images/ratec-down.png"
                 enabled: currentProductIndex >= 0 && currentProductIndex < 4 && currentProductActive
-                onClicked: RateControl.decreaseSetRate(currentProductIndex, 10);
+                onClicked: {
+                    if (RateControl.manualMode)
+                        RateControl.rate_bump(false, currentProductIndex);
+                    else
+                        RateControl.decreaseSetRate(currentProductIndex, 10);
+                }
             }
 
             // Кнопка увеличения - 1 колонка
@@ -374,7 +438,81 @@ Comp.MoveablePopup {
                 Layout.preferredHeight: 40 * theme.scaleHeight
                 icon.source: prefix + "/images/ratec-up.png"
                 enabled: currentProductIndex >= 0 && currentProductIndex < 4 && currentProductActive
-                onClicked: RateControl.increaseSetRate(currentProductIndex, 10);
+                onClicked: {
+                    if (RateControl.manualMode)
+                        RateControl.rate_bump(true, currentProductIndex);
+                    else
+                        RateControl.increaseSetRate(currentProductIndex, 10);
+                }
+            }
+        }
+    }
+
+    Dialog{
+        id: resetTank
+        height: 350  * theme.scaleHeight
+        width:350  * theme.scaleWidth
+        visible: false
+        anchors.centerIn: parent
+
+        modal: true
+
+        Comp.TopLine{
+            id: resetTopLine
+            titleText: qsTr("Reset Qtty")
+            onBtnCloseClicked: resetTank.visible = false
+        }
+
+        Rectangle{
+            id: resetMain
+            anchors.bottom: parent.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: resetTopLine.bottom
+            color: "lightgray"
+            border.color: "black"
+            border.width: 2
+            Column{
+                anchors.top: parent.top
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.topMargin: 10  * theme.scaleHeight
+                width: children.width
+                height: children.height
+                spacing: 20 * theme.scaleHeight
+                Comp.SpinBoxCustomized {
+                    id: tankVol
+                    from: 0
+                    to: 10000
+                    editable: true
+                    text: qsTr("Tank Qtty: ")
+                    onValueModified: {
+                        var idx = currentProductIndex;
+                        var settings = SettingsManager["rate_confProduct" + idx];
+                        settings[16] = tankVol.value;
+                    }
+                }
+                Comp.IconButtonTransparent{
+                    text: qsTr("Reset Applied")
+                    icon.source: prefix + "/images/tank_empty.png"
+                    onClicked: RateControl.resetQuantity(currentProductIndex);
+                }
+                Comp.IconButtonTransparent{
+                    text: qsTr("Fill Tank")
+                    icon.source: prefix + "/images/tank_full.png"
+                    onClicked: {
+                        var idx = currentProductIndex;
+                        var settings = SettingsManager["rate_confProduct" + idx];
+                        settings[16] = tankVol.value;
+                        tankQtty = tankVol.value;
+                    }
+                }
+            }
+            Comp.IconButtonTransparent{
+                anchors.margins: 10  * theme.scaleHeight
+                anchors.bottom: parent.bottom
+                anchors.right: parent.right
+                icon.source: prefix + "/images/Cancel64.png"
+                onClicked: resetTank.visible = false
             }
         }
     }

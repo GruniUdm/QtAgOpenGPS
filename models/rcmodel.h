@@ -18,7 +18,10 @@ public:
         ActualRateRole,
         QuantityRole,
         PWMRole,
-        IsActiveRole
+        ActualPWMRole,
+        IsActiveRole,
+        TargetUPMPerMinRole,
+        AppliedUPMPerMinRole
     };
     Q_ENUM(Roles)
 
@@ -30,7 +33,10 @@ public:
         double actualRate;
         double quantity;
         int pwm;
+        int actualPwm = 0;
         bool isActive;
+        double targetUPM = 0;
+        double appliedUPM = 0;
     };
 
     explicit RCModel(QObject *parent = nullptr);
@@ -42,10 +48,8 @@ public:
 
     // Методы для доступа по индексу
     Q_INVOKABLE QVariantMap get(int index) const;
-    Q_INVOKABLE int getProductId(int index) const;
 
     // Data management
-    void setProducts(const QVector<Product> &products);
     void addProduct(const Product &product);
     void clear();
 
@@ -54,9 +58,12 @@ public:
     void updateActualRate(int index, double newRate);
     void updateQuantity(int index, double newRate);
     void updatePWM(int index, int pwm);
+    void updateActualPWM(int index, int pwm);
     void updateSetRate(int index, double newRate);
     void updateName(int index, const QString &name);
     void updateIsActive(int index, bool isActive);
+    void updateTargetUPM(int index, double upm);
+    void updateAppliedUPM(int index, double upm);
 
     // Utility
     int count() const { return m_products.count(); }
@@ -69,7 +76,10 @@ signals:
     void actualRateChanged(int index, double newRate);
     void productActiveChanged(int index, bool isActive);
     void pwmChanged(int index, int pwm);
+    void actualPWMChanged(int index, int pwm);
     void quantityChanged(int index, double newRate);
+    void targetUPMChanged(int index, double upm);
+    void appliedUPMChanged(int index, double upm);
 
 private:
     QVector<Product> m_products;

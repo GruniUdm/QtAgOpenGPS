@@ -1233,13 +1233,15 @@ void FormGPS::UpdateFixPosition()
     Backend::instance()->m_fixFrame.northing = CVehicle::instance()->pivotAxlePos.northing;
     Backend::instance()->m_fixFrame.heading = CVehicle::instance()->pivotAxlePos.heading;
 
-    Blockage::instance()->current_speed = pn.speed;
+    Blockage::instance()->setSpeed(pn.speed);
 
-    RateControl::instance()->speed = pn.speed;
+    RateControl::instance()->speed = CVehicle::instance()->avgSpeed();
     RateControl::instance()->width = tool.applyWidth;
     RateControl::instance()->swidth = SettingsManager::instance()->vehicle_toolWidth();
-    RateControl::instance()->aBtnState = (MainWindowState::instance()->autoBtnState() == SectionState::Auto);
-    RateControl::instance()->mBtnState = (MainWindowState::instance()->manualBtnState() == SectionState::On);
+    // Режим rate control теперь считается в RateControl::updateModeState()
+    // (ручной — automan из RateData.qml, авто — обе мастер-кнопки секций)
+    //RateControl::instance()->aBtnState = (MainWindowState::instance()->autoBtnState() == SectionState::Auto);
+    //RateControl::instance()->mBtnState = (MainWindowState::instance()->manualBtnState() == SectionState::On);
 
     // === IMU Data Updates (5 properties) ===
     // imuRoll already contains filtered/corrected value from onImuDataReady/onSteerDataReady

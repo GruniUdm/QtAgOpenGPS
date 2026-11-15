@@ -73,6 +73,18 @@ Window {
     color: "#0d0d0d"
     width: theme.defaultWidth
 
+    // Split layout state: "" (single, FieldViewItem full) or one of the
+    // four dockable data views.
+    property string activeRightView: ""   // "" | "yield" | "plough" | "rate" | "blockage"
+
+    function toggleRightView(name) {
+        activeRightView = (activeRightView === name) ? "" : name
+    }
+
+    function closeRightView() {
+        activeRightView = ""
+    }
+
     // onVisibleChanged: if(SettingsManager.display_isStartFullscreen){
     //                       mainWindow.showMaximized()
     //                   }
@@ -544,17 +556,44 @@ Window {
                                Backend.resetDirection()
                                console.log(qmlLog, "reset direction pressed")
                                mouse.accepted = false
-
                            }
             }
-            //            Rectangle{
-            //              // to show the reset vehicle direction button for testing purposes
-            //                color: "blue"
-            //                anchors.fill: resetDirection
-            //            }
 
         } // MouseArea
 
+    }
+
+    // Right half dock for the four data views (split mode)
+    Item {
+        id: rightDock
+        visible: mainWindow.activeRightView !== ""
+        anchors.top: topLine.bottom
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        width: parent.width / 2
+
+        DockView.RateDock {
+            anchors.fill: parent
+            visible: mainWindow.activeRightView === "rate"
+        }
+        DockView.PloughDock {
+            anchors.fill: parent
+            visible: mainWindow.activeRightView === "plough"
+        }
+        DockView.YieldDock {
+            anchors.fill: parent
+            visible: mainWindow.activeRightView === "yield"
+        }
+        DockView.BlockageDock {
+            anchors.fill: parent
+            // фон дока до края экрана, содержимое не заезжает под кнопки MainRightColumn
+            rightInset: rightColumn.visible ? rightColumn.width + rightColumn.anchors.rightMargin * 2 : 0
+            visible: mainWindow.activeRightView === "blockage"
+        }
+        DockView.CameraDock {
+            anchors.fill: parent
+            visible: mainWindow.activeRightView === "camera"
+        }
     }
 
     Rectangle{

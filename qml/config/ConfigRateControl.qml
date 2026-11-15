@@ -19,13 +19,35 @@ Rectangle{
         if (visible) loadCurrentProduct();
     }
 
-    onProdIDChanged: {
-    if (ratePWMUP.enabled)
-    {manPWM.text = qsTr("Manual PWM 0");}
-    }
-
     property int prodID: 0;
     property bool notSaved: false
+    property bool calibrationMode: false
+
+    function currentCalIndex() {
+        RateControl.setCurrentProductIndex(prodID);
+        return prodID;
+    }
+
+    // перечитывает настройки продукта из SettingsManager (калибровка пишет их напрямую)
+    function reloadProductSettings() {
+        var live = [];
+        switch (prodID) {
+        case 0: live = SettingsManager.rate_confProduct0; break;
+        case 1: live = SettingsManager.rate_confProduct1; break;
+        case 2: live = SettingsManager.rate_confProduct2; break;
+        case 3: live = SettingsManager.rate_confProduct3; break;
+        }
+        if (live.length) {
+            products[prodID].settings = live;
+            loadCurrentProduct();
+        }
+    }
+
+    function phaseText(phase) {
+        if (phase === 1) return qsTr("In Process…");
+        if (phase === 2) return qsTr("Input Result");
+        return qsTr("Waiting");
+    }
 
     property var products: [
         {
@@ -52,6 +74,7 @@ Rectangle{
 
     function loadCurrentProduct() {
         var product = products[prodID];
+        RateControl.setCurrentProductIndex(prodID);
 
         moduleID.value = product.settings[0];
         prodDensityBox.value = product.settings[1];
@@ -69,6 +92,9 @@ Rectangle{
         cboxRateCoverageUnits.currentIndex = product.settings[13];
         minSpeed.value = product.settings[14];
         minUPM.value = product.settings[15];
+        tankVol.value = product.settings[16];
+        if (product.settings.length > 17)
+            cboxRateQuantityUnits.currentIndex = product.settings[17];
 
         notSaved = false;
     }
@@ -92,36 +118,55 @@ Rectangle{
         product.settings[13] = Number(cboxRateCoverageUnits.currentIndex);
         product.settings[14] = minSpeed.value;
         product.settings[15] = minUPM.value;
+        product.settings[16] = tankVol.value;
+        if (product.settings.length <= 17) product.settings.length = 18;
+        product.settings[17] = Number(cboxRateQuantityUnits.currentIndex);
 
         SettingsManager.rate_productName0 = products[0].name;
         SettingsManager.rate_productName1 = products[1].name;
         SettingsManager.rate_productName2 = products[2].name;
         SettingsManager.rate_productName3 = products[3].name;
 
+        // Пишем вектор настроек текущего продукта обратно в SettingsManager
+        var s = products[prodID].settings;
+        switch (prodID) {
+        case 0: SettingsManager.rate_confProduct0 = s; break;
+        case 1: SettingsManager.rate_confProduct1 = s; break;
+        case 2: SettingsManager.rate_confProduct2 = s; break;
+        case 3: SettingsManager.rate_confProduct3 = s; break;
+        }
+
         notSaved = false;
         ModuleComm.modulesSend242()
     }
 
-    function getCurrentPWM() {
-        if (!RateControl.rcModel || prodID < 0 || prodID >= RateControl.rcModel.count)
-            return 0;
-
-        var data = RateControl.rcModel.get(prodID);
-        return data ? data.productPWM || 0 : 0;
+    // сокращение единицы количества/массы продукта (слот 17): 0=л,1=гал,2=кг,3=г,4=lb,5=об
+    function qtyUnitAbbr(idx) {
+        var u = (products[idx] && products[idx].settings.length > 17) ? products[idx].settings[17] : 0;
+        switch (u) {
+        case 1: return "гал";
+        case 2: return "кг";
+        case 3: return "г";
+        case 4: return "lb";
+        case 5: return "об";
+        default: return "л";
+        }
     }
 
-    Connections {
-        target: RateControl.rcModel
-        onDataChanged: {
-            if (topLeft.row <= prodID && bottomRight.row >= prodID) {
-                manPWM.text = qsTr("Manual PWM: ") + getCurrentPWM();
-            }
+    // сокращение единицы покрытия (слот 13): 0=акр,1=га,2=мин,3=ч
+    function coverageAbbr(idx) {
+        var c = (products[idx] && products[idx].settings.length > 13) ? products[idx].settings[13] : 0;
+        switch (c) {
+        case 1: return "га";
+        case 2: return "мин";
+        case 3: return "ч";
+        default: return "акр";
         }
+    }
 
-        onPwmChanged: {
-            manPWM.text = qsTr("Manual PWM: ") + getCurrentPWM();
-
-        }
+    // полная единица нормы, напр. "кг/га"
+    function rateUnitsString(idx) {
+        return qtyUnitAbbr(idx) + "/" + coverageAbbr(idx);
     }
 
     Label{
@@ -160,7 +205,7 @@ Rectangle{
         Item {
             Layout.preferredWidth: parent.width * 0.5
             Layout.alignment: Qt.AlignCenter
-            height: childrenRect.height
+            Layout.preferredHeight: 50 * theme.scaleHeight
 
             Rectangle {
                 anchors.centerIn: parent
@@ -168,7 +213,7 @@ Rectangle{
                 height: productName.height + 8
                 color: "transparent"
 
-                TextField {
+                KeyboardTextField{
                     id: productName
                     anchors.centerIn: parent
                     width: parent.width
@@ -206,8 +251,9 @@ Rectangle{
     GridLayout {
         id: mainGrid
         anchors.fill: parent
+        visible: !calibrationMode
         columns: 5
-        rows: 4
+        rows: 5
         columnSpacing: 10 * theme.scaleWidth
         rowSpacing: 15 * theme.scaleHeight
 
@@ -493,11 +539,163 @@ Rectangle{
                 onActivated: notSaved = true
             }
         }
+
+        Item {
+            Layout.row: 3
+            Layout.column: 3
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+
+            SpinBoxCustomized {
+                id: tankVol
+                anchors.centerIn: parent
+                from: 0
+                to: 10000
+                editable: true
+                enabled: cboxIsRateControlOn.checked
+                onValueModified: notSaved = true
+                text: qsTr("Tank Volume (L): ")
+            }
+        }
+
+        Item {
+            Layout.row: 3
+            Layout.column: 4
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+
+            ComboBoxCustomized {
+                id: cboxRateQuantityUnits
+                anchors.centerIn: parent
+                enabled: cboxIsRateControlOn.checked
+                editable: false
+                model: ListModel {
+                    ListElement { text: qsTr("Liters (l)"); }
+                    ListElement { text: qsTr("Gallons (gal)"); }
+                    ListElement { text: qsTr("Kilograms (kg)"); }
+                    ListElement { text: qsTr("Grams (g)"); }
+                    ListElement { text: qsTr("Pounds (lb)"); }
+                    ListElement { text: qsTr("Revolutions (rev)"); }
+                }
+                text: qsTr("Unit of quantity/mass")
+                onActivated: notSaved = true
+            }
+        }
+    }
+
+    // === Calibration panel (norm/flow calibration) ===
+    // Replaces the normal settings grid while calibrationMode is active.
+    Item {
+        id: calibrationPanel
+        anchors.fill: parent
+        visible: calibrationMode
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 10 * theme.scaleHeight
+
+            Label {
+                text: qsTr("Sensor Calibration")
+                font.bold: true
+                horizontalAlignment: Text.AlignHCenter
+                Layout.fillWidth: true
+            }
+
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 2
+                columnSpacing: 15 * theme.scaleWidth
+                rowSpacing: 10 * theme.scaleHeight
+
+                Label { text: qsTr("Pulses:"); Layout.alignment: Qt.AlignRight }
+                Label { text: RateControl.calPulseCount.toFixed(0) }
+
+                Label { text: qsTr("Expectation (%1):").arg(qtyUnitAbbr(prodID)); Layout.alignment: Qt.AlignRight }
+                Label { text: RateControl.calExpectedAmount.toFixed(1) }
+
+                Label { text: qsTr("Applied (%1):").arg(qtyUnitAbbr(prodID)); Layout.alignment: Qt.AlignRight }
+                KeyboardTextField{
+                    id: calMeasuredField
+                    Layout.fillWidth: true
+                    enabled: RateControl.calPowerOn && !RateControl.calRunning
+                    text: "0"
+                    // только числовые значения (пусть и с дробной частью) + числовая клавиатура
+                    validator: DoubleValidator {
+                        bottom: 0
+                        // верхняя граница не ограничена — объём калибровки
+                        // может быть большим (значение > 0)
+                        decimals: 2
+                        notation: DoubleValidator.StandardNotation
+                    }
+                    inputMethodHints: Qt.ImhFormattedNumbersOnly
+                    // живой пересчёт нового калибр. фактора по мере ввода (запятая→точка)
+                    onTextChanged: {
+                        RateControl.setCalMeasuredAmount(Number(text.replace(",", ".")))
+                    }
+                    onEditingFinished: RateControl.setCalMeasuredAmount(Number(text.replace(",", ".")))
+                    // The custom keyboard does not trigger editingFinished, so
+                    // its Enter has to commit the value the same way.
+                    kbOnEnter: function() { RateControl.setCalMeasuredAmount(Number(text.replace(",", "."))) }
+                    onEnabledChanged: {
+                        if (enabled) text = "0"
+                    }
+                }
+
+                Label { text: qsTr("PWM:"); Layout.alignment: Qt.AlignRight }
+                Label { text: RateControl.calPWM.toFixed(0) }
+
+                Label { text: qsTr("New Factor (imp./%1):").arg(qtyUnitAbbr(prodID)); Layout.alignment: Qt.AlignRight }
+                Label { text: RateControl.calMeterCal.toFixed(1) }
+
+                Label { text: qsTr("Phase:"); Layout.alignment: Qt.AlignRight }
+                Label { text: phaseText(RateControl.calPhase) }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignHCenter
+                spacing: 10 * theme.scaleWidth
+
+                IconButtonTransparent {
+                    //text: qsTr("Старт калибровки")
+                    enabled: !RateControl.calRunning && RateControl.calModuleOnline
+                    onClicked: RateControl.calibrateStart(currentCalIndex())
+                    icon.source: prefix + "/images/Play.png"
+                }
+                IconButtonTransparent {
+                    //text: qsTr("Стоп")
+                    enabled: RateControl.calRunning
+                    onClicked: RateControl.calibrateStop(currentCalIndex())
+                    icon.source: prefix + "/images/Stop.png"
+                }
+                IconButtonTransparent {
+                    //text: qsTr("Сохранить калибровку")
+                    enabled: RateControl.calPowerOn && !RateControl.calRunning
+                    onClicked: {
+                        RateControl.setCalMeasuredAmount(Number(calMeasuredField.text.replace(",", ".")));
+                        RateControl.calibrateSave(currentCalIndex());
+                        calibrationMode = false;
+                        notSaved = false;
+                        reloadProductSettings();
+                    }
+                    icon.source: prefix + "/images/ToolAcceptChange.png"
+                }
+                // IconButtonTransparent {
+                //     //text: qsTr("Отмена")
+                //     onClicked: {
+                //         RateControl.calibrateCancel(currentCalIndex());
+                //         calibrationMode = false;
+                //     }
+                //     icon.source: prefix + "/images/Cancel64.png"
+                // }
+            }
+        }
     }
 }
 
     IconButtonTransparent{
         id: back
+        visible: !calibrationMode
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.topMargin: 20 * theme.scaleHeight
@@ -522,6 +720,7 @@ Rectangle{
 
     IconButtonTransparent{
         id: loadSetRC
+        visible: !calibrationMode
         anchors.bottom: parent.bottom
         anchors.left: back.right
         anchors.topMargin: 20 * theme.scaleHeight
@@ -538,6 +737,7 @@ Rectangle{
 
     IconButtonColor{
         id: cboxIsRateControlOn
+        visible: !calibrationMode
         height: loadSetRC.height
         anchors.bottom: parent.bottom
         anchors.left: loadSetRC.right
@@ -551,8 +751,11 @@ Rectangle{
         onClicked: notSaved = true
     }
 
+
+
     IconButtonTransparent{
-        id: ratePWMauto
+        id: btnSpeedSource
+        visible: !calibrationMode
         height: loadSetRC.height
         anchors.bottom: parent.bottom
         anchors.left: cboxIsRateControlOn.right
@@ -560,49 +763,62 @@ Rectangle{
         anchors.bottomMargin: 20 * theme.scaleHeight
         anchors.rightMargin: 20 * theme.scaleHeight
         anchors.leftMargin: 20 * theme.scaleHeight
-        icon.source: prefix + "/images/AutoStop.png"
-        onClicked: RateControl.rate_pwm_auto(prodID)
+        checkable: true
+        checked: RateControl.useWheelSpeed
+        icon.source: prefix + "/images/Con_SourcesGPSSingle.png"
+        iconChecked: prefix + "/images/Images/z_Tire.png"
+        onClicked: RateControl.setSpeedSource(RateControl.useWheelSpeed ? 0 : 1)
         enabled: cboxIsRateControlOn.checked
-    }
-
-    IconButtonTransparent{
-        id: ratePWMUP
-        height: loadSetRC.height
-        anchors.bottom: parent.bottom
-        anchors.left: ratePWMauto.right
-        anchors.topMargin: 20 * theme.scaleHeight
-        anchors.bottomMargin: 20 * theme.scaleHeight
-        anchors.rightMargin: 20 * theme.scaleHeight
-        anchors.leftMargin: 20 * theme.scaleHeight
-        icon.source: prefix + "/images/UpArrow64.png"
-        onClicked: RateControl.rate_bump(true, prodID)
-        enabled: cboxIsRateControlOn.checked
-
-        Label{
-            id: manPWM
+        Text {
             anchors.bottom: parent.top
-            anchors.bottomMargin: 20 * theme.scaleHeight
             anchors.horizontalCenter: parent.horizontalCenter
-            text: qsTr("Manual PWM ") + getCurrentPWM()
+            anchors.bottomMargin: 20 * theme.scaleHeight
+            text: qsTr("GPS / Wheel")
+            font.pixelSize: 14
         }
     }
 
     IconButtonTransparent{
-        id: ratePWMDN
+        id: calibrationToggle
+        visible: !calibrationMode
         height: loadSetRC.height
         anchors.bottom: parent.bottom
-        anchors.left: ratePWMUP.right
+        anchors.left: btnSpeedSource.right
         anchors.topMargin: 20 * theme.scaleHeight
         anchors.bottomMargin: 20 * theme.scaleHeight
         anchors.rightMargin: 20 * theme.scaleHeight
         anchors.leftMargin: 20 * theme.scaleHeight
-        icon.source: prefix + "/images/DnArrow64.png"
-        onClicked: RateControl.rate_bump(false, prodID)
         enabled: cboxIsRateControlOn.checked
+        //checkable: true
+        //checked: calibrationMode
+        icon.source: prefix + "/images/weight-scale.png"
+        //iconChecked: prefix + "/images/back-button.png"
+        onClicked: {
+            calibrationMode = true;
+            //RateControl.calibrateCancel(currentCalIndex());
+            //if (calibrationMode) notSaved = false;
+        }
+    }
+
+    IconButtonTransparent{
+        id: btnCalCancel
+        visible: calibrationMode
+        anchors.right: parent.right
+        anchors.topMargin: 20 * theme.scaleHeight
+        anchors.bottomMargin: 20 * theme.scaleHeight
+        anchors.rightMargin: 20 * theme.scaleHeight
+        anchors.leftMargin: 20 * theme.scaleHeight
+        anchors.bottom: parent.bottom
+        icon.source: prefix + "/images/back-button.png"
+        onClicked: {
+            RateControl.calibrateCancel(currentCalIndex());
+            calibrationMode = false;
+        }
     }
 
     IconButtonTransparent{
         id: btnPinsSave
+        visible: !calibrationMode
         anchors.right: parent.right
         anchors.topMargin: 20 * theme.scaleHeight
         anchors.bottomMargin: 20 * theme.scaleHeight
@@ -610,12 +826,7 @@ Rectangle{
         anchors.leftMargin: 20 * theme.scaleHeight
         anchors.bottom: parent.bottom
         icon.source: notSaved?prefix + "/images/ToolAcceptNotSaved.png":prefix + "/images/ToolAcceptChange.png"
-        Text{
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.right: parent.left
-            anchors.rightMargin: 5
-            text: qsTr("Send + Save");
-        }
+        text: qsTr("Send + Save");
         onClicked: saveCurrentProduct()
     }
 }

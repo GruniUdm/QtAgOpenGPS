@@ -187,9 +187,9 @@ Dialog {
                     id:modulesMenubtn
                     icon.source: prefix + "/images/Config/Con_ModulesMenu.png"
                 }
-                ButtonGroup {
-                    buttons: [ configModulesSettings, configModulesPinsbtn,  configBlockageMonbtn, configRateControlbtn]
-                }
+    ButtonGroup {
+        buttons: [ configModulesSettings, configModulesPinsbtn,  configBlockageMonbtn, configRateControlbtn, configYieldbtn, configPloughbtn]
+    }
                 Column{
                     id: modulesMenu
                     visible: modulesMenubtn.checked

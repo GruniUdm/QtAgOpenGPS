@@ -141,6 +141,7 @@ SETTINGS_PROPERTY_DECLARATIONS(bool, seed_blockageIsOn, setSeed_blockageIsOn)
 SETTINGS_PROPERTY_DECLARATIONS(bool, sound_autoSteerSound, setSound_autoSteerSound)
 SETTINGS_PROPERTY_DECLARATIONS(bool, sound_isHydLiftOn, setSound_isHydLiftOn)
 SETTINGS_PROPERTY_DECLARATIONS(bool, sound_isSectionOn, setSound_isSectionOn)
+SETTINGS_PROPERTY_DECLARATIONS(bool, sound_isRCAlarmOn, setSound_isRCAlarmOn)
 SETTINGS_PROPERTY_DECLARATIONS(bool, sound_isUturnOn, setSound_isUturnOn)
 SETTINGS_PROPERTY_DECLARATIONS(bool, tool_isDirectionMarkers, setTool_isDirectionMarkers)
 SETTINGS_PROPERTY_DECLARATIONS(bool, tool_isDisplayTramControl, setTool_isDisplayTramControl)
@@ -303,6 +304,7 @@ SETTINGS_PROPERTY_DECLARATIONS(double, menu_pitchDistance, setMenu_pitchDistance
 SETTINGS_PROPERTY_DECLARATIONS(double, menu_youSkipWidth, setMenu_youSkipWidth)
 SETTINGS_PROPERTY_DECLARATIONS(double, sim_latitude, setSim_latitude)
 SETTINGS_PROPERTY_DECLARATIONS(double, sim_longitude, setSim_longitude)
+SETTINGS_PROPERTY_DECLARATIONS(double, rate_calSpeed, setRate_calSpeed)
 
 SETTINGS_PROPERTY_DECLARATIONS(int, ardMac_hydLowerTime, setArdMac_hydLowerTime)
 SETTINGS_PROPERTY_DECLARATIONS(int, ardMac_hydRaiseTime, setArdMac_hydRaiseTime)
@@ -368,6 +370,7 @@ SETTINGS_PROPERTY_DECLARATIONS(int, sound_volume, setSound_volume)
 SETTINGS_PROPERTY_DECLARATIONS(int, ntrip_packetSize, setNtrip_packetSize)
 SETTINGS_PROPERTY_DECLARATIONS(int, port_baudRateRadio, setPort_baudRateRadio)
 SETTINGS_PROPERTY_DECLARATIONS(int, port_baudRateRtcm, setPort_baudRateRtcm)
+SETTINGS_PROPERTY_DECLARATIONS(int, rate_speedSource, setRate_speedSource)
 
 // QColor Properties (29 properties) - DECLARATIONS ONLY
 SETTINGS_PROPERTY_COLOR_DECLARATIONS(color_sec01, setColor_sec01)

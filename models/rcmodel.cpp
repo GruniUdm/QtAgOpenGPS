@@ -34,8 +34,14 @@ QVariant RCModel::data(const QModelIndex &index, int role) const
         return product.quantity;
     case PWMRole:
         return product.pwm;
+    case ActualPWMRole:
+        return product.actualPwm;
     case IsActiveRole:
         return product.isActive;
+    case TargetUPMPerMinRole:
+        return product.targetUPM;
+    case AppliedUPMPerMinRole:
+        return product.appliedUPM;
     default:
         return QVariant();
     }
@@ -53,7 +59,10 @@ QVariantMap RCModel::get(int index) const
         map["productActualRate"] = product.actualRate;
         map["productQuantity"] = product.quantity;
         map["productPWM"] = product.pwm;
+        map["productActualPWM"] = product.actualPwm;
         map["productIsActive"] = product.isActive;
+        map["productTargetUPM"] = product.targetUPM;
+        map["productAppliedUPM"] = product.appliedUPM;
     }
     return map;
 }
@@ -68,24 +77,11 @@ QHash<int, QByteArray> RCModel::roleNames() const
     roles[ActualRateRole] = "productActualRate";
     roles[QuantityRole] = "productQuantity";
     roles[PWMRole] = "productPWM";
+    roles[ActualPWMRole] = "productActualPWM";
     roles[IsActiveRole] = "productIsActive";
+    roles[TargetUPMPerMinRole] = "productTargetUPM";
+    roles[AppliedUPMPerMinRole] = "productAppliedUPM";
     return roles;
-}
-
-int RCModel::getProductId(int index) const
-{
-    if (index >= 0 && index < m_products.count()) {
-        return m_products[index].id;
-    }
-    return -1;
-}
-
-void RCModel::setProducts(const QVector<Product> &products)
-{
-    beginResetModel();
-    m_products = products;
-    endResetModel();
-    emit countChanged();
 }
 
 void RCModel::addProduct(const Product &product)
@@ -182,4 +178,34 @@ void RCModel::updatePWM(int index, int pwm)
     QModelIndex modelIndex = createIndex(index, 0);
     emit dataChanged(modelIndex, modelIndex, {PWMRole});
     emit pwmChanged(index, pwm);
+}
+
+void RCModel::updateActualPWM(int index, int pwm)
+{
+    if (index < 0 || index >= m_products.count()) return;
+
+    m_products[index].actualPwm = pwm;
+    QModelIndex modelIndex = createIndex(index, 0);
+    emit dataChanged(modelIndex, modelIndex, {ActualPWMRole});
+    emit actualPWMChanged(index, pwm);
+}
+
+void RCModel::updateTargetUPM(int index, double upm)
+{
+    if (index < 0 || index >= m_products.count()) return;
+
+    m_products[index].targetUPM = upm;
+    QModelIndex modelIndex = createIndex(index, 0);
+    emit dataChanged(modelIndex, modelIndex, {TargetUPMPerMinRole});
+    emit targetUPMChanged(index, upm);
+}
+
+void RCModel::updateAppliedUPM(int index, double upm)
+{
+    if (index < 0 || index >= m_products.count()) return;
+
+    m_products[index].appliedUPM = upm;
+    QModelIndex modelIndex = createIndex(index, 0);
+    emit dataChanged(modelIndex, modelIndex, {AppliedUPMPerMinRole});
+    emit appliedUPMChanged(index, upm);
 }

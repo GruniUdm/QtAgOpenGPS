@@ -215,6 +215,7 @@ seed_numRows|seed/numRows|32|int|
 sound_autoSteerSound|sound/autoSteerSound|true|bool|
 sound_isHydLiftOn|sound/isHydLiftOn|true|bool|
 sound_isSectionOn|sound/isSectionOn|true|bool|
+sound_isRCAlarmOn|sound/isRCAlarmOn|false|bool|
 sound_isUturnOn|sound/isUturnOn|true|bool|
 tool_defaultSectionWidth|tool/defaultSectionWidth|2|double|
 tool_isDirectionMarkers|tool/isDirectionMarkers|true|bool|
@@ -390,14 +391,16 @@ mod_isMachineConnected|agio/isMachineConnected|false|bool|
 ip_localAOG|agio/localAOGIP|"127.0.0.1"|QString|
 udp_isSendNMEAToUDP|agio/sendNMEAToUDP|false|bool|
 bluetooth_deviceList|bluetooth/deviceList|""|QVariantList|
-rate_confProduct0|rate/confProduct0|0, 1, 14, 1, 0, 100, 255, 1, 800, 100, 1, 0, 0, 1, 0, 0, 1, 0|QVector<int>|
-rate_confProduct1|rate/confProduct1|1, 1, 14, 1, 0, 100, 255, 1, 800, 100, 1, 0, 0, 1, 0, 0, 1, 0|QVector<int>|
-rate_confProduct2|rate/confProduct2|2, 1, 14, 1, 0, 100, 255, 1, 800, 100, 1, 0, 0, 1, 0, 0, 1, 0|QVector<int>|
-rate_confProduct3|rate/confProduct3|3, 1, 14, 1, 0, 100, 255, 1, 800, 100, 1, 0, 0, 1, 0, 0, 1, 0|QVector<int>|
+rate_confProduct0|rate/confProduct0|0, 1, 14, 1, 0, 100, 255, 1, 800, 100, 1, 0, 0, 1, 0, 0, 1000, 0|QVector<int>|
+rate_confProduct1|rate/confProduct1|1, 1, 14, 1, 0, 100, 255, 1, 800, 100, 1, 0, 0, 1, 0, 0, 1000, 0|QVector<int>|
+rate_confProduct2|rate/confProduct2|2, 1, 14, 1, 0, 100, 255, 1, 800, 100, 1, 0, 0, 1, 0, 0, 1000, 0|QVector<int>|
+rate_confProduct3|rate/confProduct3|3, 1, 14, 1, 0, 100, 255, 1, 800, 100, 1, 0, 0, 1, 0, 0, 1000, 0|QVector<int>|
 rate_productName0|rate/productName0|"0"|QString|
 rate_productName1|rate/productName1|"1"|QString|
 rate_productName2|rate/productName2|"2"|QString|
 rate_productName3|rate/productName3|"3"|QString|
+rate_speedSource|rate/speedSource|0|int|
+rate_calSpeed|rate/calSpeed|8|double|
 menu_isKeyboardOn|menu/isKeyboardOn|false|bool|
 display_isPolygons|display/isPolygons|false|bool|
 serverImport_serverUrl|serverImport/serverUrl|""|QString|

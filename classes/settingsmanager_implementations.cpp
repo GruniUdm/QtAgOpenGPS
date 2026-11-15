@@ -142,6 +142,7 @@ SETTINGS_PROPERTY_IMPL(bool, seed_blockageIsOn, seed, "seed/blockageIsOn", false
 SETTINGS_PROPERTY_IMPL(bool, sound_autoSteerSound, sound, "sound/autoSteerSound", true, setSound_autoSteerSound)
 SETTINGS_PROPERTY_IMPL(bool, sound_isHydLiftOn, sound, "sound/isHydLiftOn", true, setSound_isHydLiftOn)
 SETTINGS_PROPERTY_IMPL(bool, sound_isSectionOn, sound, "sound/isSectionOn", true, setSound_isSectionOn)
+SETTINGS_PROPERTY_IMPL(bool, sound_isRCAlarmOn, sound, "sound/isRCAlarmOn", false, setSound_isRCAlarmOn)
 SETTINGS_PROPERTY_IMPL(bool, sound_isUturnOn, sound, "sound/isUturnOn", true, setSound_isUturnOn)
 SETTINGS_PROPERTY_IMPL(bool, tool_isDirectionMarkers, tool, "tool/isDirectionMarkers", true, setTool_isDirectionMarkers)
 SETTINGS_PROPERTY_IMPL(bool, tool_isDisplayTramControl, tool, "tool/isDisplayTramControl", true, setTool_isDisplayTramControl)
@@ -305,6 +306,7 @@ SETTINGS_PROPERTY_IMPL(double, menu_pitchDistance, menu, "menu/pitchDistance", 0
 SETTINGS_PROPERTY_IMPL(double, menu_youSkipWidth, menu, "menu/youSkipWidth", 0.0, setMenu_youSkipWidth)
 SETTINGS_PROPERTY_IMPL(double, sim_latitude, sim, "sim/latitude", 53.2813, setSim_latitude)
 SETTINGS_PROPERTY_IMPL(double, sim_longitude, sim, "sim/longitude", -110.0063, setSim_longitude)
+SETTINGS_PROPERTY_IMPL(double, rate_calSpeed, rate, "rate/calSpeed", 8, setRate_calSpeed)
 
 
 SETTINGS_PROPERTY_IMPL(int, ardMac_hydLowerTime, ardMac, "ardMac/hydLowerTime", 4, setArdMac_hydLowerTime)
@@ -371,6 +373,7 @@ SETTINGS_PROPERTY_IMPL(int, sound_volume, sound, "sound/volume", 50, setSound_vo
 SETTINGS_PROPERTY_IMPL(int, ntrip_packetSize, agio, "agio/ntripPacketSize", 256, setNtrip_packetSize)
 SETTINGS_PROPERTY_IMPL(int, port_baudRateRadio, agio, "agio/baudRateRadio", 9600, setPort_baudRateRadio)
 SETTINGS_PROPERTY_IMPL(int, port_baudRateRtcm, agio, "agio/baudRateRtcm", 9600, setPort_baudRateRtcm)
+SETTINGS_PROPERTY_IMPL(int, rate_speedSource, rate, "rate/speedSource", 0, setRate_speedSource)
 
 
 // QColor Implementations (29 properties)

@@ -292,6 +292,7 @@ signals:
     void sound_autoSteerSoundChanged();
     void sound_isHydLiftOnChanged();
     void sound_isSectionOnChanged();
+    void sound_isRCAlarmOnChanged();
     void sound_isUturnOnChanged();
     void tool_defaultSectionWidthChanged();
     void tool_isDirectionMarkersChanged();
@@ -475,6 +476,8 @@ signals:
     void rate_productName1Changed();
     void rate_productName2Changed();
     void rate_productName3Changed();
+    void rate_speedSourceChanged();
+    void rate_calSpeedChanged();
     void menu_isKeyboardOnChanged();
     void display_isPolygonsChanged();
     void serverImport_serverUrlChanged();

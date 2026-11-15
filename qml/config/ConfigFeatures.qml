@@ -204,6 +204,14 @@ Item {
                     isChecked: SettingsManager.sound_isSectionOn
                     onCheckedChanged: SettingsManager.sound_isSectionOn = checked
                 }
+
+                DisplayAndFeaturesBtns{
+                    id: ratecontrolSound
+                    text: qsTr("RC Alarm")
+                    icon.source: prefix + "/images/Config/spray_sound.png"
+                    isChecked: SettingsManager.sound_isRCAlarmOn
+                    onCheckedChanged: SettingsManager.sound_isRCAlarmOn = checked
+                }
                 /*DisplayAndFeaturesBtns{
                 id: boundaryApproachSound
                     Layout.alignment: Qt.AlignCenter
