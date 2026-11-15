@@ -466,14 +466,8 @@ public:
     void FileSaveFlags();
     void FileSaveNMEA();
     void FileSaveElevation();
-    void FileSaveSingleFlagKML2(int flagNumber);
-    void FileSaveSingleFlagKML(int flagNumber);
-    void FileMakeKMLFromCurrentPosition(double lat, double lon);
-    void ExportFieldAs_KML();
-    void FileUpdateAllFieldsKML();
+    Q_INVOKABLE void ExportFieldAs_KML();
     QString GetBoundaryPointsLatLon(int bndNum);
-    void ExportFieldAs_ISOXMLv3();
-    void ExportFieldAs_ISOXMLv4();
 
     /************************
      * formgps_settimgs.cpp *

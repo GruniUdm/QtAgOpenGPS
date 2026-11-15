@@ -574,104 +574,56 @@ void FormGPS::MakeFlagMark(QOpenGLFunctions *gl)
 
     qDebug(form_opengl_log) << "mouse down at " << mouseX << ", " << mouseY;
 
-    //figure out what the screen coordinates of all the flags are
-    //check for clicks within a bounding box.
-    //select it.  popup box to edit name or allow delete?
+    // Build the same projection/modelview matrices as mouseClickToField()
+    // so world->screen projection lines up with the click coordinates.
+    Camera &camera = *Camera::instance();
 
-    //if no flag is clicked on, deselect flag. Maybe do this in
-    //qml and javascript?
-}
-
-//DrawTramMarkers moved to QML
-void FormGPS::DrawTramMarkers()
-{
-    /*3 states. On, off, manual on
-     *  0 and 1 are automatic
-     *  0 off
-     *  1 on
-     *  2 manual
-     *  "flash" happens in qml.
-     *  I just changed dot_color to have the 3 states
-     */
-    int dot_color;
-
-    if (((tram.controlByte) & 2) == 2) dot_color = 1;// set to green #49FD49
-    else dot_color = 0;//
-
-    if ((bool)tram.isLeftManualOn())
-    {
-        dot_color = 2;
+    OpenGLViewport viewport = getOpenGLViewport();
+    int width = viewport.width;
+    int height = viewport.height;
+    if (width <= 0 || height <= 0) {
+        return;
     }
-    CVehicle::instance()->setLeftTramIndicator(dot_color);
-    //done with left
 
-    if (((tram.controlByte) & 1) == 1) dot_color = 1;
-    else dot_color = 0;
+    QMatrix4x4 projection;
+    QMatrix4x4 modelview;
+    projection.translate(viewport.shiftX, viewport.shiftY, 0);
+    projection.perspective(glm::toDegrees(fovy), width / static_cast<double>(height),
+                           1.0f, static_cast<float>(camDistanceFactor * camera.camSetDistance()));
+    camera.SetWorldCam(modelview, CVehicle::instance()->pivotAxlePos.easting,
+                       CVehicle::instance()->pivotAxlePos.northing);
 
-    if ((bool)tram.isRightManualOn())
-    {
-        dot_color = 2;
-    }
-    CVehicle::instance()->setRightTramIndicator(dot_color);
-}
+    // Pick the flag whose screen position is nearest to the click, within 20 px
+    const double pickRadiusPx = 20.0;
+    double bestDistSq = pickRadiusPx * pickRadiusPx;
+    int picked = 0;
 
-void FormGPS::DrawFlags(QOpenGLFunctions *gl, QMatrix4x4 mvp)
-{
-    GLHelperOneColor gldraw;
-
-    int flagCnt = FlagsInterface::instance()->count();
-    for (int f = 0; f < flagCnt; f++)
-    {
-        QColor color;
-        QString flagColor = "&";
-        FlagModel::Flag flag = FlagsInterface::instance()->flagModel()->flagAt(f+1);
-
-        if (flag.color == 0) {
-            color = QColor::fromRgb(255, 0, flag.id);
-        }
-        if (flag.color == 1) {
-            color = QColor::fromRgb(0, 255, flag.id);
-            flagColor = "|";
-        }
-        if (flag.color == 2) {
-            color = QColor::fromRgb(255, 255, flag.id);
-            flagColor = "~";
-        }
-
-        gldraw.append(QVector3D(flag.easting, flag.northing, 0));
-        gldraw.draw(gl, mvp, color, GL_POINTS, 8.0f);
-        flagColor += flag.notes;
-
-        drawText3D(gl, mvp, flag.easting, flag.northing, flagColor,1,true,color);
-
-        if (FlagsInterface::instance()->currentFlag() == (f + 1)) {
-            ////draw the box around flag
-            gldraw.clear();
-
-            double zoomValue = SettingsManager::instance()->display_camZoom();
-
-            double offSet = (zoomValue * zoomValue * 0.01);
-            gldraw.append(QVector3D(flag.easting, flag.northing + offSet, 0));
-            gldraw.append(QVector3D(flag.easting - offSet, flag.northing, 0));
-            gldraw.append(QVector3D(flag.easting, flag.northing - offSet, 0));
-            gldraw.append(QVector3D(flag.easting + offSet, flag.northing, 0));
-            gldraw.append(QVector3D(flag.easting, flag.northing + offSet, 0));
-            gldraw.draw(gl, mvp, QColor::fromRgbF(0.980f, 0.0f, 0.980f),
-                        GL_LINE_STRIP, 4.0);
-
-            //draw line to vehicle
-            gldraw.clear();
-            gl->glLineWidth(2);
-            //TODO: implement with shader: GL.LineStipple(1, 0x0707);
-            gldraw.append(QVector3D(CVehicle::instance()->pivotAxlePos.easting, CVehicle::instance()->pivotAxlePos.northing, 0));
-            gldraw.append(QVector3D(flag.easting, flag.northing, 0));
-            gldraw.draw(gl, mvp,
-                        QColor::fromRgbF(0.930f, 0.72f, 0.32f),
-                        GL_LINES, 1.0);
-
+    const int flagCnt = FlagsInterface::instance()->count();
+    for (int f = 1; f <= flagCnt; f++) {
+        FlagModel::Flag flag = FlagsInterface::instance()->flagModel()->flagAt(f);
+        QVector3D screen = QVector3D(static_cast<float>(flag.easting),
+                                     static_cast<float>(flag.northing), 0.0f)
+                               .project(modelview, projection, QRect(0, 0, width, height));
+        double dx = screen.x() - mouseX;
+        double dy = screen.y() - (height - mouseY); // project() uses bottom-left origin
+        double d = dx * dx + dy * dy;
+        if (d <= bestDistSq) {
+            bestDistSq = d;
+            picked = f;
         }
     }
+
+    if (picked > 0) {
+        FlagModel::Flag flag = FlagsInterface::instance()->flagModel()->flagAt(picked);
+        FlagsInterface::instance()->setCurrentFlag(picked);
+        emit flagPicked(picked, flag.latitude, flag.longitude);
+    } else {
+        FlagsInterface::instance()->setCurrentFlag(-1);
+        emit flagPicked(0, 0, 0);
+    }
 }
+
+//DrawTramMarkers moved to QML and main-thread (CTool::DrawPatchesBackQP)
 
 void FormGPS::CalcFrustum(const QMatrix4x4 &mvp)
 {

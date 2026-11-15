@@ -1447,36 +1447,70 @@ Window {
                 id: redFlag
                 objectName: "btnRedFlag"
                 icon.source: prefix + "/images/FlagRed.png";
-                onClicked: aog.redFlag() // Qt 6.8 MODERN: Direct Q_INVOKABLE call
+                onClicked: {
+                    FlagsInterface.currentColor = FlagsInterface.Red
+                    contextFlag.icon = "/images/FlagRed.png"
+                    contextFlag.visible = false
+                }
             }
             Comp.IconButton {
                 id: greenFlag
                 objectName: "btnGreenFlag"
                 icon.source: prefix + "/images/FlagGrn.png";
-                onClicked: aog.greenFlag() // Qt 6.8 MODERN: Direct Q_INVOKABLE call
+                onClicked: {
+                    FlagsInterface.currentColor = FlagsInterface.Green
+                    contextFlag.icon = "/images/FlagGrn.png"
+                    contextFlag.visible = false
+                }
             }
             Comp.IconButton {
                 id: yellowFlag
                 objectName: "btnYellowFlag"
                 icon.source: prefix + "/images/FlagYel.png";
-                onClicked: aog.yellowFlag() // Qt 6.8 MODERN: Direct Q_INVOKABLE call
+                onClicked: {
+                    FlagsInterface.currentColor = FlagsInterface.Yellow
+                    contextFlag.icon = "/images/FlagYel.png"
+                    contextFlag.visible = false
+                }
             }
             Comp.IconButton {
                 id: deleteFlag
                 objectName: "btnDeleteFlag"
                 icon.source: prefix + "/images/FlagDelete.png"
-                //enabled: false
-                onClicked: aog.deleteFlag() // Qt 6.8 MODERN: Direct Q_INVOKABLE call
+                onClicked: {
+                    FlagsInterface.deleteCurrentFlag()
+                    contextFlag.visible = false
+                }
             }
             Comp.IconButton {
                 id: deleteAllFlags
                 objectName: "btnDeleteAllFlags"
                 icon.source: prefix + "/images/FlagDeleteAll.png"
-                //enabled: false
-                onClicked: aog.deleteAllFlags() // Qt 6.8 MODERN: Direct Q_INVOKABLE call
+                onClicked: {
+                    FlagsInterface.clearFlags()
+                    contextFlag.visible = false
+                }
             }
         }
         /********************************dialogs***********************/
+        Connections {
+            target: aog
+            function onFlagPicked(flagNumber: int, latitude: double, longitude: double) {
+                if (flagNumber > 0) {
+                    // open the flags editor for the picked flag; setCurrentFlag()
+                    // already synced currentFlag/currentColor/currentNotes/coords
+                    flags.show()
+                    flags.update_model()
+                    // keep the bottom-row icon showing the picked flag's color
+                    contextFlag.icon = (FlagsInterface.currentColor === FlagsInterface.Green) ? "/images/FlagGrn.png"
+                                  : (FlagsInterface.currentColor === FlagsInterface.Yellow) ? "/images/FlagYel.png"
+                                                                                            : "/images/FlagRed.png"
+                } else {
+                    // clicked empty map -> deselect and close the editor
+                    flags.visible = false
+                }
+            }
+        }
         ColorDialog{//color picker
             id: cpSectionColor
             onSelectedColorChanged: {

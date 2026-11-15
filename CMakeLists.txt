@@ -477,6 +477,7 @@ qt_add_qml_module(QtAgOpenGPS
     SOURCES scenegraph/boundariesproperties.h scenegraph/boundariesproperties.cpp
     SOURCES scenegraph/tracksproperties.h scenegraph/tracksproperties.cpp
     SOURCES scenegraph/tramproperties.h scenegraph/tramproperties.cpp
+    SOURCES scenegraph/flagproperties.h scenegraph/flagproperties.cpp
     SOURCES scenegraph/lineproperties.h scenegraph/lineproperties.cpp
     SOURCES scenegraph/layersproperties.h scenegraph/layersproperties.cpp
     SOURCES scenegraph/recordedpathproperties.h scenegraph/recordedpathproperties.cpp
@@ -492,6 +493,7 @@ qt_add_qml_module(QtAgOpenGPS
     SOURCES scenegraph/toolsnode.h scenegraph/toolsnode.cpp
     SOURCES scenegraph/tracksnode.h scenegraph/tracksnode.cpp
     SOURCES scenegraph/tramnode.h scenegraph/tramnode.cpp
+    SOURCES scenegraph/flagnode.h scenegraph/flagnode.cpp
     SOURCES scenegraph/recordedpathnode.h scenegraph/recordedpathnode.cpp
     SOURCES scenegraph/layersnode.h scenegraph/layersnode.cpp
 )

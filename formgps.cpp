@@ -637,8 +637,8 @@ void FormGPS::JobClose()
     //pass.
     tool.patchesBufferDirty = true;
 
-    //clear the flags
-    FlagsInterface::instance()->clearFlags();
+    //clear the flags (save already happened in FileSaveEverythingBeforeClosingField)
+    FlagsInterface::instance()->clearDataOnly();
 
     //ABLine
     tram.tramList.clear();

@@ -204,7 +204,7 @@ Item {
                                                                  Backend.fixFrame.easting,
                                                                  Backend.fixFrame.northing,
                                                                  Backend.fixFrame.heading,
-                                                                 FlagsInterface.Red,
+                                                                 FlagsInterface.currentColor,
                                                                  Number(FlagsInterface.count+1).toLocaleString(Qt.locale(),'f',0))
                 flags.show()
             }

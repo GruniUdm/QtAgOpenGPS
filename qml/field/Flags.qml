@@ -115,12 +115,17 @@ Comp.MoveablePopup {
             color: aogInterface.backgroundColor
             border.color: "darkgray"
             border.width: 1
-            TextField{
+            Comp.KeyboardTextField{
                 id: newField
                 anchors.fill: parent
                 selectByMouse: true
                 text: FlagsInterface.currentNotes
-                onTextEdited: {
+                // textEdited is not emitted for edits the custom keyboard makes
+                // (TextInput::insert() is a programmatic edit), so the reverse
+                // propagation to the interface has to hang off textChanged.  That
+                // also fires when the binding above re-evaluates, but then it
+                // writes back the value it just received, so it settles.
+                onTextChanged: {
                     FlagsInterface.currentNotes = text
                 }
                 font.pixelSize: 15

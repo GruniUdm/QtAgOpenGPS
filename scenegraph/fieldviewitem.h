@@ -48,6 +48,7 @@ class RecordedPathProperties;
 class LayersProperties;
 class ContourProperties;
 class TextureFactory;
+class FlagProperties;
 
 Q_MOC_INCLUDE("cameraproperties.h")
 Q_MOC_INCLUDE("gridproperties.h")
@@ -82,6 +83,7 @@ public:
     VehicleNode *vehicleNode = nullptr;
     ToolsNode *toolsNode = nullptr;
     QSGNode *uiNode = nullptr;           // UI overlays (markers, flags)
+    FlagNode *flagNode = nullptr;        // Flag markers (points + labels)
 };
 
 // ============================================================================

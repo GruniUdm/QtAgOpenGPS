@@ -10,6 +10,7 @@
 
 #include "simpleproperty.h"
 #include "flagmodel.h"
+#include "flagproperties.h"
 
 
 
@@ -81,6 +82,7 @@ public:
     Q_INVOKABLE void setColor(int index, FlagsInterface::Color color);
 
     Q_INVOKABLE int flag(double latitude, double longitude, double easting, double northing, double heading, FlagsInterface::Color color, QString notes);
+    Q_INVOKABLE int flagAtLatLon(double latitude, double longitude, FlagsInterface::Color color);
     Q_INVOKABLE void nextFlag();
     Q_INVOKABLE void prevFlag();
     Q_INVOKABLE void deleteCurrentFlag();
@@ -88,6 +90,13 @@ public:
 
     Q_INVOKABLE void syncCount();
     Q_INVOKABLE void clearFlags();
+    // Clear model without writing the empty list to disk (for JobClose)
+    void clearDataOnly();
+
+    // Copies the live flag model + selection into flagProperties()
+    // for the 2D renderer. Called on every GPS fix, like the trams feed.
+    FlagProperties *flagProperties() const { return m_flagProperties; }
+    void updateFlagProperties();
 
 signals:
     void countChanged();
@@ -107,6 +116,8 @@ private:
     Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(FlagsInterface, double, m_currentHeading, 999, &FlagsInterface::currentHeadingChanged)
     Q_OBJECT_BINDABLE_PROPERTY(FlagsInterface, QString, m_currentNotes, &FlagsInterface::currentNotesChanged)
     Q_OBJECT_BINDABLE_PROPERTY(FlagsInterface, FlagsInterface::Color, m_currentColor, &FlagsInterface::currentColorChanged)
+
+    FlagProperties *m_flagProperties = nullptr;
 };
 
 #endif // FLAGSINTERFACE_H

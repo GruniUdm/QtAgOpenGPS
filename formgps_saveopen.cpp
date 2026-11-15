@@ -2697,182 +2697,83 @@ void FormGPS::FileSaveElevation()
     elevfile.close();
 }
 
-void FormGPS::FileSaveSingleFlagKML2(int flagNumber)
-{
-    CNMEA &pn = *Backend::instance()->pn();
-
-#ifdef __ANDROID__
-    QString directoryName = androidDirectory + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
-#else
-    QString directoryName = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
-                            + "/" + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
-#endif
-
-    QDir saveDir(directoryName);
-    if (!saveDir.exists()) {
-        bool ok = saveDir.mkpath(directoryName);
-        if (!ok) {
-            qWarning() << "Couldn't create path " << directoryName;
-            return;
-        }
-    }
-
-    QString filename = directoryName + "/" + caseInsensitiveFilename(directoryName, QString("Flag%1.kml").arg(flagNumber));
-
-
-    QFile kmlFile(filename);
-    if (!kmlFile.open(QIODevice::WriteOnly))
-    {
-        qWarning() << "Couldn't open " << filename << "for writing!";
-        return;
-    }
-
-    QTextStream writer(&kmlFile);
-    writer.setLocale(QLocale::C);
-    writer.setRealNumberNotation(QTextStream::FixedNotation);
-
-    writer << "<?xml version=""1.0"" encoding=""UTF-8""?" << Qt::endl;
-    writer << "<kml xmlns=""http://www.opengis.net/kml/2.2""> " << Qt::endl;
-
-    double lat, lon;
-
-    FlagModel::Flag flag;
-    flag = FlagsInterface::instance()->flagModel()->flagAt(flagNumber);
-
-    pn.ConvertLocalToWGS84(flag.northing, flag.easting, lat, lon);
-
-    writer << "<Document>" << Qt::endl;
-
-    writer << "<Placemark>"  << Qt::endl;;
-    writer << "<Style><IconStyle>" << Qt::endl;
-    if (flag.color == 0)  //red - xbgr
-        writer << "<color>ff4400ff</color>" << Qt::endl;
-    if (flag.color == 1)  //grn - xbgr
-        writer << "<color>ff44ff00</color>" << Qt::endl;
-    if (flag.color == 2)  //yel - xbgr
-        writer << "<color>ff44ffff</color>" << Qt::endl;
-    writer << "</IconStyle></Style>" << Qt::endl;
-    writer << "<name>" << flagNumber << "</name>" << Qt::endl;
-    writer << "<Point><coordinates>" << lon << "," << lat << ",0"
-           << "</coordinates></Point>" << Qt::endl;
-    writer << "</Placemark>" << Qt::endl;
-    writer << "</Document>" << Qt::endl;
-    writer << "</kml>" << Qt::endl;
-}
-
-void FormGPS::FileSaveSingleFlagKML(int flagNumber)
-{
-#ifdef __ANDROID__
-    QString directoryName = androidDirectory + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
-#else
-    QString directoryName = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
-                            + "/" + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
-#endif
-
-    QDir saveDir(directoryName);
-    if (!saveDir.exists()) {
-        bool ok = saveDir.mkpath(directoryName);
-        if (!ok) {
-            qWarning() << "Couldn't create path " << directoryName;
-            return;
-        }
-    }
-
-    QString filename = directoryName + "/" + caseInsensitiveFilename(directoryName, QString("Flag%1.kml").arg(flagNumber));
-
-
-    QFile kmlFile(filename);
-    if (!kmlFile.open(QIODevice::WriteOnly))
-    {
-        qWarning() << "Couldn't open " << filename << "for writing!";
-        return;
-    }
-
-    QTextStream writer(&kmlFile);
-    writer.setLocale(QLocale::C);
-    writer.setRealNumberNotation(QTextStream::FixedNotation);
-
-    writer << "<?xml version=""1.0"" encoding=""UTF-8""?" << Qt::endl;
-    writer << "<kml xmlns=""http://www.opengis.net/kml/2.2""> " << Qt::endl;
-
-    FlagModel::Flag flag;
-    flag = FlagsInterface::instance()->flagModel()->flagAt(flagNumber);
-
-    writer << "<Document>" << Qt::endl;
-
-    writer << "<Placemark>"  << Qt::endl;;
-    writer << "<Style><IconStyle>" << Qt::endl;
-    if (flag.color == 0)  //red - xbgr
-        writer << "<color>ff4400ff</color>" << Qt::endl;
-    if (flag.color == 1)  //grn - xbgr
-        writer << "<color>ff44ff00</color>" << Qt::endl;
-    if (flag.color == 2)  //yel - xbgr
-        writer << "<color>ff44ffff</color>" << Qt::endl;
-    writer << "</IconStyle></Style>" << Qt::endl;
-    writer << "<name>" << flagNumber << "</name>" << Qt::endl;
-    writer << "<Point><coordinates>"
-           << flag.longitude << ","
-           << flag.latitude << ",0"
-           << "</coordinates></Point>" << Qt::endl;
-    writer << "</Placemark>" << Qt::endl;
-    writer << "</Document>" << Qt::endl;
-    writer << "</kml>" << Qt::endl;
-}
-
-void FormGPS::FileMakeKMLFromCurrentPosition(double lat, double lon)
-{
-#ifdef __ANDROID__
-    QString directoryName = androidDirectory + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
-#else
-    QString directoryName = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
-                            + "/" + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
-#endif
-
-    QDir saveDir(directoryName);
-    if (!saveDir.exists()) {
-        bool ok = saveDir.mkpath(directoryName);
-        if (!ok) {
-            qWarning() << "Couldn't create path " << directoryName;
-            return;
-        }
-    }
-
-    QString filename = directoryName + "/" + caseInsensitiveFilename(directoryName, "CurrentPosition.kml");
-
-
-    QFile kmlFile(filename);
-    if (!kmlFile.open(QIODevice::WriteOnly))
-    {
-        qWarning() << "Couldn't open " << filename << "for writing!";
-        return;
-    }
-
-    QTextStream writer(&kmlFile);
-    writer.setLocale(QLocale::C);
-    writer.setRealNumberNotation(QTextStream::FixedNotation);
-
-    writer << "<?xml version=""1.0"" encoding=""UTF-8""?>     " << Qt::endl;
-    writer << "<kml xmlns=""http://www.opengis.net/kml/2.2""> " << Qt::endl;
-
-    writer << "<Document>" << Qt::endl;
-    writer << "<Placemark>" << Qt::endl;
-    writer << "<Style> <IconStyle>" << Qt::endl;
-    writer << "<color>ff4400ff</color>" << Qt::endl;
-    writer << "</IconStyle></Style>" << Qt::endl;
-    writer << "<name>Your Current Position</name>" << Qt::endl;
-    writer << "<Point><coordinates> "
-           << lon << "," << lat << ",0"
-           << "</coordinates></Point>" << Qt::endl;
-    writer << "</Placemark>" << Qt::endl;
-    writer << "</Document>" << Qt::endl;
-    writer << "</kml>" << Qt::endl;
-
-
-}
-
 void FormGPS::ExportFieldAs_KML()
 {
-    //TODO:  use XML library
+#ifdef __ANDROID__
+    QString directoryName = androidDirectory + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
+#else
+    QString directoryName = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
+                            + "/" + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
+#endif
+
+    QDir saveDir(directoryName);
+    if (!saveDir.exists()) {
+        bool ok = saveDir.mkpath(directoryName);
+        if (!ok) {
+            qWarning() << "Couldn't create path " << directoryName;
+            return;
+        }
+    }
+
+    QString filename = directoryName + "/" + caseInsensitiveFilename(directoryName, "Field.kml");
+
+    QFile kmlFile(filename);
+    if (!kmlFile.open(QIODevice::WriteOnly)) {
+        qWarning() << "Couldn't open " << filename << "for writing!";
+        return;
+    }
+
+    QTextStream kml(&kmlFile);
+    kml.setLocale(QLocale::C);
+
+    kml << "<?xml version=\"1.0\" encoding=\"utf-8\"?>" << Qt::endl;
+    kml << "<kml xmlns=\"http://www.opengis.net/kml/2.2\">" << Qt::endl;
+    kml << "<Document>" << Qt::endl;
+
+    // Boundaries
+    kml << "<Folder>" << Qt::endl;
+    kml << "<name>Boundaries</name>" << Qt::endl;
+    for (int i = 0; i < bnd.bndList.count(); i++) {
+        kml << "<Placemark>" << Qt::endl;
+        if (i == 0)
+            kml << "<name>" << currentFieldDirectory << "</name>" << Qt::endl;
+        kml << "<Style><LineStyle>" << Qt::endl;
+        kml << "<color>" << (i == 0 ? "ffdd00dd" : "ff4d3ffd") << "</color>" << Qt::endl;
+        kml << "<width>4</width>" << Qt::endl;
+        kml << "</LineStyle></Style>" << Qt::endl;
+        kml << "<Polygon><outerBoundaryIs><LinearRing><coordinates>" << Qt::endl;
+        kml << GetBoundaryPointsLatLon(i) << Qt::endl;
+        kml << "</coordinates></LinearRing></outerBoundaryIs></Polygon>" << Qt::endl;
+        kml << "</Placemark>" << Qt::endl;
+    }
+    kml << "</Folder>" << Qt::endl;
+
+    // Flags
+    kml << "<Folder>" << Qt::endl;
+    kml << "<name>Flags</name>" << Qt::endl;
+    FlagsInterface *fi = FlagsInterface::instance();
+    for (int f = 1; f <= fi->count(); f++) {
+        FlagModel::Flag flag = fi->flagModel()->flagAt(f);
+        QString color = flag.color == 1 ? "ff44ff00"
+                        : flag.color == 2 ? "ff44ffff"
+                                          : "ff4400ff";
+        QString notes = flag.notes;
+        notes.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+        kml << "<Placemark>" << Qt::endl;
+        kml << "<Style><IconStyle><color>" << color << "</color></IconStyle></Style>" << Qt::endl;
+        kml << "<name>" << f << " " << notes << "</name>" << Qt::endl;
+        kml << "<Point><coordinates>"
+            << qSetRealNumberPrecision(9)
+            << flag.longitude << "," << flag.latitude << ",0"
+            << "</coordinates></Point>" << Qt::endl;
+        kml << "</Placemark>" << Qt::endl;
+    }
+    kml << "</Folder>" << Qt::endl;
+
+    kml << "</Document>" << Qt::endl;
+    kml << "</kml>" << Qt::endl;
+
+    kmlFile.close();
 }
 
 QString FormGPS::GetBoundaryPointsLatLon(int bndNum)

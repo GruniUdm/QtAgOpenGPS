@@ -34,7 +34,9 @@
 #include "cvehicle.h"
 #include "cboundary.h"
 #include "settingsmanager.h"
+#include "vehiclebrands.h"
 #include "boundaryinterface.h"
+#include "flagsinterface.h"
 
 #include <QSGGeometryNode>
 #include <QSGFlatColorMaterial>
@@ -80,6 +82,7 @@ FieldViewNode::FieldViewNode()
     appendChildNode(guidanceNode);
     appendChildNode(toolsNode);
     appendChildNode(vehicleNode);
+    appendChildNode(flagNode);
     appendChildNode(uiNode);
 }
 
@@ -185,6 +188,21 @@ FieldViewItem::FieldViewItem(QQuickItem *parent)
         m_tracksDirty = true;
         requestUpdate();
     });
+
+    connect(m_trams, &TramProperties::tramPropertiesChanged, [this]() {
+        m_tramsDirty = true;
+        requestUpdate();
+    });
+
+    // Flag geometry fed from the FlagsInterface singleton (like the trams feed).
+    // The flagProperties object is owned by FlagsInterface, not this item.
+    m_flags = FlagsInterface::instance()->flagProperties();
+    if (m_flags) {
+        connect(m_flags, &FlagProperties::flagPropertiesChanged, [this]() {
+            m_flagsDirty = true;
+            requestUpdate();
+        });
+    }
 
     connect(m_recordedPath, &RecordedPathProperties::recordedPathPropertiesChanged, [this]() {
         m_recordedPathDirty = true;

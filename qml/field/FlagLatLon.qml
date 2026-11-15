@@ -64,8 +64,8 @@ Comp.MoveablePopup {
             width:parent.width*0.75
             height: 50  * theme.scaleHeight
             anchors.margins: 5 * theme.scaleHeight
-            bottomVal: -180
-            topVal: 180
+            bottomVal: -90
+            topVal: 90
             decimals: 7
             text: "0"
         }
@@ -96,8 +96,8 @@ Comp.MoveablePopup {
             width:parent.width*0.75
             height: 50  * theme.scaleHeight
             anchors.margins: 5 * theme.scaleHeight
-            bottomVal: -90
-            topVal: 90
+            bottomVal: -180
+            topVal: 180
             decimals: 7
             text: "0"
         }
@@ -118,7 +118,9 @@ Comp.MoveablePopup {
                 onClicked: {
                     latt = Number.fromLocaleString(locale, newLatPoint.text);
                     longi = Number.fromLocaleString(locale, newLonPoint.text);
-                    aog.redFlagAt(latt, longi, 0) // Qt 6.8 MODERN: Direct Q_INVOKABLE call
+                    FlagsInterface.currentFlag = FlagsInterface.flagAtLatLon(latt, longi, FlagsInterface.Red)
+                    flagLatLon.visible = false
+                    flags.show()
             }
             }
             Comp.IconButtonColor{
@@ -130,7 +132,9 @@ Comp.MoveablePopup {
                 onClicked: {
                     latt = Number.fromLocaleString(locale, newLatPoint.text);
                     longi = Number.fromLocaleString(locale, newLonPoint.text);
-                    aog.redFlagAt(latt, longi, 1) // Qt 6.8 MODERN: Direct Q_INVOKABLE call
+                    FlagsInterface.currentFlag = FlagsInterface.flagAtLatLon(latt, longi, FlagsInterface.Green)
+                    flagLatLon.visible = false
+                    flags.show()
             }
             }
             Comp.IconButtonColor{
@@ -142,7 +146,9 @@ Comp.MoveablePopup {
                 onClicked: {
                     latt = Number.fromLocaleString(locale, newLatPoint.text);
                     longi = Number.fromLocaleString(locale, newLonPoint.text);
-                    aog.redFlagAt(latt, longi, 2) // Qt 6.8 MODERN: Direct Q_INVOKABLE call
+                    FlagsInterface.currentFlag = FlagsInterface.flagAtLatLon(latt, longi, FlagsInterface.Yellow)
+                    flagLatLon.visible = false
+                    flags.show()
             }
             }
             Comp.IconButtonColor{

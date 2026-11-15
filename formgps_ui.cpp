@@ -371,6 +371,9 @@ void FormGPS::onGLControl_clicked(const QVariant &event)
     mouseNorthing = field.y();
 
     leftMouseDownOnOpenGL = true;
+    // Pick a flag near the click right away (GUI thread), so the selection
+    // popup works even when the renderer never runs the paint callback.
+    MakeFlagMark(nullptr);
     // CRITICAL: Force OpenGL update in GUI thread to prevent threading violation
     if (openGLControl) {
         QMetaObject::invokeMethod(openGLControl, "update", Qt::QueuedConnection);
