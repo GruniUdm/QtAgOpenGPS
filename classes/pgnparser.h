@@ -35,8 +35,8 @@ public:
         int prn = 0;           // PRN satellite ID
         int elevation = 0;     // Elevation in degrees
         int azimuth = 0;       // Azimuth in degrees
-        int snr = 0;           // Signal strength (dBHz)
-        int systemId = 0;      // 1=GPS, 2=GLONASS, 3=Galileo, 4=BeiDou
+        int snr = -1;          // Signal strength (dBHz), -1 = not tracked
+        int systemId = 0;      // 1=GPS, 2=GLONASS, 3=Galileo, 4=BeiDou, 5=QZSS, 6=NavIC
     };
 
     /**
@@ -60,6 +60,8 @@ public:
         int gsvTotalMessages = 0;             // Total GSV messages in group
         int gsvCurrentMessage = 0;             // Current GSV message number
         int gsvTotalSatellites = 0;            // Total satellites in view
+        int gsvSignalId = 0;                   // NMEA 4.10+ signal ID (0 = not present)
+        int gnssSystemId = 0;                  // GSV/GSA: system from talker / NMEA 4.10 field (0 = mixed GN)
         double age = 0.0;             // Age of differential (seconds)
 
         // IMU data (from $PANDA field 12-15 OR PGN 129)
@@ -97,6 +99,22 @@ public:
         // Blockage
         int blockagesection[4] = {0, 0, 0, 0};
         int rateControlInData[5] = {0, 0, 0, 0, 0};
+
+        // Wheel speed (PGN 243) - per module index
+        double wheelSpeed[4] = {0.0, 0.0, 0.0, 0.0};  // km/h
+        int wheelCounts[4] = {0, 0, 0, 0};
+
+        // Yield monitor (PGN 223)
+        int yieldPulseCount = 0;
+        int yieldPeriodMs = 0;
+        int yieldLowTimeMs = 0;
+        int yieldLoadDirty = 0;
+        int yieldCalStatus = 0;
+
+        // Plough (PGN 220)
+        int width = 0;
+        int mode = 0;
+        int deadBand = 0;
     };
 
     explicit PGNParser(QObject *parent = nullptr);
@@ -147,6 +165,8 @@ public:
     static QString extractSentenceType(const QString& sentence);
     static int extractPGNNumber(const QByteArray& data);
     static QStringList splitNMEA(const QString& sentence);
+    static int systemIdFromTalker(const QString& talker);   // "GP" -> 1, "GN" -> 0
+    static int systemIdFromPrn(int& prn);                    // Mixed (GN) PRN ranges, normalizes prn
 
 private:
     // NMEA specific parsers
@@ -166,6 +186,7 @@ private:
 
     // Phase 6.0.21.1: REAL PGN parsers (protocol-compliant)
     ParsedData parsePGN126(const QByteArray& data); // Hello AutoSteer + WAS angle
+    ParsedData parsePGN199(const QByteArray& data); // HelloAgIO (legacy AutoSteer hello)
     ParsedData parsePGN253(const QByteArray& data); // AutoSteer Status (periodic)
     ParsedData parsePGN211(const QByteArray& data); // IMU Data (heading, roll, gyro)
     ParsedData parsePGN212(const QByteArray& data); // IMU Disconnect (Phase 6.0.25)
@@ -178,11 +199,11 @@ private:
     ParsedData parsePGN250(const QByteArray& data); // AutoSteer Sensor (pressure/current)
     ParsedData parsePGN244(const QByteArray& data); // Blockage Data In
     ParsedData parsePGN240(const QByteArray& data); // RateControl Data In
+    ParsedData parsePGN243(const QByteArray& data); // Wheel Speed In
+    ParsedData parsePGN223(const QByteArray& data); // Yield Data In
+    ParsedData parsePGN220(const QByteArray& data); // Machine Plough Data In
 
     // Legacy PGN parsers (incorrect byte extraction - to be removed)
-    ParsedData parsePGN127(const QByteArray& data); // OLD - was extracting Source ID 0x7F
-    ParsedData parsePGN128(const QByteArray& data); // OLD - was extracting header 0x80
-    ParsedData parsePGN129(const QByteArray& data); // OLD - was extracting header 0x81
 
     // Conversion helpers
 

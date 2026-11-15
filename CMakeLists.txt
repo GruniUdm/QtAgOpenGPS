@@ -217,6 +217,7 @@ qt_add_executable(QtAgOpenGPS
     # android/res/values/libs.xml
     # android/res/xml/qtprovider_paths.xml
     classes/agioservice.cpp
+    classes/androidgnsssource.cpp
     classes/pgnparser.cpp
     classes/satellitemodel.cpp
     classes/ctraffic.cpp
@@ -372,6 +373,10 @@ qt_add_qml_module(QtAgOpenGPS
     classes/cvehicle.h
     classes/agioservice.cpp
     classes/agioservice.h
+    classes/canbridge.cpp
+    classes/canbridge.h
+    classes/androidgnsssource.cpp
+    classes/androidgnsssource.h
     # Phase 6.0.21: GPSWorker removed (useless thread - no I/O)
     classes/pgnparser.cpp
     classes/pgnparser.h
@@ -380,6 +385,7 @@ qt_add_qml_module(QtAgOpenGPS
     classes/ntripworker.cpp
     classes/ntripworker.h
     # Phase 6.0.24: udpworker removed (event-driven QUdpSocket in main thread)
+    classes/qtserialdevice.h classes/qtserialdevice.cpp
 
     RESOURCES
     ${IMAGE_REL_PATHS}
@@ -414,6 +420,15 @@ qt_add_qml_module(QtAgOpenGPS
     SOURCES backend/worldgrid.h backend/worldgrid.cpp
     SOURCES backend/sectionproperties.h backend/sectionproperties.cpp
     SOURCES backend/layerservice.h backend/layerservice.cpp
+    SOURCES backend/deviceinterface.h backend/deviceinterface.cpp
+    SOURCES backend/deviceconnection.h backend/deviceconnection.cpp
+    SOURCES backend/devicemanager.h backend/devicemanager.cpp
+    SOURCES classes/bluetoothserialdevice.h classes/bluetoothserialdevice.cpp
+    SOURCES classes/bluetoothscanner.h classes/bluetoothscanner.cpp
+    SOURCES classes/devicefactory.h classes/devicefactory.cpp
+    SOURCES classes/androidserial/androidserialport.h classes/androidserial/androidserialport.cpp
+    SOURCES classes/androidserial/androidcanserialport.h classes/androidserial/androidcanserialport.cpp
+    SOURCES classes/androidserial/androidserialportinfo.h classes/androidserial/androidserialportinfo.cpp
     SOURCES backend/serverimportservice.h backend/serverimportservice.cpp
     SOURCES models/recordedpathmodel.h models/recordedpathmodel.cpp
     SOURCES models/fencelinemodel.h models/fencelinemodel.cpp

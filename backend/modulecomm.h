@@ -23,6 +23,8 @@ class ModuleComm: public QObject
     Q_PROPERTY(CPGN_FB p_251 MEMBER p_251 NOTIFY p_251_changed)
     Q_PROPERTY(CPGN_EF p_239 MEMBER p_239 NOTIFY p_239_changed)
     Q_PROPERTY(CPGN_EE p_238 MEMBER p_238 NOTIFY p_238_changed)
+    Q_PROPERTY(CPGN_DD p_221 MEMBER p_221 NOTIFY p_221_changed)
+    Q_PROPERTY(CPGN_DE p_222 MEMBER p_222 NOTIFY p_222_changed)
     Q_PROPERTY(CPGN_EC p_236 MEMBER p_236 NOTIFY p_236_changed)
     Q_PROPERTY(CPGN_EB p_235 MEMBER p_235 NOTIFY p_235_changed)
     Q_PROPERTY(CPGN_E5 p_229 MEMBER p_229 NOTIFY p_229_changed)
@@ -64,18 +66,16 @@ public:
     };
 
 
-    //for the workswitch
-    bool isWorkSwitchEnabled,
-        isWorkSwitchManualSections, isSteerWorkSwitchManualSections, isSteerWorkSwitchEnabled;
-
     bool oldWorkSwitchHigh, oldSteerSwitchHigh, oldSteerSwitchRemote;
 
     void CheckWorkAndSteerSwitch(bool isBtnAutoSteerOn);
 
 
     Q_INVOKABLE void modulesSend238();
+    Q_INVOKABLE void modulesSend221();
     Q_INVOKABLE void modulesSend251();
     Q_INVOKABLE void modulesSend252();
+    Q_INVOKABLE void modulesSend236();
     Q_INVOKABLE void modulesSend242();
     Q_INVOKABLE void modulesSend245();
     Q_INVOKABLE void setHydLiftPGN(int);
@@ -88,6 +88,8 @@ public:
     CPGN_FB p_251;
     CPGN_EF p_239;
     CPGN_EE p_238;
+    CPGN_DD p_221;
+    CPGN_DE p_222;
     CPGN_EC p_236;
     CPGN_EB p_235;
     CPGN_E5 p_229;
@@ -108,6 +110,8 @@ signals:
     void p_251_changed();
     void p_239_changed();
     void p_238_changed();
+    void p_221_changed();
+    void p_222_changed();
     void p_236_changed();
     void p_235_changed();
     void p_229_changed();
@@ -115,8 +119,15 @@ signals:
     void p_242_changed();
     void p_245_changed();
 
+public:
+    // mirror of the on-screen section master buttons, also used by the
+    // recorded path to switch sections as recorded
+    void setSectionsOn(bool manualSections);
+    void setSectionsOff();
+
 public slots:
 private:
+
     Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(ModuleComm, double, m_actualSteerAngleDegrees, 0, &ModuleComm::actualSteerAngleDegreesChanged)
     Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(ModuleComm, bool, m_steerSwitchHigh, 0, &ModuleComm::steerSwitchHighChanged)
     Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(ModuleComm, bool, m_workSwitchHigh, 0, &ModuleComm::workSwitchHighChanged)

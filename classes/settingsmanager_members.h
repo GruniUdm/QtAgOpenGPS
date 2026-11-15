@@ -406,5 +406,10 @@ Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, bool, m_display_isPolygons
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, QString, m_serverImport_serverUrl, "", &SettingsManager::serverImport_serverUrlChanged)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, QString, m_serverImport_password, "", &SettingsManager::serverImport_passwordChanged)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, bool, m_serverImport_autoLogin, false, &SettingsManager::serverImport_autoLoginChanged)
+Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, QString, m_can_interface, "can1", &SettingsManager::can_interfaceChanged)
+Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, QString, m_transport_blockage, "UDP", &SettingsManager::transport_blockageChanged)
+Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, QString, m_transport_rateControl, "UDP", &SettingsManager::transport_rateControlChanged)
+Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, QString, m_transport_yield, "UDP", &SettingsManager::transport_yieldChanged)
+Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, QString, m_transport_machine, "UDP", &SettingsManager::transport_machineChanged)
 
 // End of generated property members

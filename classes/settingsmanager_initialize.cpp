@@ -466,6 +466,11 @@ void SettingsManager::initializeFromSettings()
     m_serverImport_serverUrl.setValue(m_qsettings->value("serverImport/serverUrl", "").toString());
     m_serverImport_password.setValue(m_qsettings->value("serverImport/password", "").toString());
     m_serverImport_autoLogin.setValue(m_qsettings->value("serverImport/autoLogin", false).toBool());
+    m_can_interface.setValue(m_qsettings->value("can/interface", "can1").toString());
+    m_transport_blockage.setValue(m_qsettings->value("transport/blockage", "UDP").toString());
+    m_transport_rateControl.setValue(m_qsettings->value("transport/rateControl", "UDP").toString());
+    m_transport_yield.setValue(m_qsettings->value("transport/yield", "UDP").toString());
+    m_transport_machine.setValue(m_qsettings->value("transport/machine", "UDP").toString());
 
     // All properties loaded with proper defaults
 }

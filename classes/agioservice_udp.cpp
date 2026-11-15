@@ -203,26 +203,24 @@ void AgIOService::sendToTractor(const QByteArray& data)
     }
 }
 
-void AgIOService::sendRawMessage(const QByteArray& data, const QString& address, int port)
+void AgIOService::sendToYieldModule(const QByteArray& data)
 {
-    if (!m_isRunning || data.isEmpty()) {
-        qDebug() << "Cannot send raw message - UDP not running or invalid data";
+    // Serial / CAN when selected for Yield, otherwise UDP to the module address
+    if (routeModulePgn(data)) {
         return;
     }
-
-    QHostAddress targetAddr(address);
-    if (targetAddr.isNull()) {
-        qDebug() << "Invalid target address:" << address;
+    if (!m_isRunning || !m_udpSocket || data.isEmpty()) {
         return;
     }
-
-    qDebug() << "Sending raw message via multi-interface broadcast";
-    sendToAllInterfaces(data, address, port);
-}
-
-void AgIOService::sendModuleData(const QByteArray& moduleData)
-{
-    sendToTractor(moduleData);
+    qDebug() << "sendToYieldModule:" << data.size() << "bytes to"
+             << m_yieldModuleAddress.toString() << ":" << m_yieldModulePort;
+    qint64 bytesWritten = m_udpSocket->writeDatagram(data, m_yieldModuleAddress, m_yieldModulePort);
+    if (bytesWritten == -1) {
+        qDebug() << "Failed to send to yield module:" << m_udpSocket->errorString();
+    } else {
+        m_bytesSent += bytesWritten;
+        m_packetsSent++;
+    }
 }
 
 QByteArray AgIOService::buildHeartbeatPacket() const
@@ -293,55 +291,53 @@ void AgIOService::onUdpDataReady()
 
         // Phase 6.0.??: Handle fragmented NMEA messages
         // GPS receivers sometimes split NMEA sentences across UDP packets
-        static QString nmeaBuffer;  // Accumulator for incomplete NMEA messages
+        // IMPORTANT: PGN binary packets start with 0x80 — skip NMEA logic for them
+        static QString nmeaBuffer;
         static int bufferCounter = 0;
         
-        QString datagramStr = QString::fromUtf8(datagram);
-        bool datagramStartsWithDollar = datagramStr.trimmed().startsWith('$');
+        bool isPgnPacket = (!datagram.isEmpty() && static_cast<quint8>(datagram[0]) == 0x80);
         
-        // If datagram doesn't start with '$', it might be a continuation
-        if (!datagramStartsWithDollar && !nmeaBuffer.isEmpty()) {
-            // Prepend buffered data to this continuation
-            datagramStr = nmeaBuffer + datagramStr;
-            nmeaBuffer.clear();
-            if (++bufferCounter % 20 == 1) {
-                qCDebug(agioservice) << "📦 Fragmented NMEA - prepended buffer, combined size:" << datagramStr.size();
-            }
-        } else if (!datagramStartsWithDollar) {
-            // No buffer but no $ - start buffering
-            nmeaBuffer = datagramStr;
-            if (++bufferCounter % 20 == 1) {
-                qCDebug(agioservice) << "📦 No $ prefix - buffering:" << datagramStr.size() << "bytes";
-            }
-            continue;  // Wait for more data
-        }
-        
-        datagram = datagramStr.toUtf8();
-        
-        // Check if this is a multi-NMEA buffer
-        bool isMultiNmea = datagramStr.contains("\r\n") || datagramStr.contains('\n');
-        
-        // If it's multi-NMEA, split and check for incomplete trailing message
-        if (isMultiNmea) {
-            QStringList lines = datagramStr.replace("\r\n", "\n").split('\n', Qt::SkipEmptyParts);
-            if (!datagramStr.endsWith("\n")) {
-                // Last line might be incomplete - buffer it
-                QString lastLine = lines.takeLast();
-                nmeaBuffer = lastLine;
-                // Reconstruct datagram without the trailing incomplete line
-                datagramStr = lines.join("\n") + "\n";
-                datagram = datagramStr.toUtf8();
-            }
-        } else {
-            // Single message - check if it ends with checksum
-            // Incomplete if doesn't have *XX at the end
-            if (!datagramStr.contains('*')) {
+        if (!isPgnPacket) {
+            QString datagramStr = QString::fromUtf8(datagram);
+            bool datagramStartsWithDollar = datagramStr.trimmed().startsWith('$');
+            
+            // If datagram doesn't start with '$', it might be a continuation
+            if (!datagramStartsWithDollar && !nmeaBuffer.isEmpty()) {
+                datagramStr = nmeaBuffer + datagramStr;
+                nmeaBuffer.clear();
+                if (++bufferCounter % 20 == 1) {
+                    qCDebug(agioservice) << "📦 Fragmented NMEA - prepended buffer, combined size:" << datagramStr.size();
+                }
+            } else if (!datagramStartsWithDollar) {
                 nmeaBuffer = datagramStr;
                 if (++bufferCounter % 20 == 1) {
-                    qCDebug(agioservice) << "📦 Incomplete NMEA (no checksum) - buffering:" << datagramStr.size() << "bytes";
+                    qCDebug(agioservice) << "📦 No $ prefix - buffering:" << datagramStr.size() << "bytes";
                 }
-                continue;  // Skip this packet, wait for more data
+                continue;
             }
+            
+            // Check if this is a multi-NMEA buffer
+            bool isMultiNmea = datagramStr.contains("\r\n") || datagramStr.contains('\n');
+            
+            if (isMultiNmea) {
+                QStringList lines = datagramStr.replace("\r\n", "\n").split('\n', Qt::SkipEmptyParts);
+                if (!datagramStr.endsWith("\n")) {
+                    QString lastLine = lines.takeLast();
+                    nmeaBuffer = lastLine;
+                    datagramStr = lines.join("\n") + "\n";
+                    datagram = datagramStr.toUtf8();
+                }
+            } else {
+                if (!datagramStr.contains('*')) {
+                    nmeaBuffer = datagramStr;
+                    if (++bufferCounter % 20 == 1) {
+                        qCDebug(agioservice) << "📦 Incomplete NMEA (no checksum) - buffering:" << datagramStr.size() << "bytes";
+                    }
+                    continue;
+                }
+            }
+            
+            datagram = datagramStr.toUtf8();
         }
 
         // Debug: Count packets by port and display rate every second
@@ -452,6 +448,10 @@ void AgIOService::onUdpDataReady()
 
         updateModuleStatus(protocolId, transport, sourceID, timestamp);
 
+        if (parsedData.sourceType == "NMEA") {
+            feedSatelliteModel(datagram, transport, sourceID);
+        }
+
         static int logCounter = 0;
         if (++logCounter % 10 == 0) {
             if (parsedData.sourceType == "NMEA") {
@@ -464,24 +464,9 @@ void AgIOService::onUdpDataReady()
         static int propertyUpdateCounter = 0;
         if (++propertyUpdateCounter % 4 == 0) {
             if (parsedData.isValid && parsedData.sourceType == "NMEA") {
-                // Phase 6.0.??: GSV/GSA only for SatelliteModel - skip GPS properties update
+                // GSV/GSA only for SatelliteModel (fed above) - skip GPS properties update
                 if (parsedData.sentenceType == "GSV" || parsedData.sentenceType == "GSA") {
-                    qCDebug(agioservice) << "📡 GSV/GSA only for SatelliteModel, skipping GPS properties update";
-                    if (parsedData.sentenceType == "GSV") {
-                        if (m_satelliteModel) {
-                            m_satelliteModel->updateSatellites(
-                                parsedData.satellitesData,
-                                parsedData.gsvTotalMessages,
-                                parsedData.gsvCurrentMessage
-                            );
-                        }
-                    }
-                    else if (parsedData.sentenceType == "GSA") {
-                        if (m_satelliteModel) {
-                            m_satelliteModel->setSatellitesInUse(parsedData.satellitesInUse);
-                        }
-                    }
-                    continue;  // Skip GPS properties update for GSA/GSV
+                    continue;
                 }
 
                 // qCDebug(agioservice) << "📝 Updating GPS properties - Quality:" << parsedData.quality
@@ -497,6 +482,7 @@ void AgIOService::onUdpDataReady()
 
                 setGpsQuality(parsedData.quality);
                 setSatellites(parsedData.satellites);
+                m_localCntrGPS = 0;
                 if (!gpsConnected()) setGpsConnected(true);
 
                 QString sentence = QString::fromUtf8(datagram).trimmed();
@@ -526,19 +512,34 @@ void AgIOService::onUdpDataReady()
                 }
             }
             else if (parsedData.sourceType == "PGN") {
-                if (parsedData.pgnNumber == 126 || parsedData.pgnNumber == 253) {
+                // Any packet from a module counts as a heartbeat: reset its
+                // "time since last heard" counter, otherwise doTraffic() keeps
+                // incrementing it and the Monitor tab shows the module offline.
+                if (parsedData.pgnNumber == 126 || parsedData.pgnNumber == 253 ||
+                    parsedData.pgnNumber == 250 || parsedData.pgnNumber == 199) {
+                    m_localCntrSteer = 0;
                     if (!steerConnected()) setSteerConnected(true);
+                    // AutoSteer module announced itself via UDP → route AutoSteer PGNs via UDP
+                    if (m_autosteerTransport != AutosteerTransport::UDP) {
+                        m_autosteerTransport = AutosteerTransport::UDP;
+                        qDebug() << "🎛️ AutoSteer module detected on UDP (PGN" << parsedData.pgnNumber
+                                 << ") - routing AutoSteer PGNs to UDP";
+                    }
                 }
-                if (parsedData.pgnNumber == 211) {
+                if (parsedData.pgnNumber == 211 || parsedData.pgnNumber == 121) {
+                    m_localCntrIMU = 0;
                     if (!imuConnected()) setImuConnected(true);
                 }
-                if (parsedData.pgnNumber == 122) {
+                if (parsedData.pgnNumber == 122 || parsedData.pgnNumber == 240) {
+                    m_localCntrRateControl = 0;
                     if (!rateControlConnected()) setRateControlConnected(true);
                 }
-                if (parsedData.pgnNumber == 123) {
+                if (parsedData.pgnNumber == 123 || parsedData.pgnNumber == 220) {
+                    m_localCntrMachine = 0;
                     if (!machineConnected()) setMachineConnected(true);
                 }
-                if (parsedData.pgnNumber == 124) {
+                if (parsedData.pgnNumber == 124 || parsedData.pgnNumber == 244) {
+                    m_localCntrBlockage = 0;
                     if (!blockageConnected()) setBlockageConnected(true);
                 }
             }
@@ -546,11 +547,13 @@ void AgIOService::onUdpDataReady()
 
         // Phase 6.0.25: Route data to specialized signals
         if (parsedData.sourceType == "NMEA") {
-            // Phase 6.0.??: GSV/GSA only for SatelliteModel - skip FormGPS signals
+            // GSV/GSA only for SatelliteModel - skip FormGPS signals
             if (parsedData.sentenceType == "GSV" || parsedData.sentenceType == "GSA") {
-                qCDebug(agioservice) << "📡 GSV/GSA - only for SatelliteModel, skipping FormGPS";
                 continue;
             }
+            
+            // Track that GPS data comes from UDP
+            setGpsSource("UDP");
             
             // NMEA sentences → GPS position data (~8 Hz)
             emit nmeaDataReady(parsedData);
@@ -599,11 +602,21 @@ void AgIOService::onUdpDataReady()
                     emit steerDataReady(parsedData);
                     break;
                 case 244:  // Blockage Data
-                    emit blockageDataReady(parsedData);
+                case 240:  // RateControl Data
+                case 243:  // Wheel Speed
+                case 220:  // Machine Plough Data
+                    dispatchModulePgn(parsedData);
                     break;
 
-                case 240:  // RateControl Data
-                    emit rateControlDataReady(parsedData);
+                case 223:  // Yield Data
+                    m_yieldModuleAddress = sender;
+                    m_yieldModulePort = 8888;  // module always listens on 8888, ignore senderPort
+                    qDebug() << "AgIO: received PGN 223 yield data - pulseCount="
+                             << parsedData.yieldPulseCount
+                             << "periodMs=" << parsedData.yieldPeriodMs
+                             << "from" << sender.toString() << ":" << senderPort
+                             << "replyPort=8888";
+                    dispatchModulePgn(parsedData);
                     break;
 
                 case 212:  // IMU disconnect sentinel
@@ -685,26 +698,6 @@ void AgIOService::checkConnectionStatus()
 
 // ========== Statistics ==========
 
-void AgIOService::updateReceiveRate()
-{
-    static qint64 lastReceiveTime = 0;
-    static qint64 lastBytesReceived = 0;
-
-    qint64 currentTime = QDateTime::currentMSecsSinceEpoch();
-
-    if (lastReceiveTime > 0) {
-        qint64 timeDelta = currentTime - lastReceiveTime;
-        qint64 bytesDelta = m_bytesReceived - lastBytesReceived;
-
-        if (timeDelta > 0) {
-            m_receiveRate = (bytesDelta * 1000.0) / timeDelta;
-        }
-    }
-
-    lastReceiveTime = currentTime;
-    lastBytesReceived = m_bytesReceived;
-}
-
 void AgIOService::updateSendRate()
 {
     static qint64 lastSendTime = 0;
@@ -774,35 +767,6 @@ void AgIOService::stopModuleDiscovery()
         stringModules.append(v.toString());
     }
     emit networkScanCompleted(stringModules);
-}
-
-void AgIOService::scanSubnet(const QString& baseIP)
-{
-    m_currentSubnet = baseIP;
-    qDebug() << "Scanning subnet:" << baseIP;
-
-    QStringList ipParts = baseIP.split('.');
-    if (ipParts.size() >= 3) {
-        QString subnet = QString("%1.%2.%3").arg(ipParts[0], ipParts[1], ipParts[2]);
-
-        QStringList commonIPs = {
-            subnet + ".100",
-            subnet + ".101",
-            subnet + ".102",
-            subnet + ".200",
-            subnet + ".201"
-        };
-
-        for (const QString& ip : commonIPs) {
-            pingModule(ip);
-        }
-    }
-}
-
-void AgIOService::pingModule(const QString& moduleIP)
-{
-    qDebug() << "Pinging module:" << moduleIP;
-    sendHelloMessage(moduleIP);
 }
 
 void AgIOService::wakeUpModules(const QString& broadcastIP)
@@ -883,112 +847,6 @@ void AgIOService::sendHelloMessage(const QString& moduleIP)
     qDebug() << "Sent PGN 200 hello to" << broadcastIP << ":8888";
 }
 
-void AgIOService::sendScanRequest()
-{
-    if (!m_udpSocket) return;
-
-    QByteArray scanRequest;
-    scanRequest.append(char(0x80));
-    scanRequest.append(char(0x81));
-    scanRequest.append(char(0x7F));
-    scanRequest.append(char(202));
-    scanRequest.append(char(3));
-    scanRequest.append(char(202));
-    scanRequest.append(char(202));
-    scanRequest.append(char(202));
-
-    int checksum = 0;
-    for (int i = 2; i < scanRequest.size(); i++) {
-        checksum += (unsigned char)scanRequest[i];
-    }
-    scanRequest.append(char(checksum & 0xFF));
-
-    QString broadcastIP = "192.168.1.255";
-    sendToAllInterfaces(scanRequest, broadcastIP, 8888);
-
-    qDebug() << "Sent PGN 202 scan request to" << broadcastIP << ":8888";
-}
-
-void AgIOService::processModuleResponse(const QByteArray& data)
-{
-    if (data.size() < 4) {
-        return;
-    }
-
-    if (data[0] == char(0x80) && data[1] == char(0x82)) {
-        QString moduleType = "Unknown";
-        if (data.contains("AutoSteer")) {
-            moduleType = "AutoSteer";
-        } else if (data.contains("GPS")) {
-            moduleType = "GPS";
-        } else if (data.contains("IMU")) {
-            moduleType = "IMU";
-        } else if (data.contains("Section")) {
-            moduleType = "Section";
-        }
-
-        QString senderIP = "192.168.1.100";
-
-        // Qt 6.8 Rectangle Pattern: Get value, check/modify, set back
-        QVariantList modules = m_discoveredModules.value();
-        if (!modules.contains(senderIP)) {
-            modules.append(senderIP);
-            m_discoveredModules.setValue(modules);
-            m_moduleLastSeen[senderIP] = QDateTime::currentDateTime();
-
-            qDebug() << "Module discovered:" << senderIP << "Type:" << moduleType;
-            emit moduleDiscovered(senderIP, moduleType);
-        } else {
-            m_moduleLastSeen[senderIP] = QDateTime::currentDateTime();
-        }
-    }
-}
-
-void AgIOService::handlePGNProtocol(const QByteArray& data)
-{
-    if (data.size() < 3) {
-        return;
-    }
-
-    if (data[0] == char(0x80)) {
-        quint8 pgnType = static_cast<quint8>(data[1]);
-        quint8 sourceAddr = static_cast<quint8>(data[2]);
-
-        qDebug() << "PGN received - Type:" << QString::number(pgnType, 16)
-                 << "Source:" << QString::number(sourceAddr, 16);
-
-        switch (pgnType) {
-            case 0x81:
-                qDebug() << "Hello message from" << QString::number(sourceAddr, 16);
-                break;
-
-            case 0x82:
-                processModuleResponse(data);
-                break;
-
-            case 0x83:
-                qDebug() << "GPS data from module" << QString::number(sourceAddr, 16);
-                emit pgnDataReceived(data);
-                incrementUdpCounters(data.size(), false);
-                break;
-
-            case 0x84:
-                qDebug() << "IMU data from module" << QString::number(sourceAddr, 16);
-                emit pgnDataReceived(data);
-                break;
-
-            case 0x85:
-                qDebug() << "Section data from module" << QString::number(sourceAddr, 16);
-                emit pgnDataReceived(data);
-                break;
-
-            default:
-                emit pgnDataReceived(data);
-                break;
-        }
-    }
-}
-
 void AgIOService::checkModuleTimeouts()
 {
     if (!m_discoveryActive) {
@@ -1017,20 +875,6 @@ void AgIOService::checkModuleTimeouts()
         }
         m_discoveredModules.setValue(modules);
     }
-}
-
-void AgIOService::validateModuleConnection()
-{
-    // Qt 6.8 Rectangle Pattern: Get value for iteration
-    QVariantList modules = m_discoveredModules.value();
-    for (const QVariant& moduleVar : modules) {
-        sendHelloMessage(moduleVar.toString());
-    }
-}
-
-void AgIOService::manageModuleTimeouts()
-{
-    checkModuleTimeouts();
 }
 
 // ========== Multi-Subnet Discovery ==========
@@ -1110,33 +954,6 @@ void AgIOService::scanAllSubnets()
     if (m_subnetScanTimer) {
         m_subnetScanTimer->start();
     }
-}
-
-void AgIOService::sendPgnToDiscoveredSubnet(const QByteArray& pgnData)
-{
-    if (!m_udpSocket || !m_isRunning) {
-        qDebug() << "Cannot send PGN - UDP not running";
-        return;
-    }
-
-    // Qt 6.8 Rectangle Pattern: Use value() to check QString property
-    if (m_discoveredModuleSubnet.value().isEmpty()) {
-        qDebug() << "No subnet discovered yet - storing PGN data and starting scan";
-        m_pendingPgnData = pgnData;
-        scanAllSubnets();
-        return;
-    }
-
-    QString broadcastIP = m_discoveredModuleSubnet + ".255";
-    sendToAllInterfaces(pgnData, broadcastIP, 8888);
-
-    qDebug() << "PGN data sent to discovered subnet" << m_discoveredModuleSubnet
-             << "via all interfaces";
-
-    m_packetsSent++;
-    m_bytesSent += pgnData.size();
-    updateSendRate();
-    incrementUdpCounters(0, true);
 }
 
 void AgIOService::sendToAllInterfaces(const QByteArray& data, const QString& targetIP, int port)
@@ -1280,25 +1097,6 @@ QVariantList AgIOService::getNetworkInterfaces()
     return result;
 }
 
-QString AgIOService::getLocalSubnet()
-{
-    QList<QNetworkInterface> interfaces = QNetworkInterface::allInterfaces();
-
-    foreach (const QNetworkInterface &iface, interfaces) {
-        if (iface.flags().testFlag(QNetworkInterface::IsUp) &&
-            !iface.flags().testFlag(QNetworkInterface::IsLoopBack)) {
-
-            foreach (const QNetworkAddressEntry &entry, iface.addressEntries()) {
-                if (entry.ip().protocol() == QAbstractSocket::IPv4Protocol) {
-                    return getSubnetFromIP(entry.ip().toString());
-                }
-            }
-        }
-    }
-
-    return "192.168.1";
-}
-
 bool AgIOService::hasInterfaceOnSubnet(const QString& subnet)
 {
     QList<QNetworkInterface> interfaces = QNetworkInterface::allInterfaces();
@@ -1412,116 +1210,6 @@ void AgIOService::initializeModuleStatus()
     qDebug() << "Module status initialized for:" << m_moduleStatus.keys();
 }
 
-void AgIOService::configureLocalAOGIP(const QString& localIP)
-{
-    qDebug() << "Configuring Local AOG IP:" << localIP;
-
-    m_localAOGIP = localIP;
-
-    QHostAddress testAddress(localIP);
-    if (testAddress.isNull()) {
-        qWarning() << "Invalid IP address format:" << localIP;
-        m_localAOGIP = "127.0.0.1";
-    }
-
-    emit localAOGIPConfigured(m_localAOGIP);
-    qDebug() << "Local AOG IP configured:" << m_localAOGIP;
-}
-
-void AgIOService::enableNMEAToUDPRelay(bool enable)
-{
-    qDebug() << "NMEA to UDP relay:" << (enable ? "enabled" : "disabled");
-
-    m_nmeaToUDPRelayEnabled = enable;
-
-    if (enable && m_nmeaRelayTimer && !m_nmeaRelayTimer->isActive()) {
-        m_nmeaRelayTimer->start();
-        qDebug() << "NMEA relay timer started";
-    } else if (!enable && m_nmeaRelayTimer && m_nmeaRelayTimer->isActive()) {
-        m_nmeaRelayTimer->stop();
-        qDebug() << "NMEA relay timer stopped";
-    }
-}
-
-void AgIOService::startModuleHeartbeatMonitoring()
-{
-    qDebug() << "Starting module heartbeat monitoring";
-
-    m_heartbeatMonitoringActive = true;
-
-    if (m_heartbeatMonitorTimer) {
-        m_heartbeatMonitorTimer->start();
-    }
-
-    QDateTime now = QDateTime::currentDateTime();
-    for (auto it = m_moduleStatus.begin(); it != m_moduleStatus.end(); ++it) {
-        m_moduleHistory[it.key()] = now;
-    }
-
-    qDebug() << "Module heartbeat monitoring started for" << m_moduleStatus.size() << "modules";
-}
-
-void AgIOService::stopModuleHeartbeatMonitoring()
-{
-    qDebug() << "Stopping module heartbeat monitoring";
-
-    m_heartbeatMonitoringActive = false;
-
-    if (m_heartbeatMonitorTimer) {
-        m_heartbeatMonitorTimer->stop();
-    }
-
-    for (auto it = m_moduleStatus.begin(); it != m_moduleStatus.end(); ++it) {
-        if (it.value()) {
-            updateModuleConnectionStatus(it.key(), false);
-        }
-    }
-
-    qDebug() << "Module heartbeat monitoring stopped";
-}
-
-void AgIOService::updateModuleStatusSlot(const QString& moduleType, bool connected)
-{
-    if (!m_moduleStatus.contains(moduleType)) {
-        qWarning() << "Unknown module type:" << moduleType;
-        return;
-    }
-
-    bool statusChanged = (m_moduleStatus[moduleType] != connected);
-
-    if (statusChanged) {
-        qDebug() << "Module status change:" << moduleType
-                 << (connected ? "connected" : "disconnected");
-
-        updateModuleConnectionStatus(moduleType, connected);
-        recordModuleHistory(moduleType, connected);
-    }
-}
-
-void AgIOService::processModuleHeartbeat(const QByteArray& data)
-{
-    if (data.size() < 3) return;
-
-    quint8 moduleId = static_cast<quint8>(data[0]);
-    QString moduleType;
-
-    switch (moduleId) {
-    case 0x81: moduleType = "IMU"; break;
-    case 0x82: moduleType = "Steer"; break;
-    case 0x83: moduleType = "Machine"; break;
-    default:
-        qDebug() << "Unknown module heartbeat:" << QString::number(moduleId, 16);
-        return;
-    }
-
-    m_moduleHistory[moduleType] = QDateTime::currentDateTime();
-
-    if (!m_moduleStatus[moduleType]) {
-        qDebug() << "Module reconnected:" << moduleType;
-        updateModuleConnectionStatus(moduleType, true);
-    }
-}
-
 void AgIOService::checkModuleHeartbeats()
 {
     if (!m_heartbeatMonitoringActive) return;
@@ -1559,28 +1247,77 @@ void AgIOService::updateModuleConnectionStatus(const QString& moduleType, bool c
     qDebug() << moduleType << "module status:" << (connected ? "connected" : "disconnected");
 }
 
-void AgIOService::recordModuleHistory(const QString& moduleType, bool connected)
-{
-    if (connected) {
-        m_moduleHistory[moduleType] = QDateTime::currentDateTime();
-    }
-
-    emit moduleHistoryUpdated(moduleType, connected);
-
-    qDebug() << "Module history updated:" << moduleType << "was connected:" << connected;
-}
-
 // ========== Traffic Monitoring ==========
 
 void AgIOService::doTraffic()
 {
-    if (!m_isUdpEnabled) {
-        if (m_traffic) {
-            m_traffic->setHelloFromMachine(99);
-            m_traffic->setHelloFromBlockage(99);
-            m_traffic->setHelloFromRateControl(99);
-            m_traffic->setHelloFromAutoSteer(99);
-            m_traffic->setHelloFromIMU(99);
+    // Heartbeat counters advance regardless of transport, so modules and GNSS
+    // connected over Serial are tracked the same way as UDP ones.
+    m_localCntrMachine++;
+    m_localCntrBlockage++;
+    m_localCntrRateControl++;
+    m_localCntrSteer++;
+    m_localCntrIMU++;
+    m_localCntrYield++;
+    m_localCntrPlough++;
+    m_localCntrGPS++;
+
+    updateCanStatusText();
+
+    if (m_isUdpEnabled) {
+        qint64 currentTime = QDateTime::currentMSecsSinceEpoch();
+
+        // ✅ Problem 9 Fix: INSTANTANEOUS rate calculation using delta (not cumulative average)
+        // Calculate rate over the last 2 seconds (between doTraffic() calls), not since startup
+        if (m_lastTrafficTime > 0) {
+            qint64 elapsedMs = currentTime - m_lastTrafficTime;  // ~2000 ms (2 sec between calls)
+
+            if (elapsedMs > 0) {
+                // Delta bytes/packets since last doTraffic() call
+                qint64 inBytesDelta = m_udpInBytes - m_udpInBytesLast;
+                qint64 inPacketsDelta = m_udpInPackets - m_udpInPacketsLast;
+                qint64 outBytesDelta = m_udpOutBytes - m_udpOutBytesLast;
+                qint64 outPacketsDelta = m_udpOutPackets - m_udpOutPacketsLast;
+
+                // Instantaneous rate over 2-second window (realistic 1-5 KB/s at 5-10 Hz for GPS)
+                m_localUdpInRate = (inBytesDelta * 1000.0) / elapsedMs / 1024.0;    // KB/s
+                m_localUdpInFreq = (inPacketsDelta * 1000.0) / elapsedMs;           // Hz
+                m_localUdpOutRate = (outBytesDelta * 1000.0) / elapsedMs / 1024.0;  // KB/s
+                m_localUdpOutFreq = (outPacketsDelta * 1000.0) / elapsedMs;         // Hz
+            }
+        }
+
+        // Update "last" values for next doTraffic() cycle
+        m_lastTrafficTime = currentTime;
+        m_udpInBytesLast = m_udpInBytes;
+        m_udpInPacketsLast = m_udpInPackets;
+        m_udpOutBytesLast = m_udpOutBytes;
+        m_udpOutPacketsLast = m_udpOutPackets;
+
+        m_localCntrUDPOut = static_cast<quint32>(m_udpOutPackets);
+        m_localCntrUDPIn = static_cast<quint32>(m_udpInPackets);
+        m_localCntrUDPInBytes = static_cast<quint32>(m_udpInBytes);
+    }
+
+    if (m_traffic) {
+        m_traffic->setHelloFromMachine(m_localCntrMachine);
+        m_traffic->setHelloFromBlockage(m_localCntrBlockage);
+        m_traffic->setHelloFromRateControl(m_localCntrRateControl);
+        m_traffic->setHelloFromAutoSteer(m_localCntrSteer);
+        m_traffic->setHelloFromIMU(m_localCntrIMU);
+        m_traffic->setHelloFromYield(m_localCntrYield);
+        m_traffic->setHelloFromGPS(m_localCntrGPS);
+        if (m_isUdpEnabled) {
+            m_traffic->setCntrUDPOut(m_localCntrUDPOut);
+            // ✅ Problem 13 Fix: UDP In stats now managed by onUdpDataReady() (1Hz precision)
+            // These lines were overwriting correct values with stale 0 Hz every 200ms!
+            // m_traffic->setCntrUDPIn(m_localCntrUDPIn);
+            // m_traffic->setCntrUDPInBytes(m_localCntrUDPInBytes);
+            m_traffic->setUdpOutRate(m_localUdpOutRate);
+            // m_traffic->setUdpInRate(m_localUdpInRate);
+            m_traffic->setUdpOutFreq(m_localUdpOutFreq);
+            // m_traffic->setUdpInFreq(m_localUdpInFreq);
+        } else {
             m_traffic->setCntrUDPOut(0);
             m_traffic->setCntrUDPIn(0);
             m_traffic->setCntrUDPInBytes(0);
@@ -1589,63 +1326,6 @@ void AgIOService::doTraffic()
             m_traffic->setUdpOutFreq(0.0);
             m_traffic->setUdpInFreq(0.0);
         }
-        return;
-    }
-
-    m_localCntrMachine++;
-    m_localCntrBlockage++;
-    m_localCntrRateControl++;
-    m_localCntrSteer++;
-    m_localCntrIMU++;
-
-    qint64 currentTime = QDateTime::currentMSecsSinceEpoch();
-
-    // ✅ Problem 9 Fix: INSTANTANEOUS rate calculation using delta (not cumulative average)
-    // Calculate rate over the last 2 seconds (between doTraffic() calls), not since startup
-    if (m_lastTrafficTime > 0) {
-        qint64 elapsedMs = currentTime - m_lastTrafficTime;  // ~2000 ms (2 sec between calls)
-
-        if (elapsedMs > 0) {
-            // Delta bytes/packets since last doTraffic() call
-            qint64 inBytesDelta = m_udpInBytes - m_udpInBytesLast;
-            qint64 inPacketsDelta = m_udpInPackets - m_udpInPacketsLast;
-            qint64 outBytesDelta = m_udpOutBytes - m_udpOutBytesLast;
-            qint64 outPacketsDelta = m_udpOutPackets - m_udpOutPacketsLast;
-
-            // Instantaneous rate over 2-second window (realistic 1-5 KB/s at 5-10 Hz for GPS)
-            m_localUdpInRate = (inBytesDelta * 1000.0) / elapsedMs / 1024.0;    // KB/s
-            m_localUdpInFreq = (inPacketsDelta * 1000.0) / elapsedMs;           // Hz
-            m_localUdpOutRate = (outBytesDelta * 1000.0) / elapsedMs / 1024.0;  // KB/s
-            m_localUdpOutFreq = (outPacketsDelta * 1000.0) / elapsedMs;         // Hz
-        }
-    }
-
-    // Update "last" values for next doTraffic() cycle
-    m_lastTrafficTime = currentTime;
-    m_udpInBytesLast = m_udpInBytes;
-    m_udpInPacketsLast = m_udpInPackets;
-    m_udpOutBytesLast = m_udpOutBytes;
-    m_udpOutPacketsLast = m_udpOutPackets;
-
-    m_localCntrUDPOut = static_cast<quint32>(m_udpOutPackets);
-    m_localCntrUDPIn = static_cast<quint32>(m_udpInPackets);
-    m_localCntrUDPInBytes = static_cast<quint32>(m_udpInBytes);
-
-    if (m_traffic) {
-        m_traffic->setHelloFromMachine(m_localCntrMachine);
-        m_traffic->setHelloFromBlockage(m_localCntrBlockage);
-        m_traffic->setHelloFromRateControl(m_localCntrRateControl);
-        m_traffic->setHelloFromAutoSteer(m_localCntrSteer);
-        m_traffic->setHelloFromIMU(m_localCntrIMU);
-        m_traffic->setCntrUDPOut(m_localCntrUDPOut);
-        // ✅ Problem 13 Fix: UDP In stats now managed by onUdpDataReady() (1Hz precision)
-        // These lines were overwriting correct values with stale 0 Hz every 200ms!
-        // m_traffic->setCntrUDPIn(m_localCntrUDPIn);
-        // m_traffic->setCntrUDPInBytes(m_localCntrUDPInBytes);
-        m_traffic->setUdpOutRate(m_localUdpOutRate);
-        // m_traffic->setUdpInRate(m_localUdpInRate);
-        m_traffic->setUdpOutFreq(m_localUdpOutFreq);
-        // m_traffic->setUdpInFreq(m_localUdpInFreq);
     }
 
     bool machineConnected = (m_localCntrMachine < 3);
@@ -1653,12 +1333,16 @@ void AgIOService::doTraffic()
     bool rateControlConnected = (m_localCntrRateControl < 10);
     bool steerConnected = (m_localCntrSteer < 3);
     bool imuConnected = (m_localCntrIMU < 3);
+    bool yieldConnected = (m_localCntrYield < 10);
+    bool ploughConnected = (m_localCntrPlough < 10);
 
     static bool lastMachineConnected = false;
     static bool lastBlockageConnected = false;
     static bool lastRateControlConnected = false;
     static bool lastSteerConnected = false;
     static bool lastIMUConnected = false;
+    static bool lastYieldConnected = false;
+    static bool lastPloughConnected = false;
 
     if (machineConnected != lastMachineConnected) {
         //emit moduleMachineStatusChanged(machineConnected);
@@ -1687,6 +1371,16 @@ void AgIOService::doTraffic()
         emit moduleIMUStatusChanged(imuConnected);
         lastIMUConnected = imuConnected;
         qCDebug(agioservice) << "IMU module:" << (imuConnected ? "CONNECTED" : "DISCONNECTED");
+    }
+    if (yieldConnected != lastYieldConnected) {
+        setYieldConnected(yieldConnected);
+        lastYieldConnected = yieldConnected;
+        qCDebug(agioservice) << "Yield module:" << (yieldConnected ? "CONNECTED" : "DISCONNECTED");
+    }
+    if (ploughConnected != lastPloughConnected) {
+        setPloughConnected(ploughConnected);
+        lastPloughConnected = ploughConnected;
+        qCDebug(agioservice) << "Plough module:" << (ploughConnected ? "CONNECTED" : "DISCONNECTED");
     }
 
     static int debugCounter = 0;
@@ -1844,201 +1538,7 @@ void AgIOService::resetUdpTrafficCounters()
     qDebug() << "UDP traffic counters reset complete";
 }
 
-void AgIOService::checkSubnetMismatch(const QString& moduleSubnet, const QString& moduleIP)
-{
-    QString pcSubnet = getCurrentPCSubnet();
-
-    if (pcSubnet.isEmpty()) {
-        qDebug() << "Could not determine PC subnet";
-        return;
-    }
-
-    qDebug() << "Subnet comparison - PC:" << pcSubnet << "Module:" << moduleSubnet;
-
-    if (pcSubnet != moduleSubnet) {
-        qWarning() << "SUBNET MISMATCH DETECTED!";
-        qWarning() << "  Your PC is on subnet:" << pcSubnet << ".x";
-        qWarning() << "  Module is on subnet:" << moduleSubnet << ".x (" << moduleIP << ")";
-        qWarning() << "  Suggestion: Use 'Set IP' to change module to" << pcSubnet << ".126";
-
-        emit subnetMismatchDetected(pcSubnet, moduleSubnet, moduleIP);
-    } else {
-        qDebug() << "Subnet match - PC and module both on" << pcSubnet << ".x";
-    }
-}
-
-QString AgIOService::getCurrentPCSubnet()
-{
-    const QList<QNetworkInterface> interfaces = QNetworkInterface::allInterfaces();
-    QString fallbackSubnet;
-
-    for (const QNetworkInterface& netInterface : interfaces) {
-        if (netInterface.flags().testFlag(QNetworkInterface::IsUp) &&
-            netInterface.flags().testFlag(QNetworkInterface::IsRunning) &&
-            !netInterface.flags().testFlag(QNetworkInterface::IsLoopBack)) {
-
-            const QList<QNetworkAddressEntry> addresses = netInterface.addressEntries();
-
-            for (const QNetworkAddressEntry& addressEntry : addresses) {
-                if (addressEntry.ip().protocol() == QAbstractSocket::IPv4Protocol) {
-                    QString ip = addressEntry.ip().toString();
-                    QStringList parts = ip.split('.');
-
-                    if (parts.size() >= 3) {
-                        QString subnet = parts[0] + "." + parts[1] + "." + parts[2];
-
-                        if (subnet.startsWith("169.254") || subnet.startsWith("127.0")) {
-                            continue;
-                        }
-
-                        if (subnet.startsWith("192.168")) {
-                            qDebug() << "PC interface found (priority):" << netInterface.name()
-                                     << "IP:" << ip << "Subnet:" << subnet;
-                            return subnet;
-                        }
-
-                        if (fallbackSubnet.isEmpty()) {
-                            fallbackSubnet = subnet;
-                            qDebug() << "PC interface found (fallback):" << netInterface.name()
-                                     << "IP:" << ip << "Subnet:" << subnet;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (!fallbackSubnet.isEmpty()) {
-        qDebug() << "Using fallback subnet:" << fallbackSubnet;
-        return fallbackSubnet;
-    }
-
-    return QString();
-}
-
-bool AgIOService::isModuleConnected(const QString& moduleType) const
-{
-    if (!m_traffic) {
-        return false;
-    }
-
-    if (moduleType.compare("Machine", Qt::CaseInsensitive) == 0) {
-        return m_traffic->helloFromMachine() < 3;
-    }
-    else if (moduleType.compare("AutoSteer", Qt::CaseInsensitive) == 0 ||
-             moduleType.compare("Steer", Qt::CaseInsensitive) == 0) {
-        return m_traffic->helloFromAutoSteer() < 3;
-    }
-    else if (moduleType.compare("IMU", Qt::CaseInsensitive) == 0) {
-        return m_traffic->helloFromIMU() < 3;
-    }
-
-    return false;
-}
-
-quint32 AgIOService::getHelloCount(const QString& moduleType) const
-{
-    if (!m_traffic) {
-        return 99;
-    }
-
-    if (moduleType.compare("Machine", Qt::CaseInsensitive) == 0) {
-        return m_traffic->helloFromMachine();
-    }
-    else if (moduleType.compare("AutoSteer", Qt::CaseInsensitive) == 0 ||
-             moduleType.compare("Steer", Qt::CaseInsensitive) == 0) {
-        return m_traffic->helloFromAutoSteer();
-    }
-    else if (moduleType.compare("IMU", Qt::CaseInsensitive) == 0) {
-        return m_traffic->helloFromIMU();
-    }
-
-    return 99;
-}
-
-void AgIOService::resetTrafficCounters()
-{
-    if (!m_traffic) {
-        return;
-    }
-
-    m_traffic->setHelloFromMachine(99);
-    m_traffic->setHelloFromAutoSteer(99);
-    m_traffic->setHelloFromIMU(99);
-    m_traffic->setCntrUDPOut(0);
-    m_traffic->setCntrUDPIn(0);
-    m_traffic->setCntrUDPInBytes(0);
-
-    emitTrafficChangedThrottled(true);
-    qDebug() << "Traffic counters reset to default values";
-}
-
-void AgIOService::emitTrafficChangedThrottled(bool force)
-{
-    static qint64 lastEmitTime = 0;
-    qint64 currentTime = QDateTime::currentMSecsSinceEpoch();
-
-    if (force || (currentTime - lastEmitTime) >= 500) {
-        emit moduleDiscoveryChanged();
-        lastEmitTime = currentTime;
-    }
-}
-
 // ========== Traffic Suspension ==========
-
-void AgIOService::pauseAllUDPTraffic()
-{
-    qDebug() << "AgIOService: Pausing ALL UDP traffic (RX+TX) for Set IP command";
-
-    m_udpTrafficPaused = true;
-
-    stopModuleHeartbeatMonitoring();
-    stopModuleDiscovery();
-
-    if (m_discoveryTimer) {
-        m_discoveryTimer->stop();
-        qDebug() << "Discovery timer STOPPED for Set IP";
-    }
-
-    if (m_udpHeartbeatTimer) {
-        m_udpHeartbeatTimer->stop();
-        qDebug() << "Heartbeat timer STOPPED for Set IP";
-    }
-
-    if (m_trafficTimer) {
-        m_trafficTimer->stop();
-        qDebug() << "Traffic monitoring timer STOPPED for Set IP";
-    }
-
-    qDebug() << "All UDP traffic (reception + transmission) paused for clean Set IP";
-}
-
-void AgIOService::resumeAllUDPTraffic()
-{
-    qDebug() << "AgIOService: Resuming ALL UDP traffic (RX+TX) after Set IP command";
-
-    m_udpTrafficPaused = false;
-
-    startModuleHeartbeatMonitoring();
-    startModuleDiscovery();
-
-    if (m_discoveryTimer && !m_discoveryTimer->isActive()) {
-        m_discoveryTimer->start();
-        qDebug() << "Discovery timer RESTARTED";
-    }
-
-    if (m_udpHeartbeatTimer && !m_udpHeartbeatTimer->isActive()) {
-        m_udpHeartbeatTimer->start();
-        qDebug() << "Heartbeat timer RESTARTED";
-    }
-
-    if (m_trafficTimer && !m_trafficTimer->isActive()) {
-        m_trafficTimer->start();
-        qDebug() << "Traffic monitoring timer RESTARTED";
-    }
-
-    qDebug() << "All UDP traffic (reception + transmission) resumed after Set IP";
-}
 
 // ========================================
 // END OF AGIOSERVICE_UDP.CPP - PHASE 6.0.24 COMPLETE

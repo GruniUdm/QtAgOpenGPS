@@ -103,15 +103,24 @@ FormGPS::FormGPS(QWidget *parent) : QQmlApplicationEngine(parent)
     // === CRITICAL: applicationClosing connection for save_everything fix ===
     // When applicationClosing changes → automatically save with vehicle
     // Note: Using connect() instead of setBinding() to avoid recursive binding loops
+    // Synchronous save: QML sets applicationClosing right before Qt.quit(), so a deferred
+    // QTimer::singleShot never fires (event loop exits first) and field/yield data would be lost.
     connect(Backend::instance(), &Backend::applicationClosingChanged, this, [this]() {
-        if (Backend::instance()->applicationClosing()) {
-            qDebug() << "🚨 applicationClosing detected - scheduling vehicle save";
-            // Defer save to avoid conflicts and allow property propagation
-            QTimer::singleShot(100, this, [this]() {
-                qDebug() << "💾 Executing applicationClosing save with vehicle";
-                FileSaveEverythingBeforeClosingField(true);  // Save vehicle on app exit
-                qDebug() << "✅ applicationClosing save completed";
-            });
+        if (Backend::instance()->applicationClosing() && !m_exitSavePerformed) {
+            m_exitSavePerformed = true;
+            qDebug() << "🚨 applicationClosing detected - executing save with vehicle";
+
+            FileSaveEverythingBeforeClosingField(true);  // Save vehicle on app exit
+            qDebug() << "✅ applicationClosing save completed";
+
+            // Android exit hardening: stop the foreground QtAndroidService BEFORE the
+            // event loop exits. If it keeps running (START_STICKY), the process survives
+            // activity finish and the activity is recreated → splash / "app restarts".
+            // Done after the save so service teardown can never interrupt writing data.
+#ifdef Q_OS_ANDROID
+            AgIOService::stopAndroidForegroundService();
+            qDebug() << "📱 Android foreground service stop requested before exit";
+#endif
         }
     });
     qDebug() << "🔗 applicationClosing connection established for save_everything replacement";

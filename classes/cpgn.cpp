@@ -1,7 +1,7 @@
 #include "cpgn.h"
 #include "classes/settingsmanager.h"
 
-CPGN_FC::CPGN_FC(): pgn(QByteArray( "\x80\x81\x7f\xfc\x08\x00\x00\x00\x00\x00\x00\x00\x00\xCC", 14))
+CPGN_FC::CPGN_FC(): pgn(QByteArray( "\x80\x81\x7f\xfc\x0a\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xCC", 16))
 {
     loadSettings();
 }
@@ -17,6 +17,8 @@ void CPGN_FC::loadSettings()
     pgn[wasOffsetHi] = (char)(wasOffset >> 8);
     pgn[wasOffsetLo] = (char)wasOffset;
     pgn[ackerman] = SettingsManager::instance()->as_ackerman();
+    pgn[maxSteerAngle] = SettingsManager::instance()->vehicle_maxSteerAngle();
+    pgn[steerExp] = SettingsManager::instance()->as_steerExp();
 }
 
 CPGN_EE::CPGN_EE() : pgn(QByteArray("\x80\x81\x7f\xee\x08\x00\x00\x00\x00\x00\x00\x00\x00\xCC", 14))
@@ -38,6 +40,30 @@ void CPGN_EE::loadSettings()
 }
 
 void CPGN_EE::MakeCRC()
+{
+    int crc = 0;
+    for (int i = 2; i < pgn.length() - 1; i++)
+    {
+        crc += pgn[i];
+    }
+    pgn[pgn.length() - 1] = crc;
+}
+
+CPGN_DD::CPGN_DD() : pgn(QByteArray("\x80\x81\x7f\xdd\x08\x00\x00\x00\x00\x00\x00\x00\x00\xCC", 14))
+{
+}
+
+void CPGN_DD::MakeCRC()
+{
+    int crc = 0;
+    for (int i = 2; i < pgn.length() - 1; i++)
+    {
+        crc += pgn[i];
+    }
+    pgn[pgn.length() - 1] = crc;
+}
+
+void CPGN_DE::MakeCRC()
 {
     int crc = 0;
     for (int i = 2; i < pgn.length() - 1; i++)
@@ -135,6 +161,21 @@ CPGN_F5::CPGN_F5() : pgn(QByteArray("\x80\x81\x7f\xf5\x06\x00\x00\x00\x00\x00\x0
 }
 
 void CPGN_F5::MakeCRC()
+{
+    int crc = 0;
+    for (int i = 2; i < pgn.length() - 1; i++)
+    {
+        crc += pgn[i];
+    }
+    pgn[pgn.length() - 1] = crc;
+}
+
+CPGN_E0::CPGN_E0(int hasValue) : pgn(QByteArray("\x80\x81\x7f\xe0\x03\x00\x00\x00\x00\x00\x00\x00\xCC", 13))
+{
+    Q_UNUSED(hasValue)
+}
+
+void CPGN_E0::MakeCRC()
 {
     int crc = 0;
     for (int i = 2; i < pgn.length() - 1; i++)

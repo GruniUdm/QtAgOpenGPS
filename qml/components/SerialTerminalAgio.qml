@@ -97,7 +97,11 @@ Drawer{
         // Monitor GPS data (NMEA sentences)
         function onGpsDataReceived(data) {
             if (moduleType === "GPS") {
-                var timestamp = new Date().toLocaleTimeString();
+                var now = new Date();
+                            var timestamp = now.getHours() + ':' +
+                                            now.getMinutes() + ':' +
+                                            now.getSeconds() + '.' +
+                                            now.getMilliseconds();
                 terminal.append("[" + timestamp + "] RX: " + data);
                 blinkAnimation.start();
 
@@ -115,7 +119,11 @@ Drawer{
         // Monitor IMU data (hex format)
         function onImuDataReceived(data) {
             if (moduleType === "IMU") {
-                var timestamp = new Date().toLocaleTimeString();
+                var now = new Date();
+                            var timestamp = now.getHours() + ':' +
+                                            now.getMinutes() + ':' +
+                                            now.getSeconds() + '.' +
+                                            now.getMilliseconds();
                 terminal.append("[" + timestamp + "] IMU: " + data);
                 blinkAnimation.start();
             }
@@ -124,7 +132,11 @@ Drawer{
         // Monitor Autosteer data (hex format)
         function onAutosteerDataReceived(data) {
             if (moduleType === "Steer") {
-                var timestamp = new Date().toLocaleTimeString();
+                var now = new Date();
+                            var timestamp = now.getHours() + ':' +
+                                            now.getMinutes() + ':' +
+                                            now.getSeconds() + '.' +
+                                            now.getMilliseconds();
                 terminal.append("[" + timestamp + "] RX: " + data);
                 blinkAnimation.start();
             }
@@ -133,7 +145,11 @@ Drawer{
         // Monitor Machine data (hex format)
         function onMachineDataReceived(data) {
             if (moduleType === "Machine") {
-                var timestamp = new Date().toLocaleTimeString();
+                var now = new Date();
+                            var timestamp = now.getHours() + ':' +
+                                            now.getMinutes() + ':' +
+                                            now.getSeconds() + '.' +
+                                            now.getMilliseconds();
                 terminal.append("[" + timestamp + "] RX: " + data);
                 blinkAnimation.start();
             }
@@ -142,7 +158,11 @@ Drawer{
         // Monitor Blockage data (if available in future)
         function onBlockageDataReceived(data) {
             if (moduleType === "Blockage") {
-                var timestamp = new Date().toLocaleTimeString();
+                var now = new Date();
+                            var timestamp = now.getHours() + ':' +
+                                            now.getMinutes() + ':' +
+                                            now.getSeconds() + '.' +
+                                            now.getMilliseconds();
                 terminal.append("[" + timestamp + "] RX: " + data);
                 blinkAnimation.start();
             }

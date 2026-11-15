@@ -1,7 +1,10 @@
 #include "agioservice.h"
+#include "canbridge.h"
 #include "settingsmanager.h"
 #include "formgps.h"
+#include "backend/backend.h"
 #include <QDebug>
+#include <QLoggingCategory>
 #include <QCoreApplication>
 #include <QStandardPaths>
 #include <QDir>
@@ -9,6 +12,90 @@
 #include <QHostInfo>
 #include <QDateTime>
 #include <QRegularExpression>
+
+#ifdef Q_OS_ANDROID
+#include <QJniObject>
+#endif
+
+#ifdef Q_OS_ANDROID
+namespace {
+const char* kQtAndroidServiceClass = "org/qtagopengps/service/QtAndroidService";
+
+QString androidBuildField(const char* fieldName) {
+    QJniObject value = QJniObject::getStaticObjectField("android/os/Build", fieldName, "Ljava/lang/String;");
+    return value.isValid() ? value.toString() : QString();
+}
+
+bool isSupportedAndroidServiceModel() {
+    const QString model = androidBuildField("MODEL");
+    const QString device = androidBuildField("DEVICE");
+    return model.compare("Device", Qt::CaseInsensitive) == 0
+           || device.compare("Device", Qt::CaseInsensitive) == 0;
+}
+
+QJniObject androidContext() {
+    QJniObject context = QJniObject::callStaticObjectMethod(
+        "org/qtproject/qt/android/QtNative",
+        "context",
+        "()Landroid/content/Context;");
+    if (context.isValid()) {
+        return context;
+    }
+
+    QJniObject activity = QJniObject::callStaticObjectMethod(
+        "org/qtproject/qt/android/QtNative",
+        "activity",
+        "()Landroid/app/Activity;");
+    return activity;
+}
+
+void startQtAndroidServiceIfNeeded() {
+    if (!isSupportedAndroidServiceModel()) {
+        qDebug() << "QtAndroidService start skipped: unsupported model/device"
+                 << "MODEL=" << androidBuildField("MODEL")
+                 << "DEVICE=" << androidBuildField("DEVICE");
+        return;
+    }
+
+    QJniObject context = androidContext();
+    if (!context.isValid()) {
+        qWarning() << "QtAndroidService start skipped: invalid Android context";
+        return;
+    }
+
+    QJniObject::callStaticMethod<void>(
+        kQtAndroidServiceClass,
+        "startQtAndroidService",
+        "(Landroid/content/Context;)V",
+        context.object());
+    qDebug() << "QtAndroidService start requested for supported model Device";
+}
+
+void stopQtAndroidServiceIfNeeded() {
+    QJniObject context = androidContext();
+    if (!context.isValid()) {
+        qWarning() << "QtAndroidService stop skipped: invalid Android context";
+        return;
+    }
+
+    QJniObject::callStaticMethod<void>(
+        kQtAndroidServiceClass,
+        "stopQtAndroidService",
+        "(Landroid/content/Context;)V",
+        context.object());
+    qDebug() << "QtAndroidService stop requested";
+}
+}
+#endif
+
+void AgIOService::stopAndroidForegroundService()
+{
+#ifdef Q_OS_ANDROID
+    stopQtAndroidServiceIfNeeded();
+#else
+    qDebug() << "stopAndroidForegroundService: no-op on non-Android platform";
+#endif
+}
 
 // Phase 6.0.24: Logging category definition for selective debug logging
 // Usage: qCDebug(agioservice) << "message"; instead of qDebug()
@@ -30,12 +117,13 @@ AgIOService::AgIOService(QObject *parent)
     // Configuration variables removed - use SettingsManager::instance() directly
     // Phase 6.0.21: m_gpsThread removed (GPSWorker deleted)
     // Phase 6.0.24: m_udpThread removed (event-driven socket in main thread)
+    // Phase DeviceInterface: SerialWorker replaced with DeviceManager
     , m_ntripThread(nullptr)
-    , m_serialThread(nullptr)
     // Phase 6.0.21: m_gpsWorker removed (GPSWorker deleted)
     // Phase 6.0.24: m_udpWorker removed (event-driven socket in main thread)
+    // Phase DeviceInterface: DeviceManager handles serial in main thread (no thread needed)
     , m_ntripWorker(nullptr)
-    , m_serialWorker(nullptr)
+    , m_deviceManager(nullptr)
     , m_traffic(nullptr)  // Phase 6.0.21.2: Initialized FIRST (matches .h line 794 order)
     , m_satelliteModel(nullptr)  // Satellite info model
     , m_pgnParser(nullptr)  // Phase 6.0.21: Centralized NMEA + PGN parser
@@ -45,7 +133,6 @@ AgIOService::AgIOService(QObject *parent)
     , m_initialized(false)
     , m_ready(false)  // ✅ Phase 6.0.21.3: QML guard - will be set true after full initialization
     , m_cachedAvailablePorts()       // Empty port list initially
-    , m_cachedConnectionStatus()     // Empty connection status map
     , m_cachedPortNames()           // Empty port names map
     , m_cachedBaudRates()           // Empty baud rates map
 {
@@ -146,6 +233,8 @@ AgIOService::AgIOService(QObject *parent)
     m_tractorPort = 8888;                        // Default AgIO module port (PGN, autosteer, IMU)
     m_rtcmPort = 2233;                           // NTRIP/RTCM corrections port (AgOpenGPS standard)
     m_listenPort = 9999;                         // Default AgIO listen port
+    m_yieldModuleAddress = QHostAddress::Broadcast;
+    m_yieldModulePort = 8888;
     m_isRunning = false;
     m_isConnected = false;
     m_isUdpEnabled = false;
@@ -180,6 +269,9 @@ AgIOService::AgIOService(QObject *parent)
     m_localCntrRateControl = 99;
     m_localCntrSteer = 99;
     m_localCntrIMU = 99;
+    m_localCntrYield = 99;
+    m_localCntrPlough = 99;
+    m_localCntrGPS = 99;
     m_localCntrUDPOut = 0;
     m_localCntrUDPIn = 0;
     m_localCntrUDPInBytes = 0;
@@ -193,6 +285,13 @@ AgIOService::AgIOService(QObject *parent)
     // Connect SettingsManager feature_isAgIOOn signal to our toggle handler
     SettingsManager* settings = SettingsManager::instance();
     connect(settings, &SettingsManager::feature_isAgIOOnChanged, this, &AgIOService::onAgIOServiceToggled);
+
+    // Open / close the implement CAN bus when a module transport switches to or from CAN
+    connect(settings, &SettingsManager::can_interfaceChanged, this, &AgIOService::updateCanBridge);
+    connect(settings, &SettingsManager::transport_blockageChanged, this, &AgIOService::updateCanBridge);
+    connect(settings, &SettingsManager::transport_rateControlChanged, this, &AgIOService::updateCanBridge);
+    connect(settings, &SettingsManager::transport_yieldChanged, this, &AgIOService::updateCanBridge);
+    connect(settings, &SettingsManager::transport_machineChanged, this, &AgIOService::updateCanBridge);
     
     // Load default settings
     loadDefaultSettings();
@@ -225,6 +324,12 @@ AgIOService::~AgIOService()
 {
     qDebug() << "AgIOService destructor - stopping threads...";
 
+#ifdef Q_OS_ANDROID
+    // Stop foreground service to prevent it from running after app exits
+    // This handles the case where shutdown() was not called (e.g. aboutToQuit path)
+    stopQtAndroidServiceIfNeeded();
+#endif
+
     // Phase 6.0.21.2: Cleanup CTraffic (no parent, must delete manually)
     if (m_traffic) {
         delete m_traffic;
@@ -241,12 +346,12 @@ AgIOService::~AgIOService()
     }
 
     // Stop serial thread
-    if (m_serialThread) {
-        m_serialThread->quit();
-        m_serialThread->wait(3000);
-        m_serialThread->deleteLater();
-        m_serialThread = nullptr;
-    }
+    // if (m_serialThread) {
+    //     m_serialThread->quit();
+    //     m_serialThread->wait(3000);
+    //     m_serialThread->deleteLater();
+    //     m_serialThread = nullptr;
+    // }
 
     qDebug() << "✅ AgIOService destructor complete";
 }
@@ -260,7 +365,7 @@ AgIOService *AgIOService::instance() {
         // ensure cleanup on app exit
         QObject::connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit,
                          s_instance, []() {
-                             delete s_instance; s_instance = nullptr;
+                             s_instance->shutdown();
                          });
     }
     return s_instance;
@@ -374,6 +479,17 @@ bool AgIOService::rateControlConnected() const { return m_rateControlConnected.v
 void AgIOService::setRateControlConnected(bool rateControlConnected) { m_rateControlConnected.setValue(rateControlConnected); }
 QBindable<bool> AgIOService::bindableRateControlConnected() { return &m_rateControlConnected; }
 
+bool AgIOService::yieldConnected() const { return m_yieldConnected.value(); }
+void AgIOService::setYieldConnected(bool yieldConnected) { m_yieldConnected.setValue(yieldConnected); }
+QBindable<bool> AgIOService::bindableYieldConnected() { return &m_yieldConnected; }
+
+bool AgIOService::ploughConnected() const { return m_ploughConnected.value(); }
+void AgIOService::setPloughConnected(bool ploughConnected) { m_ploughConnected.setValue(ploughConnected); }
+QBindable<bool> AgIOService::bindablePloughConnected() { return &m_ploughConnected; }
+
+QString AgIOService::canStatusText() const { return m_canStatusText.value(); }
+QBindable<QString> AgIOService::bindableCanStatusText() { return &m_canStatusText; }
+
 // PHASE 6.0.22.3: Module source and frequency property implementations
 QString AgIOService::gpsSource() const { return m_gpsSource.value(); }
 void AgIOService::setGpsSource(const QString& gpsSource) { m_gpsSource.setValue(gpsSource); }
@@ -394,6 +510,60 @@ QBindable<QString> AgIOService::bindableMachineSource() { return &m_machineSourc
 double AgIOService::gpsFrequency() const { return m_gpsFrequency.value(); }
 void AgIOService::setGpsFrequency(double gpsFrequency) { m_gpsFrequency.setValue(gpsFrequency); }
 QBindable<double> AgIOService::bindableGpsFrequency() { return &m_gpsFrequency; }
+
+// Built-in Android GNSS (QtPositioning)
+bool AgIOService::androidGnssActive() const { return m_androidGnssActive.value(); }
+QBindable<bool> AgIOService::bindableAndroidGnssActive() { return &m_androidGnssActive; }
+
+void AgIOService::setAndroidGnssActive(bool active)
+{
+    if (m_androidGnssActive.value() == active)
+        return;
+
+    if (active)
+        startAndroidGnss();
+    else
+        stopAndroidGnss();
+}
+
+void AgIOService::startAndroidGnss()
+{
+    if (m_androidGnssActive.value())
+        return;
+
+    if (!m_androidGnssSource)
+        m_androidGnssSource = new AndroidGnssSource(this);
+
+    if (!m_androidGnssSource->hasSource()) {
+        qWarning() << "AgIOService: Android GNSS unavailable (no positioning source)";
+        return;
+    }
+
+#ifdef Q_OS_ANDROID
+    connect(m_androidGnssSource, &AndroidGnssSource::positionReady,
+            this, &AgIOService::onAndroidGnssPosition, Qt::UniqueConnection);
+    m_androidGnssSource->start();
+    m_androidGnssActive.setValue(true);
+    setGpsSource("Android");
+    if (!gpsConnected()) setGpsConnected(true);
+    qInfo() << "AgIOService: Android GNSS started";
+#else
+    qWarning() << "AgIOService: Android GNSS requested on non-Android platform - ignored";
+#endif
+}
+
+void AgIOService::stopAndroidGnss()
+{
+    if (!m_androidGnssActive.value())
+        return;
+
+    if (m_androidGnssSource) {
+        disconnect(m_androidGnssSource, nullptr, this, nullptr);
+        m_androidGnssSource->stop();
+    }
+    m_androidGnssActive.setValue(false);
+    qInfo() << "AgIOService: Android GNSS stopped";
+}
 
 double AgIOService::imuFrequency() const { return m_imuFrequency.value(); }
 void AgIOService::setImuFrequency(double imuFrequency) { m_imuFrequency.setValue(imuFrequency); }
@@ -486,39 +656,30 @@ QString AgIOService::getProtocolDescription(const QString& protocolId) const
 
 // NMEA Sentence Properties
 QString AgIOService::gga() const { return m_ggaSentence.value(); }
-void AgIOService::setGga(const QString& gga) { m_ggaSentence.setValue(gga); }
 QBindable<QString> AgIOService::bindableGga() { return &m_ggaSentence; }
 
 QString AgIOService::vtg() const { return m_vtgSentence.value(); }
-void AgIOService::setVtg(const QString& vtg) { m_vtgSentence.setValue(vtg); }
 QBindable<QString> AgIOService::bindableVtg() { return &m_vtgSentence; }
 
 QString AgIOService::rmc() const { return m_rmcSentence.value(); }
-void AgIOService::setRmc(const QString& rmc) { m_rmcSentence.setValue(rmc); }
 QBindable<QString> AgIOService::bindableRmc() { return &m_rmcSentence; }
 
 QString AgIOService::panda() const { return m_pandaSentence.value(); }
-void AgIOService::setPanda(const QString& panda) { m_pandaSentence.setValue(panda); }
 QBindable<QString> AgIOService::bindablePanda() { return &m_pandaSentence; }
 
 QString AgIOService::paogi() const { return m_paogiSentence.value(); }
-void AgIOService::setPaogi(const QString& paogi) { m_paogiSentence.setValue(paogi); }
 QBindable<QString> AgIOService::bindablePaogi() { return &m_paogiSentence; }
 
 QString AgIOService::hdt() const { return m_hdtSentence.value(); }
-void AgIOService::setHdt(const QString& hdt) { m_hdtSentence.setValue(hdt); }
 QBindable<QString> AgIOService::bindableHdt() { return &m_hdtSentence; }
 
 QString AgIOService::avr() const { return m_avrSentence.value(); }
-void AgIOService::setAvr(const QString& avr) { m_avrSentence.setValue(avr); }
 QBindable<QString> AgIOService::bindableAvr() { return &m_avrSentence; }
 
 QString AgIOService::hpd() const { return m_hpdSentence.value(); }
-void AgIOService::setHpd(const QString& hpd) { m_hpdSentence.setValue(hpd); }
 QBindable<QString> AgIOService::bindableHpd() { return &m_hpdSentence; }
 
 QString AgIOService::sxt() const { return m_sxtSentence.value(); }
-void AgIOService::setSxt(const QString& sxt) { m_sxtSentence.setValue(sxt); }
 QBindable<QString> AgIOService::bindableSxt() { return &m_sxtSentence; }
 
 QString AgIOService::unknownSentence() const { return m_unknownSentence.value(); }
@@ -666,6 +827,9 @@ QString AgIOService::fixQuality() const
     }
 }
 
+// Forward declaration for GGA builder (defined later in this file)
+QString buildGGASentence(double lat, double lon, double alt, int quality, int satellites, const QString& timeStr);
+
 // QML invokable methods
 void AgIOService::configureNTRIP()
 {
@@ -681,16 +845,40 @@ void AgIOService::configureNTRIP()
     qDebug() << "Configuring NTRIP:" << ntripUrl << "mount:" << ntripMount << "port:" << ntripPort;
 
     if (ntripEnabled && !ntripUrl.isEmpty() && !ntripMount.isEmpty()) {
-        emit requestStartNTRIP(ntripUrl, ntripUser, ntripPassword, ntripMount, ntripPort);
-
-        // PHASE 6.0.37 - Configure RTCM routing: UDP broadcast (not Serial)
+        // Configure GGA and routing BEFORE starting connection (avoids race)
         if (m_ntripWorker) {
+            bool ggaEnabled = settings->ntrip_sendGGA();
+            int ggaInterval = settings->ntrip_ggaInterval();
+            QString ggaString = ggaEnabled ? this->ggaSentence() : QString();
+            QMetaObject::invokeMethod(m_ntripWorker, "configureGGA",
+                                      Qt::QueuedConnection,
+                                      Q_ARG(QString, ggaString),
+                                      Q_ARG(bool, ggaEnabled),
+                                       Q_ARG(int, ggaInterval));
+            qDebug() << "NTRIP GGA:" << (ggaEnabled ? "enabled" : "disabled");
+
+            // Auto-route RTCM corrections to the same source as GPS data
+            bool sendToSerial = false;
+            QString src = gpsSource();
+            if (src == "Serial") {
+                sendToSerial = true;
+            } else if (src == "UDP") {
+                sendToSerial = false;
+            } else {
+                // GPS source not yet known - check if serial GPS is configured
+                QString gpsPort = settings->gnss_SerialPort();
+                sendToSerial = (!gpsPort.isEmpty() && gpsPort != "COM3" && gpsPort != "ttyHSL2");
+            }
+            bool sendToUDP = !sendToSerial;
             QMetaObject::invokeMethod(m_ntripWorker, "enableSerialRouting",
-                                      Qt::QueuedConnection, Q_ARG(bool, false));
+                                      Qt::QueuedConnection, Q_ARG(bool, sendToSerial));
             QMetaObject::invokeMethod(m_ntripWorker, "enableUDPBroadcast",
-                                      Qt::QueuedConnection, Q_ARG(bool, true));
-            qDebug() << "NTRIP configured for UDP broadcast routing";
+                                      Qt::QueuedConnection, Q_ARG(bool, sendToUDP));
+            qDebug() << "NTRIP routing: serial=" << sendToSerial << "udp=" << sendToUDP << "(gpsSource:" << gpsSource() << ")";
         }
+
+        // Start connection after config is enqueued
+        emit requestStartNTRIP(ntripUrl, ntripUser, ntripPassword, ntripMount, ntripPort);
 
         qDebug() << "NTRIP started with" << ntripUrl << "/" << ntripMount << ":" << ntripPort;
     } else {
@@ -705,21 +893,20 @@ void AgIOService::startBluetoothDiscovery()
     emit requestBluetoothScan();
 }
 
+void AgIOService::stopBluetoothDiscovery()
+{
+    qDebug() << "🛑 Stopping Bluetooth discovery...";
+    if (m_deviceManager) {
+        m_deviceManager->stopBluetoothDiscovery();
+    }
+}
+
 void AgIOService::connectBluetooth(const QString& deviceName)
 {
     qDebug() << "📱 Connecting to Bluetooth device:" << deviceName;
     // ✅ RECTANGLE PATTERN: Direct assignment (auto-emits bluetoothDeviceChanged())
     m_bluetoothDevice = deviceName;
     // TODO: Implement actual Bluetooth connection via worker
-}
-
-void AgIOService::disconnectBluetooth()
-{
-    qDebug() << "📱 Disconnecting Bluetooth";
-    // ✅ RECTANGLE PATTERN: Direct assignment (auto-emits signals)
-    m_bluetoothDevice = "";              // Auto-emits bluetoothDeviceChanged()
-    m_bluetoothConnected = false;        // Auto-emits bluetoothConnectedChanged()
-    // ❌ REMOVED: Manual signal emission (Rectangle Pattern handles automatically)
 }
 
 void AgIOService::startCommunication()
@@ -730,6 +917,10 @@ void AgIOService::startCommunication()
     }
     
     qDebug() << "🚀 Starting AgIO communication - Main Thread:" << QThread::currentThread();
+
+#ifdef Q_OS_ANDROID
+    startQtAndroidServiceIfNeeded();
+#endif
     
     // Setup worker threads
     setupWorkerThreads();
@@ -739,9 +930,9 @@ void AgIOService::startCommunication()
 
     // ✅ CDC Compliance - Initialize async caches by triggering initial scans
     QTimer::singleShot(500, this, [this]() {
-        if (m_serialWorker) {
+        if (m_deviceManager) {
             qDebug() << "🔧 Initializing serial port cache...";
-            QMetaObject::invokeMethod(m_serialWorker, "scanAvailablePortsAsync", Qt::QueuedConnection);
+            m_deviceManager->scanAvailablePortsAsync();
         }
     });
 
@@ -755,9 +946,12 @@ void AgIOService::startCommunication()
         // Reconnect GPS if it was configured
         QString gpsPort = settings->gnss_SerialPort();
         int gpsBaud = settings->gnss_BaudRate();
-        if (!gpsPort.isEmpty() && gpsPort != "COM3" && gpsPort != "ttyHSL2") {
+        if (gpsPort == "AndroidGNSS") {
+            qDebug() << "🔄 Re-enabling built-in Android GNSS (saved selection)";
+            startAndroidGnss();
+        } else if (!gpsPort.isEmpty() && gpsPort != "COM3" && gpsPort != "ttyHSL2") {
             qDebug() << "🔄 Auto-reconnecting GPS to" << gpsPort << "at" << gpsBaud;
-            openSerialPort("GPS", gpsPort, gpsBaud);
+            connectPort("GPS", gpsPort, gpsBaud);
         }
 
         // Reconnect IMU if it was configured
@@ -765,7 +959,7 @@ void AgIOService::startCommunication()
         int imuBaud = settings->imu_BaudRate();
         if (!imuPort.isEmpty() && imuPort != "COM4" && imuPort != "ttyHSL0") {
             qDebug() << "🔄 Auto-reconnecting IMU to" << imuPort << "at" << imuBaud;
-            openSerialPort("IMU", imuPort, imuBaud);
+            connectPort("IMU", imuPort, imuBaud);
         }
 
         // Reconnect AutoSteer if it was configured
@@ -773,7 +967,24 @@ void AgIOService::startCommunication()
         int steerBaud = settings->steer_BaudRate();
         if (!steerPort.isEmpty() && steerPort != "ttyHSL3") {
             qDebug() << "🔄 Auto-reconnecting AutoSteer to" << steerPort << "at" << steerBaud;
-            openSerialPort("Steer", steerPort, steerBaud);
+            connectPort("Steer", steerPort, steerBaud);
+        }
+
+        // Reconnect Machine / Blockage ports when a module transport uses them
+        const bool machinePortUsed = moduleTransportForPgn(239) == "Serial" ||
+                                     moduleTransportForPgn(240) == "Serial" ||
+                                     moduleTransportForPgn(223) == "Serial";
+        const bool blockagePortUsed = moduleTransportForPgn(244) == "Serial";
+
+        QString machinePort = settings->machine_SerialPort();
+        if (machinePortUsed && !machinePort.isEmpty()) {
+            qDebug() << "🔄 Auto-reconnecting Machine to" << machinePort << "at" << settings->machine_BaudRate();
+            connectPort("Machine", machinePort, settings->machine_BaudRate());
+        }
+        QString blockagePort = settings->blockage_SerialPort();
+        if (blockagePortUsed && !blockagePort.isEmpty()) {
+            qDebug() << "🔄 Auto-reconnecting Blockage to" << blockagePort << "at" << settings->blockage_BaudRate();
+            connectPort("Blockage", blockagePort, settings->blockage_BaudRate());
         }
     });
 
@@ -811,6 +1022,24 @@ void AgIOService::startCommunication()
 
     m_initialized = true;
     qDebug() << "✅ AgIO service started successfully";
+
+    updateCanBridge();
+
+#ifdef Q_OS_ANDROID
+    // Built-in phone GNSS: usable when no serial GPS is configured,
+    // or when the user explicitly picked it in the "Gnss Input Source" dialog
+    // (gnss_SerialPort == "AndroidGNSS").
+    QString gpsPort = settings->gnss_SerialPort();
+    bool gpsIsInternal = (gpsPort == "AndroidGNSS");
+    bool serialGpsConfigured = !gpsPort.isEmpty() && gpsPort != "COM3" && gpsPort != "ttyHSL2" && !gpsIsInternal;
+    if (!serialGpsConfigured && !SettingsManager::instance()->menu_isSimulatorOn()) {
+        qDebug() << "🛰 Auto-starting built-in Android GNSS (no serial GPS configured"
+                 << (gpsIsInternal ? ", user selection: AndroidGNSS" : "") << ")";
+        startAndroidGnss();
+    } else {
+        qDebug() << "🛰 Skipping Android GNSS (serial GPS configured or simulator on)";
+    }
+#endif
 }
 
 void AgIOService::stopCommunication()
@@ -828,8 +1057,11 @@ void AgIOService::stopCommunication()
     emit requestStopGPS();
     emit requestStopNTRIP();
     emit requestStopUDP();
-    
+
+    stopAndroidGnss();
+
     m_initialized = false;
+    updateCanBridge();
 }
 
 // saveSettings() removed - SettingsManager provides automatic persistence via syncPropertyToINI()
@@ -1003,41 +1235,6 @@ void AgIOService::handleModuleRestart()
     qDebug() << "✅ UDP active, GPS resumed, modules scanned - should see green buttons soon!";
 }
 
-void AgIOService::startPeriodicModuleScanning()
-{
-    // ✅ Phase 6.0.24: Periodic scanning in Main Thread (no worker)
-    // Create timer in Main Thread for coordination
-    QTimer* periodicScanTimer = new QTimer(this);
-    periodicScanTimer->setInterval(3000); // 3 seconds for optimal module communication
-
-    connect(periodicScanTimer, &QTimer::timeout, this, [this]() {
-        // Qt 6.8 fix: Throttle debug messages to every 5 seconds
-        static int periodicScanLogCounter = 0;
-
-        // CDC Architecture: Check UDP status from SettingsManager
-        auto* settings = SettingsManager::instance();
-
-        periodicScanLogCounter++; // Increment counter once per call
-
-        if (!settings->ethernet_isOn()) {
-            if (periodicScanLogCounter % 4 == 0) { // Log every 12s (4*3s timer)
-                qDebug() << "⏸️ Periodic PGN 202 scan skipped - UDP disabled";
-            }
-            return;
-        }
-
-        if (periodicScanLogCounter % 4 == 0) { // Log every 12s (4*3s timer)
-            qDebug() << "🔄 Periodic PGN 202 scan (keeping modules alive) - Main Thread";
-        }
-
-        // Phase 6.0.24: Direct call in main thread (implementation in agioservice_udp.cpp)
-        wakeUpModules("255.255.255.255");
-    });
-
-    periodicScanTimer->start();
-    qDebug() << "✅ Periodic module scanning started from Main Thread every 3 seconds (Phase 6.0.24)";
-}
-
 // Phase 6.0.24: wakeUpModules() implementation moved to agioservice_udp.cpp
 // This wrapper is no longer needed - function is implemented directly
 
@@ -1072,6 +1269,19 @@ void AgIOService::shutdown()
 {
     qDebug() << "🛑 Shutting down AgIOService...";
 
+    // Stop ALL timers to prevent callbacks during shutdown
+    m_heartbeatTimer->stop();
+    m_moduleStatusUpdateTimer->stop();
+    m_modulePingTimer->stop();
+    m_statusTimer->stop();
+    m_udpHeartbeatTimer->stop();
+    m_trafficTimer->stop();
+    m_discoveryTimer->stop();
+    m_timeoutTimer->stop();
+    m_subnetScanTimer->stop();
+    m_heartbeatMonitorTimer->stop();
+    m_nmeaRelayTimer->stop();
+
     stopCommunication();
     // CDC Architecture: Settings saved automatically by SettingsManager
     
@@ -1092,16 +1302,17 @@ void AgIOService::shutdown()
     // Phase 6.0.24: m_udpWorker and m_udpThread removed (event-driven socket in main thread)
     // UDP socket cleanup handled by stopUDP() in agioservice_udp.cpp
 
-    if (m_serialWorker) {
-        m_serialWorker->deleteLater();
-        m_serialWorker = nullptr;
+    // Phase DeviceInterface: DeviceManager cleanup
+    if (m_deviceManager) {
+        m_deviceManager->stopWorker();
+        m_deviceManager->disconnectAll();
+        m_deviceManager = nullptr;
     }
-    if (m_serialThread) {
-        m_serialThread->quit();
-        m_serialThread->wait(3000);
-        m_serialThread->deleteLater();
-        m_serialThread = nullptr;
-    }
+
+#ifdef Q_OS_ANDROID
+    // Stop foreground service to prevent it from running after app closes
+    stopQtAndroidServiceIfNeeded();
+#endif
     
     qDebug() << "✅ AgIOService shutdown complete";
 }
@@ -1111,32 +1322,8 @@ void AgIOService::shutdown()
 //   GPS: setLatitude(), setLongitude(), setHeading(), setSpeed()
 //   IMU: setImuRoll(), setImuPitch(), setImuYaw()
 
-void AgIOService::onGpsStatusChanged(bool connected, int quality, int satellites, double age)
-{
-    // ✅ RECTANGLE PATTERN: Direct assignment (auto-emits signals)
-    m_gpsConnected = connected;
-    m_gpsQuality = quality;
-    m_satellites = satellites;
-    // Phase 6.0.21: m_age removed (GPS data now in FormGPS)
-
-    // ✅ RECTANGLE PATTERN: Auto-emitted via gpsConnectedChanged(), gpsQualityChanged(), satellitesChanged()
-    
-    // Qt 6.8 fix: Remove debug spam - called multiple times per second
-    // qDebug() << "📡 GPS status:" << connected << "Q:" << quality << "Sats:" << satellites << "Age:" << age;
-}
-
 // Phase 6.0.21.7: REMOVED - Dead code, never connected, replaced by onDataReceived()
 // void AgIOService::onNmeaSentenceReceived() - was for legacy serial NMEA parsing
-
-void AgIOService::onBluetoothStatusChanged(bool connected, const QString& device)
-{
-    m_bluetoothConnected = connected;
-    m_bluetoothDevice = device;
-    
-    // ✅ RECTANGLE PATTERN: Auto-emitted via bluetoothConnectedChanged(), bluetoothDeviceChanged()
-    
-    qDebug() << "📱 Bluetooth:" << connected << device;
-}
 
 void AgIOService::onNtripStatusChanged(int status, const QString& statusText)
 {
@@ -1150,15 +1337,6 @@ void AgIOService::onNtripStatusChanged(int status, const QString& statusText)
 
     qDebug() << "📡 NTRIP status:" << status << statusText
              << "Connected:" << m_ntripConnected.value();
-}
-
-void AgIOService::onUdpStatusChanged(bool connected)
-{
-    m_ethernetConnected = connected;
-    
-    // ✅ RECTANGLE PATTERN: Auto-emitted via ethernetConnectedChanged()
-    
-    qDebug() << "🌐 UDP status:" << connected;
 }
 
 void AgIOService::onNtripDataReceived(const QByteArray& rtcmData)
@@ -1190,18 +1368,16 @@ void AgIOService::setupWorkerThreads()
     // Phase 6.0.24: UDP socket in main thread (event-driven, no worker needed)
     // Event-driven QUdpSocket initialized after worker threads
 
-    // Create Serial worker thread
-    m_serialThread = new QThread(this);
-    m_serialThread->setObjectName("SerialWorkerThread");
-    m_serialWorker = new SerialWorker();
-    m_serialWorker->moveToThread(m_serialThread);
+    // Phase DeviceInterface: DeviceManager works in main thread (no QThread needed)
+    m_deviceManager = DeviceManager::instance();
+    m_deviceManager->startWorker();
 
-    // Phase 6.0.24: Start threads (2 workers: NTRIP, Serial)
+    // Phase 6.0.24: Start threads (1 worker: NTRIP)
     // UDP is now event-driven in main thread (no worker thread)
+    // DeviceManager is also in main thread
     m_ntripThread->start();
-    m_serialThread->start();
 
-    qCDebug(agioservice) << "Worker threads created and started (2 workers: NTRIP, Serial)";
+    qCDebug(agioservice) << "Worker threads created and started (1 worker: NTRIP, DeviceManager in main thread)";
 
     // Setup thread-safe connections
     connectWorkerSignals();
@@ -1236,95 +1412,103 @@ void AgIOService::connectWorkerSignals()
         connect(m_ntripWorker, &NTRIPWorker::rtcmPacketProcessed,
                 this, &AgIOService::onNTRIPRTCMPacketProcessed, Qt::QueuedConnection);
 
-        qCDebug(agioservice) << "  ✅ NTRIP worker signals connected (Phase 5.3 + Advanced RTCM routing)";
+        // ✅ Dynamically update NTRIP routing when GPS source is determined/changed
+        connect(this, &AgIOService::gpsSourceChanged, this, [this]() {
+            if (m_ntripWorker && ntripConnected()) {
+                bool sendToSerial = (gpsSource() == "Serial");
+                bool sendToUDP = !sendToSerial;
+                QMetaObject::invokeMethod(m_ntripWorker, "enableSerialRouting",
+                    Qt::QueuedConnection, Q_ARG(bool, sendToSerial));
+                QMetaObject::invokeMethod(m_ntripWorker, "enableUDPBroadcast",
+                    Qt::QueuedConnection, Q_ARG(bool, sendToUDP));
+                qDebug(agioservice) << "NTRIP routing updated dynamically: serial=" << sendToSerial;
+            }
+        });
+
+        qCDebug(agioservice) << "  ✅ NTRIP worker signals connected (Phase 5.3 + Advanced RTCM routing + dynamic source routing)";
     }
 
     // === UDP MAIN THREAD CONNECTIONS (Phase 6.0.24) ===
     // Event-driven UDP socket in main thread - no worker thread needed
     // Connect requestStartUDP/requestStopUDP signals to main thread methods
     // Qt::DirectConnection = synchronous same-thread call (<20ns overhead, outside 40 Hz loop)
-    connect(this, &AgIOService::requestStartUDP,
+        connect(this, &AgIOService::requestStartUDP,
              this, &AgIOService::startUDP, Qt::DirectConnection);
     connect(this, &AgIOService::requestStopUDP,
              this, &AgIOService::stopUDP, Qt::DirectConnection);
+    connect(this, &AgIOService::requestBluetoothScan,
+             this, [this]() {
+                 if (m_deviceManager) {
+                     m_deviceManager->startBluetoothDiscovery();
+                 }
+             }, Qt::DirectConnection);
 
     qCDebug(agioservice) << "  ✅ UDP main thread signals connected (Phase 6.0.24 event-driven architecture)";
     
-    // === SERIAL WORKER CONNECTIONS ===
-    if (m_serialWorker) {
-        // Phase 6.0.21: GPS/GPS2 serial data connections removed (GPSWorker deleted)
-        // Will be reconnected in Phase 6.0.21.3 to AgIOService for parsing via PGNParser
+    // === DEVICE MANAGER CONNECTIONS (Phase DeviceInterface) ===
+    // DeviceManager works in main thread - no Qt::QueuedConnection needed
+    if (m_deviceManager) {
+        // Data reception signals - Legacy 3 ports
+        connect(m_deviceManager, &DeviceManager::gpsDataReceived,
+                this, &AgIOService::onSerialGPSDataReceived);
+        connect(m_deviceManager, &DeviceManager::imuDataReceived,
+                this, &AgIOService::onSerialIMUDataReceived);
+        connect(m_deviceManager, &DeviceManager::autosteerResponseReceived,
+                this, &AgIOService::onSerialAutosteerResponse);
 
-        connect(m_serialWorker, &SerialWorker::imuDataReceived,
-                this, &AgIOService::onSerialIMUDataReceived, Qt::QueuedConnection);
-        connect(m_serialWorker, &SerialWorker::autosteerResponseReceived,
-                this, &AgIOService::onSerialAutosteerResponse, Qt::QueuedConnection);
-
-        // PHASE 5.2 - Data reception signals for 5 new ports
-        connect(m_serialWorker, &SerialWorker::machineDataReceived,
-                this, &AgIOService::onSerialMachineDataReceived, Qt::QueuedConnection);
-        connect(m_serialWorker, &SerialWorker::radioDataReceived,
-                this, &AgIOService::onSerialRadioDataReceived, Qt::QueuedConnection);
-        connect(m_serialWorker, &SerialWorker::rtcmDataReceived,
-                this, &AgIOService::onSerialRTCMDataReceived, Qt::QueuedConnection);
-        connect(m_serialWorker, &SerialWorker::toolDataReceived,
-                this, &AgIOService::onSerialToolDataReceived, Qt::QueuedConnection);
-
-        // Generic port data signal
-        connect(m_serialWorker, &SerialWorker::portDataReceived,
-                this, &AgIOService::onSerialPortDataReceived, Qt::QueuedConnection);
-
-        // PHASE 6.0.24: onDataReceived removed - serial data handled by onSerialPortDataReceived above
+        // Data reception signals - 5 new ports
+        connect(m_deviceManager, &DeviceManager::machineDataReceived,
+                this, &AgIOService::onSerialMachineDataReceived);
+        connect(m_deviceManager, &DeviceManager::radioDataReceived,
+                this, &AgIOService::onSerialRadioDataReceived);
+        connect(m_deviceManager, &DeviceManager::rtcmDataReceived,
+                this, &AgIOService::onSerialRTCMDataReceived);
+        connect(m_deviceManager, &DeviceManager::toolDataReceived,
+                this, &AgIOService::onSerialToolDataReceived);
 
         // Connection status signals - Legacy 3 ports
-        connect(m_serialWorker, &SerialWorker::gpsConnected,
-                this, &AgIOService::onSerialGPSConnected, Qt::QueuedConnection);
-        connect(m_serialWorker, &SerialWorker::imuConnected,
-                this, &AgIOService::onSerialIMUConnected, Qt::QueuedConnection);
-        connect(m_serialWorker, &SerialWorker::autosteerConnected,
-                this, &AgIOService::onSerialAutosteerConnected, Qt::QueuedConnection);
+        connect(m_deviceManager, &DeviceManager::gpsConnected,
+                this, &AgIOService::onSerialGPSConnected);
+        connect(m_deviceManager, &DeviceManager::imuConnected,
+                this, &AgIOService::onSerialIMUConnected);
+        connect(m_deviceManager, &DeviceManager::autosteerConnected,
+                this, &AgIOService::onSerialAutosteerConnected);
 
-        // ✅ PHASE 5.2 - Connection status signals for 5 new ports
-        connect(m_serialWorker, &SerialWorker::gps2Connected,
-                this, &AgIOService::onSerialGPS2Connected, Qt::QueuedConnection);
-        connect(m_serialWorker, &SerialWorker::machineConnected,
-                this, &AgIOService::onSerialMachineConnected, Qt::QueuedConnection);
-        connect(m_serialWorker, &SerialWorker::radioConnected,
-                this, &AgIOService::onSerialRadioConnected, Qt::QueuedConnection);
-        connect(m_serialWorker, &SerialWorker::rtcmConnected,
-                this, &AgIOService::onSerialRTCMConnected, Qt::QueuedConnection);
-        connect(m_serialWorker, &SerialWorker::toolConnected,
-                this, &AgIOService::onSerialToolConnected, Qt::QueuedConnection);
-
-        // Generic port connection signal
-        connect(m_serialWorker, &SerialWorker::portConnected,
-                this, &AgIOService::onSerialPortConnected, Qt::QueuedConnection);
+        // Connection status signals - 5 new ports
+        connect(m_deviceManager, &DeviceManager::gps2Connected,
+                this, &AgIOService::onSerialGPS2Connected);
+        connect(m_deviceManager, &DeviceManager::machineConnected,
+                this, &AgIOService::onSerialMachineConnected);
+        connect(m_deviceManager, &DeviceManager::radioConnected,
+                this, &AgIOService::onSerialRadioConnected);
+        connect(m_deviceManager, &DeviceManager::rtcmConnected,
+                this, &AgIOService::onSerialRTCMConnected);
+        connect(m_deviceManager, &DeviceManager::toolConnected,
+                this, &AgIOService::onSerialToolConnected);
 
         // Error signals
-        connect(m_serialWorker, &SerialWorker::serialError,
-                this, &AgIOService::onSerialError, Qt::QueuedConnection);
+        connect(m_deviceManager, &DeviceManager::serialError,
+                this, &AgIOService::onSerialError);
 
-        // Worker control signals
-        connect(this, &AgIOService::requestSerialWorkerStart,
-                m_serialWorker, &SerialWorker::startWorker, Qt::QueuedConnection);
-        connect(this, &AgIOService::requestSerialWorkerStop,
-                m_serialWorker, &SerialWorker::stopWorker, Qt::QueuedConnection);
-
-        // ✅ CDC Compliance - Async operation result signals (replaces BlockingQueuedConnection)
-        connect(m_serialWorker, &SerialWorker::portOpenResult,
-                this, &AgIOService::onPortOpenResult, Qt::QueuedConnection);
-        connect(m_serialWorker, &SerialWorker::portCloseResult,
-                this, &AgIOService::onPortCloseResult, Qt::QueuedConnection);
-        connect(m_serialWorker, &SerialWorker::connectionStatusResult,
-                this, &AgIOService::onConnectionStatusResult, Qt::QueuedConnection);
-        connect(m_serialWorker, &SerialWorker::portNameResult,
-                this, &AgIOService::onPortNameResult, Qt::QueuedConnection);
-        connect(m_serialWorker, &SerialWorker::portBaudRateResult,
-                this, &AgIOService::onPortBaudRateResult, Qt::QueuedConnection);
-        connect(m_serialWorker, &SerialWorker::availablePortsResult,
-                this, &AgIOService::onAvailablePortsResult, Qt::QueuedConnection);
+        // Async operation result signals
+        connect(m_deviceManager, &DeviceManager::availablePortsResult,
+                this, &AgIOService::onAvailablePortsResult);
+        connect(m_deviceManager, &DeviceManager::bluetoothDevicesUpdated,
+                this, [this](const QVariantList& devices) {
+                    m_bluetoothDevices = devices;
+                    emit serialPortListChanged();
+                });
+        connect(m_deviceManager, &DeviceManager::bluetoothDiscoveryFinished,
+                this, [this]() {
+                    emit serialPortListChanged();
+                });
+        connect(m_deviceManager, &DeviceManager::bluetoothDiscoveryError,
+                this, [this](const QString& error) {
+                    qWarning() << "Bluetooth discovery error:" << error;
+                    emit serialPortListChanged();
+                });
         
-        qDebug() << "  ✅ Serial worker signals connected";
+        qDebug() << "  ✅ DeviceManager signals connected";
     }
     
     // Phase 6.0.24: Enhanced UDP worker connections removed (event-driven socket)
@@ -1432,25 +1616,6 @@ void AgIOService::sendModuleHello()
     sendHelloMessage(ipStr);  // Empty string = use broadcast address ???
 }
 
-QString AgIOService::detectModuleType(const PGNParser::ParsedData& data)
-{
-    // Auto-detect module type based on data content
-    if (data.sourceType == "NMEA") {
-        // NMEA sentences ($GGA, $RMC, $PANDA) → GPS
-        if (data.hasIMU) return "IMU";  // $PANDA with IMU fields
-        return "GPS";
-    } else if (data.sourceType == "PGN") {
-        // PGN binary data
-        if (data.pgnNumber == 211) return "IMU";         // IMU data
-        if (data.pgnNumber == 123) return "MACHINE";         // Machine data
-        if (data.pgnNumber == 253) return "Steer";       // AutoSteer status
-        if (data.pgnNumber == 214) return "GPS";         // GPS main antenna
-        if (data.pgnNumber == 126 || data.pgnNumber == 127) return "Steer";  // WAS data
-    }
-
-    return "Unknown";
-}
-
 bool AgIOService::shouldAcceptData(const QString& protocolId, const QString& transport)
 {
     // PHASE 6.0.22.12: UDP priority logic - Always accept UDP, only accept Serial if UDP inactive
@@ -1474,6 +1639,30 @@ bool AgIOService::shouldAcceptData(const QString& protocolId, const QString& tra
     }
 
     return false;
+}
+
+// GSV/GSA -> SatelliteModel. Every sentence of a (possibly multi-line) buffer is
+// passed on: a GSV cycle spans several sentences and must not lose any of them.
+void AgIOService::feedSatelliteModel(const QByteArray& nmea, const QString& transport, const QString& sourceID)
+{
+    if (!m_satelliteModel || !nmea.contains("GS")) return;
+
+    const QList<QByteArray> lines = nmea.split('\n');
+    for (const QByteArray& line : lines) {
+        const QString sentence = QString::fromLatin1(line).trimmed();
+        const QString type = PGNParser::extractSentenceType(sentence);
+        if (type.length() != 5 || !(type.endsWith("GSV") || type.endsWith("GSA"))) continue;
+
+        const QString protocolId = "$" + type.right(3);
+        if (!shouldAcceptData(protocolId, transport)) continue;
+
+        PGNParser::ParsedData parsed = m_pgnParser->parseNMEA(sentence);
+        if (!parsed.isValid) continue;
+
+        updateModuleStatus(protocolId, transport, sourceID, QDateTime::currentMSecsSinceEpoch());
+        if (parsed.sentenceType == "GSV") m_satelliteModel->processGsv(parsed);
+        else m_satelliteModel->processGsa(parsed);
+    }
 }
 
 void AgIOService::logDebugInfo() const
@@ -1513,13 +1702,6 @@ void AgIOService::bt_remove_device(const QString& deviceName)
 // ❌ LEGACY METHOD REMOVED: setIPFromUrl → ntripUrlIP property with automatic setter
 // DNS lookup logic moved to property setter automatically generated by Rectangle Pattern
 
-void AgIOService::btnSendSubnet_clicked()
-{
-    qDebug() << "📡 Send subnet configuration to modules";
-    // Use existing configureSubnet method (already implemented)  
-    configureSubnet();
-}
-
 void AgIOService::sendPgn(const QByteArray& pgnData)
 {
     // Phase 4.6: PGN transmission via UDPWorker (replaces FormGPS SendPgnToLoop)
@@ -1527,14 +1709,361 @@ void AgIOService::sendPgn(const QByteArray& pgnData)
     if (!pgnData.isEmpty()) {
         // Qt 6.8 fix: Remove debug spam - this function is called very frequently
         // qDebug() << "📡 Sending PGN data:" << pgnData.size() << "bytes via UDP";
-        // Phase 6.0.24: Direct call in main thread (implementation in agioservice_udp.cpp)
-        sendToTractor(pgnData);
+
+        // Blockage / RateControl / Yield / Machine PGNs go to the transport selected in settings
+        if (routeModulePgn(pgnData)) {
+            return;
+        }
+
+        // Route AutoSteer PGNs to the transport where the module's hello was received:
+        // hello via serial → write to serial port, hello via UDP → broadcast via UDP
+        if (m_autosteerTransport == AutosteerTransport::Serial &&
+            isAutoSteerPgn(pgnData) &&
+            m_deviceManager && m_deviceManager->isConnected("AutoSteer")) {
+            m_deviceManager->sendToDevice("AutoSteer", pgnData);
+            m_packetsSent++;
+        } else {
+            // Phase 6.0.24: Direct call in main thread (implementation in agioservice_udp.cpp)
+            sendToTractor(pgnData);
+        }
     } else {
         qWarning() << "❌ Cannot send PGN: empty data";
     }
 }
 
+bool AgIOService::isAutoSteerPgn(const QByteArray& pgnData) const
+{
+    if (pgnData.size() < 5) return false;
+    if (static_cast<quint8>(pgnData[0]) != 0x80 ||
+        static_cast<quint8>(pgnData[1]) != 0x81) return false;
+
+    quint8 pgn = static_cast<quint8>(pgnData[3]);
+    return (pgn == 254 || pgn == 252 || pgn == 251);
+}
+
+QString AgIOService::moduleTransportForPgn(quint8 pgn, QString* serialDevice) const
+{
+    auto* settings = SettingsManager::instance();
+    QString transport;
+    QString device = QStringLiteral("Machine");
+
+    switch (pgn) {
+    case 244:  // Blockage data
+    case 245:  // Blockage settings
+        transport = settings->transport_blockage();
+        device = QStringLiteral("Tool");  // QML "Blockage" port
+        break;
+    case 240:  // RateControl data
+    case 241:  // Rate settings
+    case 242:  // Rate PID
+        transport = settings->transport_rateControl();
+        break;
+    case 223:  // Yield data
+    case 224:  // Yield calibration command
+        transport = settings->transport_yield();
+        break;
+    case 239:  // Machine data (sections, hydraulics)
+        transport = settings->transport_machine();
+        break;
+    default:
+        return QString();
+    }
+
+    if (serialDevice) {
+        *serialDevice = device;
+    }
+    return transport;
+}
+
+bool AgIOService::isCanTransportUsed() const
+{
+    auto* settings = SettingsManager::instance();
+    return settings->transport_blockage() == "CAN" ||
+           settings->transport_rateControl() == "CAN" ||
+           settings->transport_yield() == "CAN" ||
+           settings->transport_machine() == "CAN";
+}
+
+bool AgIOService::routeModulePgn(const QByteArray& pgnData)
+{
+    if (pgnData.size() < 5 ||
+        static_cast<quint8>(pgnData[0]) != 0x80 ||
+        static_cast<quint8>(pgnData[1]) != 0x81) {
+        return false;
+    }
+
+    QString serialDevice;
+    const QString transport = moduleTransportForPgn(static_cast<quint8>(pgnData[3]), &serialDevice);
+
+    if (transport == "Serial") {
+        if (m_deviceManager && m_deviceManager->isConnected(serialDevice)) {
+            m_deviceManager->sendToDevice(serialDevice, pgnData);
+            m_packetsSent++;
+        }
+        return true;
+    }
+
+#ifndef Q_OS_ANDROID
+    if (transport == "CAN") {
+        // PGNs without a CAN id (e.g. 245) are not sent anywhere
+        if (m_canBridge) {
+            m_canBridge->sendPgn(pgnData);
+        }
+        return true;
+    }
+#endif
+
+    // "UDP" - and "CAN" on Android, where the Java service forwards UDP to CAN
+    return false;
+}
+
+void AgIOService::processModuleFrame(const QByteArray& frame, const QString& transport, const QString& sourceID)
+{
+    if (!m_pgnParser || frame.size() < 6 ||
+        static_cast<quint8>(frame[0]) != 0x80 ||
+        static_cast<quint8>(frame[1]) != 0x81) {
+        return;
+    }
+
+    PGNParser::ParsedData parsedData = m_pgnParser->parse(frame);
+    if (!parsedData.isValid || parsedData.sourceType != "PGN") {
+        return;
+    }
+
+    qint64 timestamp = QDateTime::currentMSecsSinceEpoch();
+    parsedData.sourceTransport = transport;
+    parsedData.sourceID = sourceID;
+    parsedData.timestampMs = timestamp;
+    updateModuleStatus("PGN" + QString::number(parsedData.pgnNumber), transport, sourceID, timestamp);
+
+    switch (parsedData.pgnNumber) {
+    case 122:  // Hello RateControl
+        m_localCntrRateControl = 0;
+        if (!rateControlConnected()) setRateControlConnected(true);
+        break;
+    case 123:  // Hello Machine
+        m_localCntrMachine = 0;
+        if (!machineConnected()) setMachineConnected(true);
+        break;
+    case 124:  // Hello Blockage
+        m_localCntrBlockage = 0;
+        if (!blockageConnected()) setBlockageConnected(true);
+        break;
+    default:
+        dispatchModulePgn(parsedData);
+        break;
+    }
+}
+
+void AgIOService::dispatchModulePgn(const PGNParser::ParsedData& data)
+{
+    switch (data.pgnNumber) {
+    case 244:  // Blockage Data
+        m_localCntrBlockage = 0;
+        if (!blockageConnected()) setBlockageConnected(true);
+        emit blockageDataReady(data);
+        break;
+
+    case 240:  // RateControl Data
+        m_localCntrRateControl = 0;
+        if (!rateControlConnected()) setRateControlConnected(true);
+        emit rateControlDataReady(data);
+        break;
+
+    case 223:  // Yield Data
+        m_localCntrYield = 0;
+        setYieldConnected(true);
+        emit yieldDataReady(data);
+        break;
+
+    case 243:  // Wheel Speed
+        emit wheelSpeedDataReady(data);
+        break;
+
+    case 220:  // Machine Plough Data
+        m_localCntrPlough = 0;
+        if (!ploughConnected()) setPloughConnected(true);
+        emit ploughDataReady(data);
+        break;
+
+    default:
+        break;
+    }
+}
+
+void AgIOService::onCanPgnReceived(const QByteArray& pgnPacket)
+{
+    processModuleFrame(pgnPacket, "CAN", m_canBridge ? m_canBridge->interfaceName() : QString());
+}
+
+void AgIOService::updateCanBridge()
+{
+#ifndef Q_OS_ANDROID
+    auto* settings = SettingsManager::instance();
+    const bool canUsed = m_initialized && isCanTransportUsed();
+
+    if (!canUsed) {
+        if (m_canBridge) {
+            m_canBridge->close();
+        }
+    } else {
+        if (!m_canBridge) {
+            m_canBridge = new CanBridge(this);
+            connect(m_canBridge, &CanBridge::pgnReceived, this, &AgIOService::onCanPgnReceived);
+            connect(m_canBridge, &CanBridge::openChanged, this, &AgIOService::updateCanStatusText);
+        }
+        m_canBridge->open(settings->can_interface());
+    }
+#endif
+    updateCanStatusText();
+}
+
+void AgIOService::updateCanStatusText()
+{
+#ifdef Q_OS_ANDROID
+    // The Java service owns the CAN bus and talks to us over UDP
+    m_canStatusText = tr("CAN via Android service (UDP)");
+#else
+    const bool canUsed = m_initialized && isCanTransportUsed();
+
+    if (!m_canBridge || !canUsed) {
+        m_canStatusText = tr("CAN not used");
+    } else if (!m_canBridge->isOpen()) {
+        m_canStatusText = tr("%1: not available, retrying").arg(m_canBridge->interfaceName());
+    } else {
+        m_canStatusText = tr("%1: RX %2  TX %3  TX errors %4")
+                              .arg(m_canBridge->interfaceName())
+                              .arg(m_canBridge->rxFrames())
+                              .arg(m_canBridge->txFrames())
+                              .arg(m_canBridge->txErrors());
+    }
+#endif
+}
+
+void AgIOService::updateGgaFromCorrectedPosition(double lat, double lon, double alt, int quality, int satellites)
+{
+    if (quality <= 0 || satellites <= 0) return;
+    QString gga = buildGGASentence(lat, lon, alt, quality, satellites, QString());
+    setGgaSentence(gga);
+    if (m_ntripWorker) {
+        QMetaObject::invokeMethod(m_ntripWorker, "updateGGA",
+                                  Qt::QueuedConnection,
+                                  Q_ARG(QString, gga));
+    }
+}
+
+// Build GGA sentence from parsed position data (KSXT → GGA conversion)
+QString buildGGASentence(double lat, double lon, double alt, int quality, int satellites, const QString& timeStr)
+{
+    // Time: HHMMSS.SS from KSXT format YYYYMMDDHHMMSS.SS
+    QString ggaTime = "000000.00";
+    if (timeStr.length() >= 14) {
+        ggaTime = timeStr.mid(8, 6) + ".00"; // HHMMSS.00
+    }
+
+    // Lat: DDMM.MMMMMM (decimal degrees → degrees minutes)
+    char latHem = lat >= 0 ? 'N' : 'S';
+    double latAbs = qAbs(lat);
+    int latDeg = static_cast<int>(latAbs);
+    double latMin = (latAbs - latDeg) * 60.0;
+    QString latStr = QString("%1%2")
+        .arg(latDeg, 2, 10, QChar('0'))
+        .arg(latMin, 7, 'f', 5, QChar('0'));
+
+    // Lon: DDDMM.MMMMMM
+    char lonHem = lon >= 0 ? 'E' : 'W';
+    double lonAbs = qAbs(lon);
+    int lonDeg = static_cast<int>(lonAbs);
+    double lonMin = (lonAbs - lonDeg) * 60.0;
+    QString lonStr = QString("%1%2")
+        .arg(lonDeg, 3, 10, QChar('0'))
+        .arg(lonMin, 7, 'f', 5, QChar('0'));
+
+    QString altStr = QString::number(alt, 'f', 1);
+    QString gga = QString("$GPGGA,%1,%2,%3,%4,%5,%6,%7,1.0,%8,M,0.0,M,,")
+        .arg(ggaTime)
+        .arg(latStr)
+        .arg(latHem)
+        .arg(lonStr)
+        .arg(lonHem)
+        .arg(quality)
+        .arg(satellites)
+        .arg(altStr);
+
+    // Checksum
+    int checksum = 0;
+    for (int i = 1; i < gga.length(); ++i) {
+        checksum ^= static_cast<unsigned char>(gga.at(i).toLatin1());
+    }
+    gga += QString("*%1").arg(checksum, 2, 16, QChar('0')).toUpper();
+    return gga;
+}
+
 // Serial Worker slot implementations
+void AgIOService::onSerialGPSDataReceived(const QString& nmea)
+{
+    qDebug(agioservice) << "AgIOService: onSerialGPSDataReceived received:" << nmea.left(50);
+    if (nmea.isEmpty()) return;
+
+    m_localCntrGPS = 0;
+
+    QByteArray data = nmea.toUtf8();
+    feedSatelliteModel(data, "Serial", "GPS");
+
+    PGNParser::ParsedData parsedData = m_pgnParser->parse(data);
+
+    if (!parsedData.isValid) {
+        return;
+    }
+
+    // GSV/GSA only for SatelliteModel (fed above)
+    if (parsedData.sentenceType == "GSV" || parsedData.sentenceType == "GSA") {
+        return;
+    }
+
+    if (parsedData.sourceType == "NMEA") {
+        qDebug() << "AgIOService: emitting nmeaDataReady, sentenceType:" << parsedData.sentenceType << "lat:" << parsedData.latitude << "lon:" << parsedData.longitude;
+        setGpsSource("Serial");
+        emit nmeaDataReady(parsedData);
+
+        static int propertyUpdateCounter = 0;
+        if (++propertyUpdateCounter % 4 == 0) {
+            setGpsQuality(parsedData.quality);
+            setSatellites(parsedData.satellites);
+            if (!gpsConnected()) setGpsConnected(true);
+
+            QString sentence = nmea.trimmed();
+            if (parsedData.sentenceType == "GGA") setGgaSentence(sentence);
+            else if (parsedData.sentenceType == "VTG") setVtgSentence(sentence);
+            else if (parsedData.sentenceType == "RMC") setRmcSentence(sentence);
+            else if (parsedData.sentenceType == "PANDA") setPandaSentence(sentence);
+            else if (parsedData.sentenceType == "PAOGI") setPaogiSentence(sentence);
+            else if (parsedData.sentenceType == "HDT") setHdtSentence(sentence);
+            else if (parsedData.sentenceType == "AVR") setAvrSentence(sentence);
+            else if (parsedData.sentenceType == "KSXT") setSxtSentence(sentence);
+        }
+
+        QString protocolId = "$" + parsedData.sentenceType;
+        qint64 timestamp = QDateTime::currentMSecsSinceEpoch();
+        updateModuleStatus(protocolId, "Serial", "GPS", timestamp);
+
+        emit gpsDataReceived(nmea);
+    }
+}
+
+void AgIOService::onAndroidGnssPosition(const PGNParser::ParsedData &data)
+{
+    if (!data.isValid)
+        return;
+
+    m_localCntrGPS = 0;
+    setGpsSource("Android");
+    setGpsConnected(true);
+    setSatellites(data.satellites);
+    setGpsQuality(data.quality);
+    emit nmeaDataReady(data);
+}
+
 void AgIOService::onSerialIMUDataReceived(const QByteArray& imuData)
 {
     // PHASE 6.1 - Real-time module type detection
@@ -1547,7 +2076,7 @@ void AgIOService::onSerialIMUDataReceived(const QByteArray& imuData)
 
         // Auto-disconnect to prevent infinite loop
         QMetaObject::invokeMethod(this, [this]() {
-            closeSerialPort("IMU");
+            disconnectPort("IMU");
             qDebug() << "🔌 Auto-disconnected IMU port due to wrong module type";
         }, Qt::QueuedConnection);
         return;
@@ -1560,7 +2089,7 @@ void AgIOService::onSerialIMUDataReceived(const QByteArray& imuData)
 
         // Auto-disconnect to prevent infinite loop
         QMetaObject::invokeMethod(this, [this]() {
-            closeSerialPort("IMU");
+            disconnectPort("IMU");
             qDebug() << "🔌 Auto-disconnected IMU port due to wrong module type";
         }, Qt::QueuedConnection);
         return;
@@ -1568,6 +2097,8 @@ void AgIOService::onSerialIMUDataReceived(const QByteArray& imuData)
 
     // Emit signal for QML SerialMonitor (Phase 6.1)
     emit imuDataReceived(QString::fromLatin1(imuData.toHex(' ')));
+
+    m_localCntrIMU = 0;
 
     // Process IMU binary data and extract roll, pitch, yaw
     // This is a simplified implementation - actual parsing depends on IMU protocol
@@ -1594,7 +2125,7 @@ void AgIOService::onSerialAutosteerResponse(const QByteArray& response)
 
         // Auto-disconnect to prevent infinite loop
         QMetaObject::invokeMethod(this, [this]() {
-            closeSerialPort("Steer");
+            disconnectPort("Steer");
             qDebug() << "🔌 Auto-disconnected Steer port due to wrong module type";
         }, Qt::QueuedConnection);
         return;
@@ -1607,10 +2138,54 @@ void AgIOService::onSerialAutosteerResponse(const QByteArray& response)
 
         // Auto-disconnect to prevent infinite loop
         QMetaObject::invokeMethod(this, [this]() {
-            closeSerialPort("Steer");
+            disconnectPort("Steer");
             qDebug() << "🔌 Auto-disconnected Steer port due to wrong module type";
         }, Qt::QueuedConnection);
         return;
+    }
+
+    // Detect AutoSteer module hello/status on serial and route PGNs back to serial
+    if (response.size() >= 5 &&
+        static_cast<quint8>(response[0]) == 0x80 &&
+        static_cast<quint8>(response[1]) == 0x81) {
+        quint8 pgn = static_cast<quint8>(response[3]);
+        if (pgn == 199 || pgn == 126 || pgn == 253) {
+            m_localCntrSteer = 0;
+            if (m_autosteerTransport != AutosteerTransport::Serial) {
+                m_autosteerTransport = AutosteerTransport::Serial;
+                qDebug() << "🎛️ AutoSteer module detected on SERIAL (PGN" << pgn
+                         << ") - routing AutoSteer PGNs to serial port";
+            }
+            if (!steerConnected()) setSteerConnected(true);
+            qint64 timestamp = QDateTime::currentMSecsSinceEpoch();
+            updateModuleStatus("PGN" + QString::number(pgn), "Serial", getConnectedPortName("Steer"), timestamp);
+        }
+    }
+
+    // Parse AutoSteer PGN feedback (PGN 253/250) and forward to UI (same as UDP path)
+    if (response.size() >= 5 &&
+        static_cast<quint8>(response[0]) == 0x80 &&
+        static_cast<quint8>(response[1]) == 0x81) {
+        PGNParser::ParsedData parsedData = m_pgnParser->parse(response);
+        if (parsedData.isValid) {
+            switch (parsedData.pgnNumber) {
+                case 253:  // AutoSteer status (actual angle, switches, PWM)
+                m_localCntrSteer = 0;
+                if (!steerConnected()) setSteerConnected(true);
+                case 250:  // AutoSteer sensor (pressure/current)
+                    emit steerDataReady(parsedData);
+                    break;
+                case 211:  // External IMU module
+                    m_localCntrIMU = 0;
+                    emit imuDataReady(parsedData);
+                    break;
+                case 212:  // IMU disconnect sentinel
+                    emit imuDataReady(parsedData);
+                    break;
+                default:
+                    break;
+            }
+        }
     }
 
     // Emit signal for QML SerialMonitor (Phase 6.1)
@@ -1672,6 +2247,13 @@ void AgIOService::onSerialAutosteerConnected(bool connected)
 
 void AgIOService::onSerialError(const QString& portName, const QString& error)
 {
+    // Log a given error only once per port. Run-time errors (port removed,
+    // open failures) were being re-logged on every retry/open attempt,
+    // which flooded the log with identical lines (e.g. twice per port at
+    // startup on desktop with no serial devices).
+    if (m_lastSerialError.value(portName) == error)
+        return;
+    m_lastSerialError.insert(portName, error);
     qWarning() << "⚠️ Serial error on" << portName << ":" << error;
     
     // Handle serial errors - could trigger reconnection attempts or UI notifications
@@ -1824,42 +2406,12 @@ bool AgIOService::canReachModuleSubnet(const QString& subnet)
 
 // Phase 6.0.24: scanAllSubnets() implementation moved to agioservice_udp.cpp (line 715)
 
-// UI Control methods
-void AgIOService::updateGPSStatus()
-{
-    QString newStatus = gpsStatusText();
-    // ✅ RECTANGLE PATTERN: Direct access
-    if (m_gpsStatusText != newStatus) {
-        m_gpsStatusText = newStatus;  // Rectangle Pattern: auto-emits gpsStatusTextChanged()
-        // ✅ RECTANGLE PATTERN: Global statusChanged() redundant with specific property signals
-    }
-}
-
 void AgIOService::updateModuleStatus()
 {
     QString newStatus = moduleStatusText();
     // ✅ RECTANGLE PATTERN: Direct access
     if (m_moduleStatusText != newStatus) {
         m_moduleStatusText = newStatus;  // Rectangle Pattern: auto-emits moduleStatusTextChanged()
-        // ✅ RECTANGLE PATTERN: Global statusChanged() redundant with specific property signals
-    }
-}
-
-void AgIOService::updateNTRIPStatus()
-{
-    QString newStatus;
-    switch (m_ntripStatus) {
-        case 0: newStatus = "NTRIP Off"; break;
-        case 1: newStatus = "NTRIP Connecting"; break;
-        case 2: newStatus = "NTRIP Connected"; break;
-        case 3: newStatus = "NTRIP Receiving"; break;
-        case 4: newStatus = "NTRIP Active"; break;
-        default: newStatus = "NTRIP Error"; break;
-    }
-    
-    // ✅ RECTANGLE PATTERN: Direct access
-    if (m_ntripStatusText != newStatus) {
-        m_ntripStatusText = newStatus;  // Rectangle Pattern: auto-emits ntripStatusTextChanged()
         // ✅ RECTANGLE PATTERN: Global statusChanged() redundant with specific property signals
     }
 }
@@ -1902,116 +2454,6 @@ void AgIOService::onAgIOServiceToggled()
         stopCommunication();
         qDebug() << "🛑 AgIOService stopped - manual QML controls enabled";
     }
-}
-
-// Enhanced UDP Worker slots
-void AgIOService::onModuleDiscovered(const QString& moduleIP, const QString& moduleType)
-{
-    qDebug() << "🎯 Module discovered via UDP:" << moduleIP << "Type:" << moduleType;
-    
-    // Add to discovered modules list
-    QVariantMap moduleInfo;
-    moduleInfo["ip"] = moduleIP;
-    moduleInfo["type"] = moduleType;
-    moduleInfo["lastSeen"] = QDateTime::currentDateTime().toString();
-    
-    // Check if module already exists
-    bool found = false;
-    // ✅ RECTANGLE PATTERN: Direct access (no .value() needed)
-    QVariantList modules = m_discoveredModules;
-    for (int i = 0; i < modules.size(); ++i) {
-        QVariantMap existing = modules[i].toMap();
-        if (existing["ip"].toString() == moduleIP) {
-            // Update existing module
-            modules[i] = moduleInfo;
-            found = true;
-            break;
-        }
-    }
-
-    if (!found) {
-        modules.append(moduleInfo);
-    }
-    // ✅ RECTANGLE PATTERN: Direct assignment (auto-emits discoveredModulesChanged())
-    m_discoveredModules = modules;
-
-    // ✅ RECTANGLE PATTERN: QML automatically receives updates via binding
-    // ModuleConnectionTest.qml can bind directly to: agio.discoveredModules
-
-    updateModuleStatus();
-    // ✅ RECTANGLE PATTERN: Auto-emitted via discoveredModulesChanged() property
-}
-
-void AgIOService::onModuleTimeout(const QString& moduleIP)
-{
-    qDebug() << "⏰ Module timeout:" << moduleIP;
-    
-    // Remove from discovered modules list
-    // ✅ RECTANGLE PATTERN: Direct access
-    QVariantList modules = m_discoveredModules;
-    for (int i = modules.size() - 1; i >= 0; --i) {
-        QVariantMap moduleInfo = modules[i].toMap();
-        if (moduleInfo["ip"].toString() == moduleIP) {
-            modules.removeAt(i);
-            break;
-        }
-    }
-    // ✅ RECTANGLE PATTERN: Direct assignment (auto-emits discoveredModulesChanged())
-    m_discoveredModules = modules;
-
-    // ✅ RECTANGLE PATTERN: QML automatically receives updates via binding
-    // ModuleConnectionTest.qml can bind directly to: agio.discoveredModules
-
-    updateModuleStatus();
-    // ✅ RECTANGLE PATTERN: Auto-emitted via discoveredModulesChanged() property
-}
-
-void AgIOService::onNetworkScanCompleted(const QStringList& discoveredModules)
-{
-    qDebug() << "🌐 Network scan completed:" << discoveredModules.size() << "modules";
-    updateModuleStatus();
-}
-
-void AgIOService::onPgnDataReceived(const QByteArray& pgnData)
-{
-    // Process PGN data from modules
-    if (pgnData.size() >= 3) {
-        quint8 pgnType = static_cast<quint8>(pgnData[1]);
-        
-        switch (pgnType) {
-            case 0x83: // GPS data from module
-                qDebug() << "📍 GPS PGN data received:" << pgnData.size() << "bytes";
-                break;
-                
-            case 0x84: // IMU data from module
-                qDebug() << "📐 IMU PGN data received:" << pgnData.size() << "bytes";
-                break;
-                
-            case 0x85: // Section control data
-                qDebug() << "🚜 Section PGN data received:" << pgnData.size() << "bytes";
-                break;
-                
-            default:
-                qDebug() << "📦 Unknown PGN data:" << QString::number(pgnType, 16);
-                break;
-        }
-    }
-}
-
-// Multi-subnet discovery slots
-void AgIOService::onModuleSubnetDiscovered(const QString& moduleIP, const QString& currentSubnet)
-{
-    qDebug() << "🎯 Module subnet discovered - IP:" << moduleIP << "Subnet:" << currentSubnet;
-
-    // ✅ PHASE 6.0.21: Synchronize subnet discovery properties from UDPWorker
-    m_discoveredModuleSubnet = currentSubnet;  // Rectangle Pattern: auto-emits discoveredModuleSubnetChanged()
-    m_discoveredModuleIP = moduleIP;           // Rectangle Pattern: auto-emits discoveredModuleIPChanged()
-
-    // Update status for UI
-    // ✅ RECTANGLE PATTERN: Direct assignment (auto-emits moduleStatusTextChanged())
-    m_moduleStatusText = QString("Module found on subnet %1 (IP: %2)").arg(currentSubnet, moduleIP);  // Rectangle Pattern: auto-emits moduleStatusTextChanged()
-    // ✅ RECTANGLE PATTERN: Global statusChanged() redundant with moduleStatusTextChanged()
-    emit statusMessageChanged("Module discovered on subnet " + currentSubnet);
 }
 
 void AgIOService::onSubnetScanCompleted(const QString& activeSubnet)
@@ -2085,15 +2527,6 @@ void AgIOService::onSerialToolConnected(bool connected)
     // ✅ RECTANGLE PATTERN: Settings changes handled by SettingsManager singleton (no signal needed)
 }
 
-void AgIOService::onSerialPortConnected(const QString& portType, bool connected)
-{
-    qDebug() << "🔌 Serial port" << portType << (connected ? "connected" : "disconnected");
-
-    // Generic port connection handler - update overall status
-    updateSerialStatus();
-    // ✅ RECTANGLE PATTERN: Settings changes handled by SettingsManager singleton (no signal needed)
-}
-
 // Data reception slots for 5 new ports
 void AgIOService::onSerialMachineDataReceived(const QByteArray& machineData)
 {
@@ -2107,7 +2540,7 @@ void AgIOService::onSerialMachineDataReceived(const QByteArray& machineData)
 
         // Auto-disconnect to prevent infinite loop
         QMetaObject::invokeMethod(this, [this]() {
-            closeSerialPort("Machine");
+            disconnectPort("Machine");
             qDebug() << "Auto-disconnected Machine port due to wrong module type";
         }, Qt::QueuedConnection);
         return;
@@ -2120,7 +2553,7 @@ void AgIOService::onSerialMachineDataReceived(const QByteArray& machineData)
 
         // Auto-disconnect to prevent infinite loop
         QMetaObject::invokeMethod(this, [this]() {
-            closeSerialPort("Machine");
+            disconnectPort("Machine");
             qDebug() << "🔌 Auto-disconnected Machine port due to wrong module type";
         }, Qt::QueuedConnection);
         return;
@@ -2129,11 +2562,10 @@ void AgIOService::onSerialMachineDataReceived(const QByteArray& machineData)
     // Emit signal for QML SerialMonitor (Phase 6.1)
     emit machineDataReceived(QString::fromLatin1(machineData.toHex(' ')));
 
-    // Process machine control data
-    qDebug() << "Machine data received:" << machineData.size() << "bytes";
+    m_localCntrMachine = 0;
 
-    // TODO: Parse machine protocol and update implement/section states
-    // This would integrate with Phase 6 SectionConfig.qml
+    // RateControl / Yield / Machine module PGNs (same parsing as UDP)
+    processModuleFrame(machineData, "Serial", getConnectedPortName("Machine"));
 }
 
 void AgIOService::onSerialRadioDataReceived(const QByteArray& radioData)
@@ -2153,9 +2585,9 @@ void AgIOService::onSerialRTCMDataReceived(const QByteArray& rtcmData)
     // CDC Architecture: Check NTRIP routing from SettingsManager
     auto* settings = SettingsManager::instance();
     // Route RTCM to GPS if configured
-    if (settings->nmea_sendToSerial() && m_serialWorker) {
+    if (settings->nmea_sendToSerial() && m_deviceManager) {
         // Send to main GPS port
-        m_serialWorker->writeToGPS(rtcmData);
+        m_deviceManager->sendToDevice("GPS", rtcmData);
 
         // Update NTRIP raw count for UI
         // ✅ RECTANGLE PATTERN: Direct access for increment
@@ -2166,209 +2598,22 @@ void AgIOService::onSerialRTCMDataReceived(const QByteArray& rtcmData)
 
 void AgIOService::onSerialToolDataReceived(const QByteArray& toolData)
 {
-    // Process tool control data
-    qDebug() << "Tool data received:" << toolData.size() << "bytes";
-
-    // TODO: Parse tool protocol and update tool states
-    // This would integrate with Phase 6 ToolConfig.qml
-}
-
-void AgIOService::onSerialPortDataReceived(const QString& portType, const QByteArray& data)
-{
-    // Generic port data handler
-    qDebug() << "Port" << portType << "data:" << data.size() << "bytes";
-
-    // Could be used for debugging or logging all port activity
-}
-
-// Port configuration slots (called from QML)
-void AgIOService::configureGPS2Port(const QString& portName, int baudRate)
-{
-    qDebug() << "Configuring GPS2 port:" << portName << "at" << baudRate << "baud";
-
-    if (m_serialWorker) {
-        QMetaObject::invokeMethod(m_serialWorker, "configureGPS2Port",
-                                Qt::QueuedConnection,
-                                Q_ARG(QString, portName),
-                                Q_ARG(int, baudRate));
-    }
-
-    // CDC Architecture: Store GPS2 port in SettingsManager
-    auto* settings = SettingsManager::instance();
-    settings->setGnss_SerialPort(portName);  // GPS2 = GNSS port
-    // ✅ RECTANGLE PATTERN: Settings changes handled by SettingsManager singleton (no signal needed)
-}
-
-void AgIOService::configureMachinePort(const QString& portName, int baudRate)
-{
-    qDebug() << "Configuring Machine port:" << portName << "at" << baudRate << "baud";
-
-    if (m_serialWorker) {
-        QMetaObject::invokeMethod(m_serialWorker, "configureMachinePort",
-                                Qt::QueuedConnection,
-                                Q_ARG(QString, portName),
-                                Q_ARG(int, baudRate));
-    }
-
-    // CDC Architecture: Store Machine port in SettingsManager
-    auto* settings = SettingsManager::instance();
-    settings->setMachine_SerialPort(portName);
-    // ✅ RECTANGLE PATTERN: Settings changes handled by SettingsManager singleton (no signal needed)
-}
-
-void AgIOService::configureRadioPort(const QString& portName, int baudRate)
-{
-    qDebug() << "Configuring Radio port:" << portName << "at" << baudRate << "baud";
-
-    if (m_serialWorker) {
-        QMetaObject::invokeMethod(m_serialWorker, "configureRadioPort",
-                                Qt::QueuedConnection,
-                                Q_ARG(QString, portName),
-                                Q_ARG(int, baudRate));
-    }
-
-    // CDC Architecture: Store Radio port in SettingsManager
-    auto* settings = SettingsManager::instance();
-    settings->setSteer_SerialPort(portName);  // Radio = Steer port
-    settings->setSteer_BaudRate(baudRate);
-    // ✅ RECTANGLE PATTERN: Settings changes handled by SettingsManager singleton (no signal needed)
-}
-
-void AgIOService::configureRTCMPort(const QString& portName, int baudRate)
-{
-    qDebug() << "Configuring RTCM port:" << portName << "at" << baudRate << "baud";
-
-    if (m_serialWorker) {
-        QMetaObject::invokeMethod(m_serialWorker, "configureRTCMPort",
-                                Qt::QueuedConnection,
-                                Q_ARG(QString, portName),
-                                Q_ARG(int, baudRate));
-    }
-
-    // CDC Architecture: Store RTCM port in SettingsManager
-    auto* settings = SettingsManager::instance();
-    settings->setBlockage_SerialPort(portName);  // RTCM = Blockage port
-    settings->setBlockage_BaudRate(baudRate);
-    // ✅ RECTANGLE PATTERN: Settings changes handled by SettingsManager singleton (no signal needed)
-}
-
-void AgIOService::configureToolPort(const QString& portName, int baudRate)
-{
-    qDebug() << "Configuring Tool port:" << portName << "at" << baudRate << "baud";
-
-    if (m_serialWorker) {
-        QMetaObject::invokeMethod(m_serialWorker, "configureToolPort",
-                                Qt::QueuedConnection,
-                                Q_ARG(QString, portName),
-                                Q_ARG(int, baudRate));
-    }
-
-    // CDC Architecture: Store Tool port in SettingsManager
-    auto* settings = SettingsManager::instance();
-    settings->setMachine_SerialPort(portName);  // Tool = Machine port
-    // ✅ RECTANGLE PATTERN: Settings changes handled by SettingsManager singleton (no signal needed)
+    // Blockage module port ("Blockage" in QML, "Tool" in DeviceManager)
+    emit blockageDataReceived(QString::fromLatin1(toolData.toHex(' ')));
+    processModuleFrame(toolData, "Serial", getConnectedPortName("Blockage"));
 }
 
 // ===== PHASE 5.3 - Extended Worker slots implementation =====
-
-// UDP Worker Phase 5.3 slots for module monitoring
-void AgIOService::onUDPModuleIMUStatusChanged(bool connected)
-{
-    qDebug() << "UDP Module IMU status:" << (connected ? "connected" : "disconnected");
-
-    // Update IMU connection status (Phase 5.1 property)
-    m_imuConnected = connected;  // Rectangle Pattern: auto-emits imuConnectedChanged() (was duplicate m_isIMUConnected)
-
-    // Update module status for UI
-    m_moduleStatusText = QString("IMU Module %1")
-                        .arg(connected ? "Active" : "Offline");  // Rectangle Pattern: auto-emits moduleStatusTextChanged()
-
-    // ✅ RECTANGLE PATTERN: Auto-emitted via module status properties (imuConnectedChanged(), steerConnectedChanged(), etc.)
-    // ✅ RECTANGLE PATTERN: Global statusChanged() redundant with specific property signals
-}
-
-void AgIOService::onUDPModuleSteerStatusChanged(bool connected)
-{
-    qDebug() << "UDP Module Steer status:" << (connected ? "connected" : "disconnected");
-
-    // Update Steer connection status (Phase 5.1 property)
-    m_steerConnected = connected;  // Rectangle Pattern: auto-emits steerConnectedChanged() (was duplicate m_isSteerConnected)
-
-    // Update status text for UI
-    m_moduleStatusText = QString("Steer Module %1")
-                        .arg(connected ? "Active" : "Offline");  // Rectangle Pattern: auto-emits moduleStatusTextChanged()
-
-    // ✅ RECTANGLE PATTERN: Auto-emitted via module status properties (imuConnectedChanged(), steerConnectedChanged(), etc.)
-    // ✅ RECTANGLE PATTERN: Global statusChanged() redundant with specific property signals
-}
-
-void AgIOService::onUDPModuleMachineStatusChanged(bool connected)
-{
-    qDebug() << "UDP Module Machine status:" << (connected ? "connected" : "disconnected");
-
-    // Update Machine connection status (Phase 5.1 property)
-    m_machineConnected = connected;  // Rectangle Pattern: auto-emits machineConnectedChanged() (was duplicate m_isMachineConnected)
-
-    // Update status for UI
-    m_moduleStatusText = QString("Machine Module %1")
-                        .arg(connected ? "Active" : "Offline");  // Rectangle Pattern: auto-emits moduleStatusTextChanged()
-
-    // ✅ RECTANGLE PATTERN: Auto-emitted via module status properties (imuConnectedChanged(), steerConnectedChanged(), etc.)
-    // ✅ RECTANGLE PATTERN: Global statusChanged() redundant with specific property signals
-}
-
-void AgIOService::onUDPModuleHeartbeatUpdate(const QString& moduleType, int intervalMs)
-{
-    qDebug() << "UDP Module heartbeat update:" << moduleType << "interval:" << intervalMs << "ms";
-
-    // Update heartbeat info for UI status
-    setModuleStatusText(QString("Heartbeat from %1 module (interval: %2ms)")
-                        .arg(moduleType)
-                        .arg(intervalMs));  // Rectangle Pattern: auto-emits moduleStatusTextChanged()
-
-    // ✅ RECTANGLE PATTERN: Global statusChanged() redundant with specific property signals
-}
-
-void AgIOService::onUDPNMEABroadcastSent(const QString& nmeaSentence, const QString& targetAddress)
-{
-    qDebug() << "NMEA broadcast sent to" << targetAddress << ":" << nmeaSentence.left(20) << "...";
-
-    // Update NMEA relay status for UI
-    m_moduleStatusText = QString("NMEA relayed to %1").arg(targetAddress);  // Rectangle Pattern: auto-emits moduleStatusTextChanged()
-    // ✅ RECTANGLE PATTERN: Global statusChanged() redundant with specific property signals
-}
-
-void AgIOService::onUDPModuleHistoryUpdated(const QString& moduleType, bool wasConnected)
-{
-    qDebug() << "UDP Module history updated:" << moduleType << "was" << (wasConnected ? "connected" : "disconnected");
-
-    // Update module history for UI
-    m_moduleStatusText = QString("Module %1 status history updated").arg(moduleType);  // Rectangle Pattern: auto-emits moduleStatusTextChanged()
-    // ✅ RECTANGLE PATTERN: Global statusChanged() redundant with specific property signals
-}
-
-void AgIOService::onUDPNMEARelayed(const QString& nmeaSentence)
-{
-    qDebug() << "NMEA relayed to UDP:" << nmeaSentence.left(20) << "...";
-
-    // Update NMEA relay status
-    m_moduleStatusText = QString("NMEA relayed: %1").arg(nmeaSentence.split(',').first());  // Rectangle Pattern: auto-emits moduleStatusTextChanged()
-    // ✅ RECTANGLE PATTERN: Global statusChanged() redundant with specific property signals
-}
-
-void AgIOService::onUDPLocalAOGIPConfigured(const QString& localIP)
-{
-    qDebug() << "Local AOG IP configured:" << localIP;
-
-    // Update network configuration status
-    m_moduleStatusText = QString("Local AOG IP set to %1").arg(localIP);  // Rectangle Pattern: auto-emits moduleStatusTextChanged()
-    // ✅ RECTANGLE PATTERN: Global statusChanged() redundant with specific property signals
-}
 
 // NTRIP Worker Phase 5.3 slots for RTCM routing
 void AgIOService::onNTRIPRouteRTCMToSerial(const QByteArray& rtcmData)
 {
     qDebug() << "Routing RTCM to serial:" << rtcmData.size() << "bytes";
+
+    // Write RTCM corrections to the GPS serial port
+    if (m_deviceManager) {
+        m_deviceManager->sendToDevice("GPS", rtcmData);
+    }
 
     // Update NTRIP status to show serial routing
     m_ntripStatusText = QString("RTCM→Serial (%1B)").arg(rtcmData.size());  // Rectangle Pattern: auto-emits ntripStatusTextChanged()
@@ -2410,280 +2655,130 @@ void AgIOService::onNTRIPRTCMPacketProcessed(int size, const QString& destinatio
     // ✅ RECTANGLE PATTERN: Auto-emitted via ntripConnectedChanged(), ntripStatusChanged(), ntripStatusTextChanged()
 }
 
-// GPS Worker Phase 5.3 slots for GPS2 support
-void AgIOService::onGPS2DataReceived(double latitude, double longitude, double heading, double speed)
+// ✅ PHASE 6.1 - SerialMonitor functionality - DeviceManager QML integration
+Q_LOGGING_CATEGORY (qlog, "my.qtagopengps")
+
+bool AgIOService::connectPort(const QString& portType, const QString& portName, int baudRate)
 {
-    qDebug() << "GPS2 data received - Lat:" << latitude << "Lon:" << longitude
-             << "Heading:" << heading << "Speed:" << speed;
-
-    // GPS2 data can be used as backup/secondary for main GPS properties
-    // For now, update status to show GPS2 is active
-    m_gpsStatusText = QString("GPS2 Active: %.6f,%.6f").arg(latitude).arg(longitude);  // Rectangle Pattern: auto-emits gpsStatusTextChanged()
-    // ✅ RECTANGLE PATTERN: Auto-emitted via gpsConnectedChanged(), gpsQualityChanged(), satellitesChanged(), ageChanged()
-}
-
-void AgIOService::onGPS2StatusChanged(bool connected, int quality, int satellites, double age)
-{
-    qDebug() << "GPS2 status changed - Connected:" << connected << "Quality:" << quality
-             << "Satellites:" << satellites << "Age:" << age;
-
-    // Update GPS status to reflect GPS2 connection
-    if (connected) {
-        m_gpsStatusText = QString("GPS2 Connected - %1 sats, Quality: %2, Age: %3s")
-                                 .arg(satellites).arg(quality).arg(age, 0, 'f', 1);  // Rectangle Pattern: auto-emits gpsStatusTextChanged()
-    } else {
-        m_gpsStatusText = "GPS2 Disconnected";  // Rectangle Pattern: auto-emits gpsStatusTextChanged()
-    }
-
-    // ✅ RECTANGLE PATTERN: Auto-emitted via gpsConnectedChanged(), gpsQualityChanged(), satellitesChanged(), ageChanged()
-}
-
-// ✅ PHASE 6.1 - SerialMonitor functionality - SerialWorker QML integration
-bool AgIOService::openSerialPort(const QString& portType, const QString& portName, int baudRate)
-{
-    if (!m_serialWorker) {
-        qWarning() << "SerialWorker not available";
+    if (!m_deviceManager) {
+        qWarning() << "DeviceManager not available";
         return false;
     }
 
-    // Map QML moduleType to SerialWorker port methods (Phase 6.1)
+    // Map QML moduleType to DeviceManager device types (Phase DeviceInterface)
     bool result = false;
-    // ✅ CDC Compliance - Use async methods instead of BlockingQueuedConnection
-    if (portType == "GPS") {
-        // CDC Architecture: Save GPS port configuration directly
+    qDebug(qlog) << "connectPort type:" << portType;
+    if (portType == "GPS" || portType == "Gnss") {
         auto* settings = SettingsManager::instance();
         settings->setGnss_SerialPort(portName);
         settings->setGnss_BaudRate(baudRate);
-
-        QMetaObject::invokeMethod(m_serialWorker, "openGPSPortAsync", Qt::QueuedConnection,
-                                 Q_ARG(QString, portName),
-                                 Q_ARG(int, baudRate));
-        result = true; // Request sent successfully
+        result = m_deviceManager->connectDevice("GPS", portName, baudRate);
     } else if (portType == "IMU") {
-        // CDC Architecture: Save IMU port configuration directly
         auto* settings = SettingsManager::instance();
         settings->setImu_SerialPort(portName);
         settings->setImu_BaudRate(baudRate);
-
-        QMetaObject::invokeMethod(m_serialWorker, "openIMUPortAsync", Qt::QueuedConnection,
-                                 Q_ARG(QString, portName),
-                                 Q_ARG(int, baudRate));
-        result = true; // Request sent successfully
+        result = m_deviceManager->connectDevice("IMU", portName, baudRate);
     } else if (portType == "Steer") {
-        // CDC Architecture: Save AutoSteer port configuration directly
         auto* settings = SettingsManager::instance();
         settings->setSteer_SerialPort(portName);
         settings->setSteer_BaudRate(baudRate);
-
-        QMetaObject::invokeMethod(m_serialWorker, "openAutoSteerPortAsync", Qt::QueuedConnection,
-                                 Q_ARG(QString, portName),
-                                 Q_ARG(int, baudRate));
-        result = true; // Request sent successfully
+        result = m_deviceManager->connectDevice("AutoSteer", portName, baudRate);
     } else if (portType == "Machine") {
-        // Save Machine port configuration immediately
         auto* settings = SettingsManager::instance();
         settings->setMachine_SerialPort(portName);
         settings->setMachine_BaudRate(baudRate);
-
-        QMetaObject::invokeMethod(m_serialWorker, "openMachinePortAsync", Qt::QueuedConnection,
-                                 Q_ARG(QString, portName),
-                                 Q_ARG(int, baudRate));
-        result = true; // Request sent successfully
+        result = m_deviceManager->connectDevice("Machine", portName, baudRate);
     } else if (portType == "Blockage") {
-        // Save Blockage port configuration immediately
         auto* settings = SettingsManager::instance();
         settings->setBlockage_SerialPort(portName);
         settings->setBlockage_BaudRate(baudRate);
-
-        QMetaObject::invokeMethod(m_serialWorker, "openToolPortAsync", Qt::QueuedConnection,
-                                 Q_ARG(QString, portName),
-                                 Q_ARG(int, baudRate));
-        result = true; // Request sent successfully
+        result = m_deviceManager->connectDevice("Tool", portName, baudRate);
     } else {
-        // Generic fallback for other port types
-        QMetaObject::invokeMethod(m_serialWorker, "openPortAsync", Qt::QueuedConnection,
-                                 Q_ARG(QString, portType),
-                                 Q_ARG(QString, portName),
-                                 Q_ARG(int, baudRate));
-        result = true; // Request sent successfully
+        result = m_deviceManager->connectDevice(portType, portName, baudRate);
     }
 
     qDebug() << "SerialPort open request" << portType << portName << baudRate << "→" << result;
     return result;
 }
 
-void AgIOService::openSerialPortAsync(const QString& portType, const QString& portName, int baudRate)
+void AgIOService::disconnectPort(const QString& portType)
 {
-    if (!m_serialWorker) {
-        qWarning() << "SerialWorker not available";
-        emit serialPortOpened(portType, false, "SerialWorker not available");
+    if (!m_deviceManager) {
+        qWarning() << "DeviceManager not available";
         return;
     }
 
-    qDebug() << "🔗 ✅ CDC COMPLIANT: Async SerialPort open request" << portType << portName << baudRate;
-
-    // ✅ CDC COMPLIANT: Use QueuedConnection instead of BlockingQueuedConnection
-    // Result will be received via signals from SerialWorker
+    // Map QML moduleType to DeviceManager device types
     if (portType == "GPS") {
-        QMetaObject::invokeMethod(m_serialWorker, "openGPSPortAsync", Qt::QueuedConnection,
-                                 Q_ARG(QString, portName),
-                                 Q_ARG(int, baudRate));
-    } else if (portType == "IMU") {
-        QMetaObject::invokeMethod(m_serialWorker, "openIMUPortAsync", Qt::QueuedConnection,
-                                 Q_ARG(QString, portName),
-                                 Q_ARG(int, baudRate));
-    } else if (portType == "Steer") {
-        QMetaObject::invokeMethod(m_serialWorker, "openAutoSteerPortAsync", Qt::QueuedConnection,
-                                 Q_ARG(QString, portName),
-                                 Q_ARG(int, baudRate));
-    } else if (portType == "Machine") {
-        QMetaObject::invokeMethod(m_serialWorker, "openMachinePortAsync", Qt::QueuedConnection,
-                                 Q_ARG(QString, portName),
-                                 Q_ARG(int, baudRate));
-    } else if (portType == "Blockage") {
-        QMetaObject::invokeMethod(m_serialWorker, "openToolPortAsync", Qt::QueuedConnection,
-                                 Q_ARG(QString, portName),
-                                 Q_ARG(int, baudRate));
-    } else {
-        qWarning() << "Unknown port type:" << portType;
-        emit serialPortOpened(portType, false, "Unknown port type: " + portType);
-    }
-}
-
-void AgIOService::closeSerialPort(const QString& portType)
-{
-    if (!m_serialWorker) {
-        qWarning() << "SerialWorker not available";
-        return;
-    }
-
-    // Map QML moduleType to SerialWorker port methods (Phase 6.1)
-    if (portType == "GPS") {
-        // CDC Architecture: Clear GPS port configuration directly
         auto* settings = SettingsManager::instance();
         settings->setGnss_SerialPort("");
-
-        QMetaObject::invokeMethod(m_serialWorker, "closeGPSPort", Qt::QueuedConnection);
-
-        // Update port connection status immediately for UI responsiveness
+        m_deviceManager->disconnectDevice("GPS");
         m_gpsPortConnected = false;
-        // ✅ RECTANGLE PATTERN: Auto-emitted via gpsPortConnectedChanged()
-
     } else if (portType == "IMU") {
-        // CDC Architecture: Clear IMU port configuration directly
         auto* settings = SettingsManager::instance();
         settings->setImu_SerialPort("");
-
-        QMetaObject::invokeMethod(m_serialWorker, "closeIMUPort", Qt::QueuedConnection);
-
+        m_deviceManager->disconnectDevice("IMU");
     } else if (portType == "Steer") {
-        // CDC Architecture: Clear AutoSteer port configuration directly
         auto* settings = SettingsManager::instance();
         settings->setSteer_SerialPort("");
-
-        QMetaObject::invokeMethod(m_serialWorker, "closeAutoSteerPort", Qt::QueuedConnection);
-
-        // Update connection status immediately for UI responsiveness
+        m_deviceManager->disconnectDevice("AutoSteer");
         m_steerConnected = false;
-        // ✅ RECTANGLE PATTERN: Auto-emitted via steerConnectedChanged()
-
     } else if (portType == "Machine") {
-        // CDC Architecture: Clear Machine port configuration directly
         auto* settings = SettingsManager::instance();
         settings->setMachine_SerialPort("");
-
-        QMetaObject::invokeMethod(m_serialWorker, "closeMachinePort", Qt::QueuedConnection);
-
-        // Update connection status immediately for UI responsiveness
+        m_deviceManager->disconnectDevice("Machine");
         m_machineConnected = false;
-        // ✅ RECTANGLE PATTERN: Auto-emitted via machineConnectedChanged()
-
     } else if (portType == "Blockage") {
-        // CDC Architecture: Clear Blockage port configuration directly
         auto* settings = SettingsManager::instance();
         settings->setBlockage_SerialPort("");
-
-        QMetaObject::invokeMethod(m_serialWorker, "closeToolPort", Qt::QueuedConnection);
-
-        // Update connection status immediately for UI responsiveness
+        m_deviceManager->disconnectDevice("Tool");
         m_blockageConnected = false;
-        // ✅ RECTANGLE PATTERN: Auto-emitted via blockageConnectedChanged()
-
     } else {
-        // Generic fallback for other port types
-        QMetaObject::invokeMethod(m_serialWorker, "closePort", Qt::QueuedConnection,
-                                 Q_ARG(QString, portType));
+        m_deviceManager->disconnectDevice(portType);
     }
 
-    qDebug() << "🔌 SerialPort close request" << portType;
+    qDebug() << "DeviceManager: SerialPort close request" << portType;
 }
 
 QStringList AgIOService::getAvailableSerialPorts()
 {
-    if (!m_serialWorker) {
-        qWarning() << "❌ SerialWorker not available";
+    if (!m_deviceManager) {
+        qWarning() << "DeviceManager not available";
         return QStringList();
     }
 
-    // ✅ CDC Compliance - Use async method instead of BlockingQueuedConnection
-    QMetaObject::invokeMethod(m_serialWorker, "scanAvailablePortsAsync", Qt::QueuedConnection);
-
-    // Return cached result immediately - async will update cache when ready
-    qDebug() << "🔍 Returning cached ports:" << m_cachedAvailablePorts.size() << "- async scan in progress";
-    return m_cachedAvailablePorts;
+    return m_deviceManager->scanAvailablePorts();
 }
 
 bool AgIOService::isSerialPortConnected(const QString& portType)
 {
-    if (!m_serialWorker) {
-        qWarning() << "❌ SerialWorker not available";
+    if (!m_deviceManager) {
+        qWarning() << "DeviceManager not available";
         return false;
     }
 
-    // ✅ CDC Compliance - Use async methods, trigger status check for real-time updates
-    QMetaObject::invokeMethod(m_serialWorker, "checkConnectionStatusAsync", Qt::QueuedConnection,
-                             Q_ARG(QString, portType));
-
-    // Return cached status immediately - async will update cache when ready
-    bool result = m_cachedConnectionStatus.value(portType, false);
-    qDebug() << "🔍 Returning cached connection status for" << portType << ":" << result;
-
-    return result;
+    return m_deviceManager->isConnected(portType);
 }
 
 void AgIOService::writeToSerialPort(const QString& portType, const QString& data)
 {
-    if (!m_serialWorker) {
-        qWarning() << "❌ SerialWorker not available";
+    if (!m_deviceManager) {
+        qWarning() << "DeviceManager not available";
         return;
     }
 
     // Convert QString to QByteArray and add line ending
     QByteArray dataBytes = (data + "\r\n").toUtf8();
 
-    // Map QML moduleType to SerialWorker port methods (Phase 6.1)
-    if (portType == "GPS") {
-        QMetaObject::invokeMethod(m_serialWorker, "writeToGPS", Qt::QueuedConnection,
-                                 Q_ARG(QByteArray, dataBytes));
-    } else if (portType == "IMU") {
-        QMetaObject::invokeMethod(m_serialWorker, "writeToIMU", Qt::QueuedConnection,
-                                 Q_ARG(QByteArray, dataBytes));
-    } else if (portType == "Steer") {
-        QMetaObject::invokeMethod(m_serialWorker, "writeToAutoSteer", Qt::QueuedConnection,
-                                 Q_ARG(QByteArray, dataBytes));
-    } else if (portType == "Machine") {
-        QMetaObject::invokeMethod(m_serialWorker, "writeToMachine", Qt::QueuedConnection,
-                                 Q_ARG(QByteArray, dataBytes));
+    // Map QML moduleType to DeviceManager device types
+    QString deviceType = portType;
+    if (portType == "Steer") {
+        deviceType = "AutoSteer";
     } else if (portType == "Blockage") {
-        QMetaObject::invokeMethod(m_serialWorker, "writeToTool", Qt::QueuedConnection,
-                                 Q_ARG(QByteArray, dataBytes));
-    } else {
-        // Generic fallback for other port types
-        QMetaObject::invokeMethod(m_serialWorker, "writeToPort", Qt::QueuedConnection,
-                                 Q_ARG(QString, portType),
-                                 Q_ARG(QByteArray, dataBytes));
+        deviceType = "Tool";
     }
 
+    m_deviceManager->sendToDevice(deviceType, dataBytes);
     qDebug() << "📤 SerialPort write" << portType << ":" << data;
 }
 
@@ -2735,18 +2830,19 @@ QString AgIOService::getPortOwner(const QString& portName)
 
 QString AgIOService::getConnectedPortName(const QString& moduleType)
 {
-    if (!m_serialWorker) {
+    if (!m_deviceManager) {
         return QString();
     }
 
-    // ✅ CDC Compliance - Use async methods, trigger port name query
-    QMetaObject::invokeMethod(m_serialWorker, "getPortNameAsync", Qt::QueuedConnection,
-                             Q_ARG(QString, moduleType));
+    // Map QML moduleType to DeviceManager device type
+    QString deviceType = moduleType;
+    if (moduleType == "Steer") {
+        deviceType = "AutoSteer";
+    } else if (moduleType == "Blockage") {
+        deviceType = "Tool";
+    }
 
-    // Return empty string immediately - actual name will arrive via onPortNameResult()
-    QString result;
-
-    return result;
+    return m_deviceManager->getPortName(deviceType);
 }
 
 bool AgIOService::validateModuleType(const QString& portName, const QString& expectedModuleType, int baudRate)
@@ -2983,30 +3079,6 @@ void AgIOService::enableUDP(bool enable)
 
 // ✅ CDC Compliance - Async operation result handlers (replaces BlockingQueuedConnection)
 
-void AgIOService::onPortOpenResult(const QString& portType, bool success, const QString& errorMessage)
-{
-    qDebug() << "🔧 AgIOService::onPortOpenResult" << portType << success << errorMessage;
-
-    if (success) {
-        qDebug() << "✅ Port opened successfully:" << portType;
-
-        // Update port connection status for QML button logic
-        if (portType == "GPS") {
-            m_gpsPortConnected = true;
-            // ✅ RECTANGLE PATTERN: Auto-emitted via gpsPortConnectedChanged()
-        }
-
-    } else {
-        qWarning() << "❌ Failed to open port:" << portType << errorMessage;
-
-        // Update port connection status for QML button logic
-        if (portType == "GPS") {
-            m_gpsPortConnected = false;
-            // ✅ RECTANGLE PATTERN: Auto-emitted via gpsPortConnectedChanged()
-        }
-    }
-}
-
 void AgIOService::onPortCloseResult(const QString& portType, bool success)
 {
     qDebug() << "🔧 AgIOService::onPortCloseResult" << portType << success;
@@ -3022,27 +3094,6 @@ void AgIOService::onPortCloseResult(const QString& portType, bool success)
 
     } else {
         qWarning() << "❌ Failed to close port:" << portType;
-    }
-}
-
-void AgIOService::onConnectionStatusResult(const QString& portType, bool isConnected)
-{
-    qDebug() << "🔧 AgIOService::onConnectionStatusResult" << portType << isConnected;
-
-    // ✅ Cache the result for immediate access by sync functions
-    m_cachedConnectionStatus[portType] = isConnected;
-
-    // Emit specific connection status signals for QML property bindings
-    if (portType == "GPS") {
-        // ✅ RECTANGLE PATTERN: Auto-emitted via gpsConnectedChanged() property
-    } else if (portType == "IMU") {
-        // ✅ RECTANGLE PATTERN: Auto-emitted via imuConnectedChanged() property
-    } else if (portType == "Steer") {
-        // ✅ RECTANGLE PATTERN: Auto-emitted via steerConnectedChanged() property
-    } else if (portType == "Machine") {
-        // ✅ RECTANGLE PATTERN: Auto-emitted via machineConnectedChanged() property
-    } else if (portType == "Blockage") {
-        // ✅ RECTANGLE PATTERN: Auto-emitted via blockageConnectedChanged() property
     }
 }
 
@@ -3066,6 +3117,7 @@ void AgIOService::onAvailablePortsResult(const QStringList& ports)
 
     // ✅ Cache the results for immediate access by sync functions
     m_cachedAvailablePorts = ports;
+    emit serialPortListChanged();
 
     // Emit signal for QML bindings
     // ✅ RECTANGLE PATTERN: Auto-emitted via networkInterfacesChanged() property

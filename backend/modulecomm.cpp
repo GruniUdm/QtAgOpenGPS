@@ -2,6 +2,7 @@
 #include "settingsmanager.h"
 #include "mainwindowstate.h"
 #include "agioservice.h"
+#include "tools.h"
 
 Q_LOGGING_CATEGORY (cmodulecomm_log, "cmodulecomm.qtagopengps")
 #define QDEBUG qDebug(cmodulecomm_log)
@@ -51,64 +52,96 @@ void ModuleComm::CheckWorkAndSteerSwitch(bool isBtnAutoSteerOn)
     //This really doesn't want to be in this class.  It's only used in FormGPS
 
     //AutoSteerAuto button enable - Ray Bear inspired code - Thx Ray!
-    if (SettingsManager::instance()->f_isRemoteWorkSystemOn() && m_steerSwitchHigh != oldSteerSwitchRemote)
+    if (SettingsManager::instance()->as_isAutoSteerAutoOn() && m_steerSwitchHigh != oldSteerSwitchRemote)
     {
         oldSteerSwitchRemote = m_steerSwitchHigh;
-        //steerSwith is active low
-        set_steerSwitchHigh(isBtnAutoSteerOn);
-        if (m_steerSwitchHigh)
-            MainWindowState::instance()->set_isBtnAutoSteerOn(false);
+        //steer switch is active low
+        if (m_steerSwitchHigh == isBtnAutoSteerOn)
+        {
+            MainWindowState::instance()->set_isBtnAutoSteerOn(!isBtnAutoSteerOn);
+        }
     }
 
     if (SettingsManager::instance()->f_isRemoteWorkSystemOn())
     {
-        if (isWorkSwitchEnabled && (oldWorkSwitchHigh != workSwitchHigh()))
+        if (SettingsManager::instance()->f_isWorkSwitchEnabled()
+            && (oldWorkSwitchHigh != workSwitchHigh()))
         {
             oldWorkSwitchHigh = workSwitchHigh();
 
             if (workSwitchHigh() != SettingsManager::instance()->f_isWorkSwitchActiveLow())
             {
-                if (isWorkSwitchManualSections)
-                {
-                    MainWindowState::instance()->set_manualBtnState(SectionState::Off);
-                }
-                else
-                {
-                    MainWindowState::instance()->set_autoBtnState(SectionState::Off);
-                }
+                //Work switch is ACTIVE → turn the sections on
+                setSectionsOn(SettingsManager::instance()->f_isWorkSwitchManualSections());
             }
-
-            else//Checks both on-screen buttons, performs click if button is not off
+            else//Work switch is NOT active → turn the sections off
             {
-                MainWindowState::instance()->set_autoBtnState(SectionState::Off);
-                MainWindowState::instance()->set_manualBtnState(SectionState::Off);
+                setSectionsOff();
             }
         }
 
-        if (isSteerWorkSwitchEnabled && (oldSteerSwitchHigh != m_steerSwitchHigh))
+        if (SettingsManager::instance()->f_isSteerWorkSwitchEnabled()
+            && (oldSteerSwitchHigh != m_steerSwitchHigh))
         {
             oldSteerSwitchHigh = m_steerSwitchHigh;
 
             if ((isBtnAutoSteerOn && SettingsManager::instance()->as_isAutoSteerAutoOn())
                 || (!SettingsManager::instance()->as_isAutoSteerAutoOn() && !m_steerSwitchHigh))
             {
-                if (isSteerWorkSwitchManualSections)
-                {
-                    MainWindowState::instance()->set_manualBtnState(SectionState::Off);
-                }
-                else
-                {
-                    MainWindowState::instance()->set_autoBtnState(SectionState::Off);
-                }
+                //Steer switch is ACTIVE → turn the sections on
+                setSectionsOn(SettingsManager::instance()->f_isSteerWorkSwitchManualSections());
             }
-
-            else//Checks both on-screen buttons, performs click if button is not off
+            else//Steer switch is NOT active → turn the sections off
             {
-                MainWindowState::instance()->set_autoBtnState(SectionState::Off);
-                MainWindowState::instance()->set_manualBtnState(SectionState::Off);
+                setSectionsOff();
             }
         }
     }
+}
+
+void ModuleComm::setSectionsOn(bool manualSections)
+{
+    //Mirror of the on-screen master buttons (MainRightColumn.qml)
+    int toolIndex = SettingsManager::instance()->tool_isTBT() ? 1 : 0;
+
+    if (manualSections)
+    {
+        if (MainWindowState::instance()->manualBtnState() != SectionState::On)
+        {
+            Tools::instance()->setAllSectionButtonsToState(toolIndex, SectionButtonsModel::State::On);
+            MainWindowState::instance()->set_autoBtnState(SectionState::Off);
+            MainWindowState::instance()->set_manualBtnState(SectionState::On);
+        }
+    }
+    else
+    {
+        if (MainWindowState::instance()->autoBtnState() != SectionState::Auto)
+        {
+            Tools::instance()->setAllSectionButtonsToState(toolIndex, SectionButtonsModel::State::Auto);
+            MainWindowState::instance()->set_autoBtnState(SectionState::Auto);
+            MainWindowState::instance()->set_manualBtnState(SectionState::Off);
+        }
+    }
+}
+
+void ModuleComm::setSectionsOff()
+{
+    int toolIndex = SettingsManager::instance()->tool_isTBT() ? 1 : 0;
+
+    if (MainWindowState::instance()->autoBtnState() != SectionState::Off
+        || MainWindowState::instance()->manualBtnState() != SectionState::Off)
+    {
+        Tools::instance()->setAllSectionButtonsToState(toolIndex, SectionButtonsModel::State::Off);
+        MainWindowState::instance()->set_autoBtnState(SectionState::Off);
+        MainWindowState::instance()->set_manualBtnState(SectionState::Off);
+    }
+}
+
+void ModuleComm::modulesSend236() {
+    QDEBUG << "Sending 236 message (Pin Config) to module";
+    p_236.loadSettings();
+    p_236.MakeCRC();
+    AgIOService::instance()->sendPgn(p_236.pgn);
 }
 
 void ModuleComm::modulesSend238() {
@@ -125,6 +158,23 @@ void ModuleComm::modulesSend238() {
     QDEBUG << SettingsManager::instance()->ardMac_user1();
 
     AgIOService::instance()->sendPgn(p_238.pgn);
+}
+
+void ModuleComm::modulesSend221() {
+    QDEBUG << "Sending 221 message (Plough Config) to AgIO";
+    p_221.pgn[p_221.set0] = SettingsManager::instance()->plough_setting0();
+    p_221.pgn[p_221.raiseTime] = SettingsManager::instance()->ardMac_hydRaiseTime();
+    p_221.pgn[p_221.lowerTime] = SettingsManager::instance()->ardMac_hydLowerTime();
+
+    p_221.pgn[p_221.user1] = (SettingsManager::instance()->plough_desiredWidth() - 200) / 10;
+    p_221.pgn[p_221.user2] = SettingsManager::instance()->ardMac_user2();
+    p_221.pgn[p_221.user3] = SettingsManager::instance()->plough_measuredDiff() & 0xFF;
+    p_221.pgn[p_221.user4] = (SettingsManager::instance()->plough_measuredDiff() >> 8) & 0xFF;
+
+    p_221.MakeCRC();
+    emit p_221_changed();
+
+    AgIOService::instance()->sendPgn(p_221.pgn);
 }
 
 void ModuleComm::modulesSend251() {
@@ -154,9 +204,10 @@ void ModuleComm::modulesSend252() {
     p_252.pgn[p_252.wasOffsetHi] = (char)(wasOffset >> 8);
     p_252.pgn[p_252.wasOffsetLo] = (char)wasOffset;
     p_252.pgn[p_252.ackerman] = SettingsManager::instance()->as_ackerman();
+    p_252.pgn[p_252.maxSteerAngle] = SettingsManager::instance()->vehicle_maxSteerAngle();
+    p_252.pgn[p_252.steerExp] = SettingsManager::instance()->as_steerExp();
 
-
-    QDEBUG << p_252.pgn;
+    QDEBUG << "steerExp =" << (int)p_252.pgn[p_252.steerExp] << "pgn =" << p_252.pgn;
 
     AgIOService::instance()->sendPgn(p_252.pgn);
 }

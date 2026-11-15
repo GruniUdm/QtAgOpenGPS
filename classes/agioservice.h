@@ -16,11 +16,15 @@
 
 // Phase 6.0.21: GPSWorker removed (useless thread - no I/O)
 // Phase 6.0.24: UDPWorker removed (event-driven QUdpSocket in main thread)
+// Phase DeviceInterface: SerialWorker replaced with DeviceManager
 #include "ctraffic.h"   // Phase 6.0.24: CTraffic extracted from udpworker.h
 #include "ntripworker.h"
-#include "serialworker.h"
+#include "devicemanager.h"
 #include "pgnparser.h"  // Phase 6.0.21: Centralized NMEA + PGN parser
 #include "satellitemodel.h"  // Satellite info model
+#include "androidgnsssource.h"  // Built-in Android GNSS (QtPositioning)
+
+class CanBridge;
 
 // Phase 6.0.24: Logging category for AgIOService debug control
 Q_DECLARE_LOGGING_CATEGORY(agioservice)
@@ -103,7 +107,14 @@ public:
     Q_PROPERTY(bool blockageConnected READ blockageConnected WRITE setBlockageConnected
                NOTIFY blockageConnectedChanged BINDABLE bindableBlockageConnected)
     Q_PROPERTY(bool rateControlConnected READ rateControlConnected WRITE setRateControlConnected
-                   NOTIFY rateControlConnectedChanged BINDABLE bindableRateControlConnected)
+                    NOTIFY rateControlConnectedChanged BINDABLE bindableRateControlConnected)
+    Q_PROPERTY(bool yieldConnected READ yieldConnected WRITE setYieldConnected
+               NOTIFY yieldConnectedChanged BINDABLE bindableYieldConnected)
+    Q_PROPERTY(bool ploughConnected READ ploughConnected WRITE setPloughConnected
+               NOTIFY ploughConnectedChanged BINDABLE bindablePloughConnected)
+    // Implement CAN bus state for the transport settings page
+    Q_PROPERTY(QString canStatusText READ canStatusText
+               NOTIFY canStatusTextChanged BINDABLE bindableCanStatusText)
 
     // PHASE 6.0.22.3: Module source tracking and frequency monitoring
     Q_PROPERTY(QString gpsSource READ gpsSource WRITE setGpsSource
@@ -114,6 +125,8 @@ public:
                NOTIFY steerSourceChanged BINDABLE bindableSteerSource)
     Q_PROPERTY(QString machineSource READ machineSource WRITE setMachineSource
                NOTIFY machineSourceChanged BINDABLE bindableMachineSource)
+    Q_PROPERTY(bool androidGnssActive READ androidGnssActive WRITE setAndroidGnssActive
+               NOTIFY androidGnssActiveChanged BINDABLE bindableAndroidGnssActive)
     Q_PROPERTY(double gpsFrequency READ gpsFrequency WRITE setGpsFrequency
                NOTIFY gpsFrequencyChanged BINDABLE bindableGpsFrequency)
     Q_PROPERTY(double imuFrequency READ imuFrequency WRITE setImuFrequency
@@ -234,6 +247,11 @@ public:
     static AgIOService* instance();
     static AgIOService *create (QQmlEngine *qmlEngine, QJSEngine *jsEngine);
 
+    // Android: stop the foreground QtAndroidService before the app quits.
+    // Keeps the process from surviving activity finish (which made the app
+    // relaunch with a splash instead of exiting). No-op on other platforms.
+    static void stopAndroidForegroundService();
+
     
     // ============================================================================
     // RECTANGLE PATTERN: Manual Method Declarations for all 54 Properties
@@ -327,6 +345,17 @@ public:
     void setRateControlConnected(bool rateControlConnected);
     QBindable<bool> bindableRateControlConnected();
 
+    bool yieldConnected() const;
+    void setYieldConnected(bool yieldConnected);
+    QBindable<bool> bindableYieldConnected();
+
+    QString canStatusText() const;
+    QBindable<QString> bindableCanStatusText();
+
+    bool ploughConnected() const;
+    void setPloughConnected(bool ploughConnected);
+    QBindable<bool> bindablePloughConnected();
+
     // PHASE 6.0.22.3: Module source and frequency properties
     QString gpsSource() const;
     void setGpsSource(const QString& gpsSource);
@@ -343,6 +372,13 @@ public:
     QString machineSource() const;
     void setMachineSource(const QString& machineSource);
     QBindable<QString> bindableMachineSource();
+
+    // Built-in Android GNSS (QtPositioning)
+    bool androidGnssActive() const;
+    void setAndroidGnssActive(bool active);
+    QBindable<bool> bindableAndroidGnssActive();
+    Q_INVOKABLE void startAndroidGnss();
+    Q_INVOKABLE void stopAndroidGnss();
 
     double gpsFrequency() const;
     void setGpsFrequency(double gpsFrequency);
@@ -366,39 +402,30 @@ public:
 
     // NMEA Sentence Properties
     QString gga() const;
-    void setGga(const QString& gga);
     QBindable<QString> bindableGga();
 
     QString vtg() const;
-    void setVtg(const QString& vtg);
     QBindable<QString> bindableVtg();
 
     QString rmc() const;
-    void setRmc(const QString& rmc);
     QBindable<QString> bindableRmc();
 
     QString panda() const;
-    void setPanda(const QString& panda);
     QBindable<QString> bindablePanda();
 
     QString paogi() const;
-    void setPaogi(const QString& paogi);
     QBindable<QString> bindablePaogi();
 
     QString hdt() const;
-    void setHdt(const QString& hdt);
     QBindable<QString> bindableHdt();
 
     QString avr() const;
-    void setAvr(const QString& avr);
     QBindable<QString> bindableAvr();
 
     QString hpd() const;
-    void setHpd(const QString& hpd);
     QBindable<QString> bindableHpd();
 
     QString sxt() const;
-    void setSxt(const QString& sxt);
     QBindable<QString> bindableSxt();
 
     QString unknownSentence() const;
@@ -465,8 +492,8 @@ public:
     // QML invokable methods
     Q_INVOKABLE void configureNTRIP();
     Q_INVOKABLE void startBluetoothDiscovery();
+    Q_INVOKABLE void stopBluetoothDiscovery();
     Q_INVOKABLE void connectBluetooth(const QString& deviceName);
-    Q_INVOKABLE void disconnectBluetooth();
     Q_INVOKABLE void startCommunication();
     Q_INVOKABLE void stopCommunication();
     // CDC Architecture: saveSettings() and loadSettings() removed
@@ -481,8 +508,6 @@ public:
     // UI Integration methods (Phase 6.0.21)
     Q_INVOKABLE void clearErrorDialog();
     Q_INVOKABLE void updateModuleStatus();
-    Q_INVOKABLE void updateGPSStatus();
-    Q_INVOKABLE void updateNTRIPStatus();
     Q_INVOKABLE void updateSerialStatus();
 
     // Additional QML methods for compatibility
@@ -492,7 +517,6 @@ public:
     // ❌ LEGACY REPLACED: setIPFromUrl → ntripUrlIP property
     Q_INVOKABLE void bt_search(const QString& deviceName);  // ✅ MODERNIZED: Renamed for clarity
     Q_INVOKABLE void bt_remove_device(const QString& deviceName);
-    Q_INVOKABLE void btnSendSubnet_clicked();
     
     // Phase 4.6: PGN transmission (replaces FormGPS SendPgnToLoop)
     Q_INVOKABLE void sendPgn(const QByteArray& pgnData);
@@ -521,51 +545,34 @@ public slots:
     Q_INVOKABLE void startUDP(const QString& address, int port);
     Q_INVOKABLE void stopUDP();
     Q_INVOKABLE void sendToTractor(const QByteArray& data);
-    Q_INVOKABLE void sendRawMessage(const QByteArray& data, const QString& address, int port);
+    Q_INVOKABLE void sendToYieldModule(const QByteArray& data);
 
     // Phase 6.0.24: Module discovery (Q_INVOKABLE for QML thread-safety)
     Q_INVOKABLE void startModuleDiscovery();
     Q_INVOKABLE void stopModuleDiscovery();
-    Q_INVOKABLE void scanSubnet(const QString& baseIP);
-    Q_INVOKABLE void pingModule(const QString& moduleIP);
     Q_INVOKABLE void wakeUpModules(const QString& broadcastIP = "192.168.1.255");
     Q_INVOKABLE void sendHelloMessage(const QString& moduleIP = "");
-    Q_INVOKABLE void sendScanRequest();
 
     // Phase 6.0.24: Multi-subnet discovery (Q_INVOKABLE for QML thread-safety)
-    Q_INVOKABLE void sendPgnToDiscoveredSubnet(const QByteArray& pgnData);
     Q_INVOKABLE void sendToAllInterfaces(const QByteArray& data, const QString& targetIP, int port);
 
     // Phase 6.0.24: Network interface discovery (Q_INVOKABLE for QML thread-safety)
     Q_INVOKABLE QVariantList getNetworkInterfaces();
-    Q_INVOKABLE QString getLocalSubnet();
     Q_INVOKABLE bool hasInterfaceOnSubnet(const QString& subnet);
     Q_INVOKABLE QString getDiscoveredModuleSubnet() const { return m_discoveredModuleSubnet; }
     Q_INVOKABLE QString getDiscoveredModuleIP() const { return m_discoveredModuleIP; }
     Q_INVOKABLE void testPortAccessibility(int port, const QString& description);
 
     // Phase 6.0.24: Advanced network configuration (Q_INVOKABLE for QML thread-safety)
-    Q_INVOKABLE void configureLocalAOGIP(const QString& localIP);
-    Q_INVOKABLE void enableNMEAToUDPRelay(bool enable);
-    Q_INVOKABLE void startModuleHeartbeatMonitoring();
-    Q_INVOKABLE void stopModuleHeartbeatMonitoring();
-    Q_INVOKABLE void updateModuleStatusSlot(const QString& moduleType, bool connected);
 
     // Phase 6.0.24: UDP traffic management (Q_INVOKABLE for QML thread-safety)
     Q_INVOKABLE void incrementUdpCounters(int bytesIn = 0, bool isOut = false);
     Q_INVOKABLE void resetUdpTrafficCounters();
-    Q_INVOKABLE void pauseAllUDPTraffic();
-    Q_INVOKABLE void resumeAllUDPTraffic();
-    Q_INVOKABLE bool isModuleConnected(const QString& moduleType) const;
-    Q_INVOKABLE quint32 getHelloCount(const QString& moduleType) const;
-    Q_INVOKABLE void resetTrafficCounters();
 
     // Serial port management for QML (Phase 6.1 - SerialMonitor functionality)
     // ✅ CORRECTED: Removed Q_INVOKABLE (slots are already QML-accessible)
-    bool openSerialPort(const QString& portType, const QString& portName, int baudRate);
-    // ✅ CDC COMPLIANT: Non-blocking async version
-    void openSerialPortAsync(const QString& portType, const QString& portName, int baudRate);
-    void closeSerialPort(const QString& portType);
+    bool connectPort(const QString& portType, const QString& portName, int baudRate);
+    void disconnectPort(const QString& portType);
     QStringList getAvailableSerialPorts();
     QStringList getAvailableSerialPortsForModule(const QString& moduleType);
     bool isSerialPortConnected(const QString& portType);
@@ -577,12 +584,8 @@ public slots:
 private slots:
     // Worker thread data reception (Qt::QueuedConnection for thread-safe processing)
     // Note: onGpsDataReceived/onImuDataReceived removed - Rectangle Pattern uses direct setters
-    void onGpsStatusChanged(bool connected, int quality, int satellites, double age);
     // Phase 6.0.21.7: onNmeaSentenceReceived() REMOVED - dead code, replaced by onDataReceived()
-
-    void onBluetoothStatusChanged(bool connected, const QString& device);
     void onNtripStatusChanged(int status, const QString& statusText);
-    void onUdpStatusChanged(bool connected);
 
     void onNtripDataReceived(const QByteArray& rtcmData);
 
@@ -599,7 +602,8 @@ private slots:
     void checkModuleHeartbeats();
     
     
-    // Serial Worker slots - Legacy 3 ports
+    // Serial Worker slots - Legacy 3 ports (now connected to DeviceManager)
+    void onSerialGPSDataReceived(const QString& nmea);
     void onSerialIMUDataReceived(const QByteArray& imuData);
     void onSerialAutosteerResponse(const QByteArray& response);
     void onSerialGPSConnected(bool connected);
@@ -607,57 +611,40 @@ private slots:
     void onSerialAutosteerConnected(bool connected);
     void onSerialError(const QString& portName, const QString& error);
 
-    // ✅ PHASE 5.2 - Extended Serial Worker slots for 5 new ports
+    // ✅ PHASE 5.2 - Extended Serial Worker slots for 5 new ports (now connected to DeviceManager)
     void onSerialGPS2Connected(bool connected);
     void onSerialMachineConnected(bool connected);
     void onSerialRadioConnected(bool connected);
     void onSerialRTCMConnected(bool connected);
     void onSerialToolConnected(bool connected);
-    void onSerialPortConnected(const QString& portType, bool connected);
 
-    // Extended data reception slots
+    // Built-in Android GNSS (QtPositioning mock location source)
+    void onAndroidGnssPosition(const PGNParser::ParsedData &data);
+
+    // Extended data reception slots (now connected to DeviceManager)
     void onSerialMachineDataReceived(const QByteArray& machineData);
     void onSerialRadioDataReceived(const QByteArray& radioData);
     void onSerialRTCMDataReceived(const QByteArray& rtcmData);
     void onSerialToolDataReceived(const QByteArray& toolData);
-    void onSerialPortDataReceived(const QString& portType, const QByteArray& data);
 
-    // ✅ CDC Compliance - Async operation result handlers (replaces BlockingQueuedConnection)
-    void onPortOpenResult(const QString& portType, bool success, const QString& errorMessage);
+    // Implement CAN bus
+    void onCanPgnReceived(const QByteArray& pgnPacket);
+    void updateCanBridge();
+
+    // ✅ CDC Compliance - Async operation result handlers (now connected to DeviceManager)
     void onPortCloseResult(const QString& portType, bool success);
-    void onConnectionStatusResult(const QString& portType, bool isConnected);
     void onPortNameResult(const QString& portType, const QString& portName);
     void onPortBaudRateResult(const QString& portType, int baudRate);
     void onAvailablePortsResult(const QStringList& ports);
 
-    // Port configuration slots
-    void configureGPS2Port(const QString& portName, int baudRate);
-    void configureMachinePort(const QString& portName, int baudRate);
-    void configureRadioPort(const QString& portName, int baudRate);
-    void configureRTCMPort(const QString& portName, int baudRate);
-    void configureToolPort(const QString& portName, int baudRate);
-    
     // Enhanced UDP Worker slots (Phase 4.5.4)
-    void onModuleDiscovered(const QString& moduleIP, const QString& moduleType);
-    void onModuleTimeout(const QString& moduleIP);
-    void onNetworkScanCompleted(const QStringList& discoveredModules);
-    void onPgnDataReceived(const QByteArray& pgnData);
 
     // Multi-subnet discovery slots
-    void onModuleSubnetDiscovered(const QString& moduleIP, const QString& currentSubnet);
     void onSubnetScanCompleted(const QString& activeSubnet);
 
     // Phase 6.0.21.7: onNmeaReceivedFromSerial() REMOVED - dead code, replaced by onDataReceived()
 
     // ✅ PHASE 5.3 - Extended UDP Worker slots for module monitoring
-    void onUDPModuleIMUStatusChanged(bool connected);
-    void onUDPModuleSteerStatusChanged(bool connected);
-    void onUDPModuleMachineStatusChanged(bool connected);
-    void onUDPModuleHistoryUpdated(const QString& moduleType, bool wasConnected);
-    void onUDPNMEARelayed(const QString& nmeaSentence);
-    void onUDPLocalAOGIPConfigured(const QString& localIP);
-    void onUDPModuleHeartbeatUpdate(const QString& moduleType, int intervalMs);
-    void onUDPNMEABroadcastSent(const QString& nmeaSentence, const QString& targetAddress);
 
     // ✅ PHASE 5.3 - Extended NTRIP Worker slots for RTCM routing
     void onNTRIPRouteRTCMToSerial(const QByteArray& rtcmData);
@@ -665,8 +652,6 @@ private slots:
     void onNTRIPRTCMPacketProcessed(int size, const QString& destination);
 
     // ✅ PHASE 5.3 - Extended GPS Worker slots for GPS2 support
-    void onGPS2DataReceived(double latitude, double longitude, double heading, double speed);
-    void onGPS2StatusChanged(bool connected, int quality, int satellites, double age);
 
     // ===== NMEA Sentence Properties Method Declarations =====
     QString ggaSentence() const;
@@ -705,6 +690,10 @@ private slots:
     void setSxtSentence(const QString& sxtSentence);
     QBindable<QString> bindableSxtSentence();
 
+public:
+    // Build & forward GGA from corrected position (after antenna offset + roll correction)
+    void updateGgaFromCorrectedPosition(double lat, double lon, double alt, int quality, int satellites);
+
     // ===== Missing Core Properties Method Declarations =====
     QVariantList bluetoothDevices() const;
     void setBluetoothDevices(const QVariantList& bluetoothDevices);
@@ -737,6 +726,9 @@ signals:
     void machineDataReady(const PGNParser::ParsedData& data);    // Machine
     void blockageDataReady(const PGNParser::ParsedData& data);    // Blockage data (PGN 244)
     void rateControlDataReady(const PGNParser::ParsedData& data);    // Blockage data (PGN 240)
+    void yieldDataReady(const PGNParser::ParsedData& data);    // Yield data (PGN 223)
+    void wheelSpeedDataReady(const PGNParser::ParsedData& data);   // Wheel speed (PGN 243)
+    void ploughDataReady(const PGNParser::ParsedData& data);   // Plough data (PGN 220)
 
     // Rectangle Pattern NOTIFY signals for STATUS properties only
     // GPS/IMU data properties removed - moved to FormGPS
@@ -764,6 +756,9 @@ signals:
     void machineConnectedChanged();
     void blockageConnectedChanged();
     void rateControlConnectedChanged();
+    void yieldConnectedChanged();
+    void ploughConnectedChanged();
+    void canStatusTextChanged();
 
     // PHASE 6.0.22.3: Module source and frequency signals (8 properties)
     void gpsSourceChanged();
@@ -774,6 +769,7 @@ signals:
     void imuFrequencyChanged();
     void steerFrequencyChanged();
     void machineFrequencyChanged();
+    void androidGnssActiveChanged();
 
     // PHASE 6.0.22.12: Dynamic protocol list change signal
     void activeProtocolsChanged();
@@ -784,10 +780,6 @@ signals:
     // satellitesChanged(); - already declared above
     // gpsQualityChanged(); - already declared above
     // headingChanged(); - already declared above
-    void dualHeadingChanged();
-    void gpsHzChanged();
-    void nowHzChanged();
-    void yawrateChanged();
 
     // NMEA sentence strings (9 properties)
     void ggaSentenceChanged();
@@ -821,55 +813,32 @@ signals:
     void ntripUrlIPChanged();
 
     // ✅ CDC COMPLIANT: Async serial port operation results
-    void serialPortOpened(const QString& portType, bool success, const QString& errorMessage);
-    void serialPortClosed(const QString& portType, bool success);
     void serialPortListChanged();
     void availablePortsChanged(const QStringList& ports);
-    void portNameChanged(const QString& portType, const QString& portName);
-    void portBaudRateChanged(const QString& portType, int baudRate);
 
     // Additional status change signals for QML compatibility
-    void imuStatusChanged();
-    void steerStatusChanged();
-    void machineStatusChanged();
-    void blockageStatusChanged();
-    void rateControlStatusChanged();
 
     // Phase 6.0.24: UDP communication signals
     void udpStatusChanged(bool connected);
     void errorOccurred(const QString& error);
 
     // Phase 6.0.24: Module discovery signals
-    void moduleDiscovered(const QString& moduleIP, const QString& moduleType);
     void moduleTimeout(const QString& moduleIP);
     void networkScanCompleted(const QStringList& discoveredModules);
-    void pgnDataReceived(const QByteArray& pgnData);
 
     // Phase 6.0.24: Multi-subnet discovery signals
-    void moduleSubnetDiscovered(const QString& moduleIP, const QString& currentSubnet);
     void subnetScanCompleted(const QString& activeSubnet);
 
     // Phase 6.0.24: Module status real-time signals
     void moduleIMUStatusChanged(bool connected);
     void moduleSteerStatusChanged(bool connected);
     void moduleMachineStatusChanged(bool connected);
-    void moduleHistoryUpdated(const QString& moduleType, bool wasConnected);
 
     // Phase 6.0.24: Advanced network signals
-    void localAOGIPConfigured(const QString& localIP);
-    void subnetMismatchDetected(const QString& pcSubnet, const QString& moduleSubnet, const QString& moduleIP);
-    void moduleDiscoveryChanged();
 
     // ✅ CDC Compliance - Connection status signals for async operations
-    void gpsConnectionChanged(bool connected);
-    void imuConnectionChanged(bool connected);
-    void steerConnectionChanged(bool connected);
-    void machineConnectionChanged(bool connected);
-    void blockageConnectionChanged(bool connected);
-    void rateControlConnectionChanged(bool connected);
 
     // Phase 5.1 - Module Status Real-Time signals
-    void moduleStatusChanged();  // For 6 module status properties (setMod_*, setPort_was*)
 
     // Phase 6.1 - SerialMonitor data streams for QML
     void gpsDataReceived(const QString& data);
@@ -877,7 +846,6 @@ signals:
     void autosteerDataReceived(const QString& data);
     void machineDataReceived(const QString& data);
     void blockageDataReceived(const QString& data);
-    void rateControlDataReceived(const QString& data);
 
     // Serial port validation signals
     void portAlreadyInUse(const QString& portName, const QString& ownerModule);
@@ -885,7 +853,6 @@ signals:
     void moduleTypeDetected(const QString& portName, const QString& detectedModuleType, const QString& dataPattern);
 
     // Enhanced UI Integration signals (Phase 4.5.4)
-    void statusChanged();
     void statusMessageChanged(const QString& message);
 
     // ✅ Phase 6.0.21.3: Initialization guard signal
@@ -893,7 +860,6 @@ signals:
 
     
     // Commands to workers (Qt::QueuedConnection)
-    void requestStartGPS(const QString& serialPort, int baudRate);
     void requestStopGPS();
     void requestStartNTRIP(const QString& url, const QString& user, 
                           const QString& password, const QString& mount, int port);
@@ -901,14 +867,8 @@ signals:
     void requestStartUDP(const QString& address, int port);
     void requestStopUDP();
     void requestBluetoothScan();
-    
-    // Serial Worker commands
-    void requestSerialWorkerStart();
-    void requestSerialWorkerStop();
 
     // ===== Missing NOTIFY signals for added properties =====
-    void vehicleXChanged();
-    void vehicleYChanged();
     void bluetoothDevicesChanged();
     void serialDataChanged();
     void serialPortChanged();
@@ -934,7 +894,6 @@ private:
     void handleModuleRestart();
 
     // ✅ CDC COMPLIANT: Main thread coordination for periodic operations
-    void startPeriodicModuleScanning();
 
     // Module detection helper methods
     bool performQuickModuleDetection(const QString& portName, const QString& expectedModuleType, int baudRate);
@@ -947,6 +906,9 @@ private:
     // Phase 6.0.21: GPS/IMU data members removed - moved to FormGPS
 
     // Status data - Qt 6.8 Rectangle Pattern
+    // Last reported serial error per port, to avoid re-logging identical
+    // errors on every retry/open attempt (was doubled per startup).
+    QMap<QString, QString> m_lastSerialError;
     Q_OBJECT_BINDABLE_PROPERTY(AgIOService, bool, m_gpsConnected, &AgIOService::gpsConnectedChanged)
     Q_OBJECT_BINDABLE_PROPERTY(AgIOService, bool, m_gpsPortConnected, &AgIOService::gpsPortConnectedChanged)
     Q_OBJECT_BINDABLE_PROPERTY(AgIOService, bool, m_bluetoothConnected, &AgIOService::bluetoothConnectedChanged)
@@ -968,6 +930,9 @@ private:
     Q_OBJECT_BINDABLE_PROPERTY(AgIOService, bool, m_machineConnected, &AgIOService::machineConnectedChanged)
     Q_OBJECT_BINDABLE_PROPERTY(AgIOService, bool, m_blockageConnected, &AgIOService::blockageConnectedChanged)
     Q_OBJECT_BINDABLE_PROPERTY(AgIOService, bool, m_rateControlConnected, &AgIOService::rateControlConnectedChanged)
+    Q_OBJECT_BINDABLE_PROPERTY(AgIOService, bool, m_yieldConnected, &AgIOService::yieldConnectedChanged)
+    Q_OBJECT_BINDABLE_PROPERTY(AgIOService, bool, m_ploughConnected, &AgIOService::ploughConnectedChanged)
+    Q_OBJECT_BINDABLE_PROPERTY(AgIOService, QString, m_canStatusText, &AgIOService::canStatusTextChanged)
 
     // PHASE 6.0.22.3: Module source and frequency tracking
     Q_OBJECT_BINDABLE_PROPERTY(AgIOService, QString, m_gpsSource, &AgIOService::gpsSourceChanged)
@@ -978,6 +943,10 @@ private:
     Q_OBJECT_BINDABLE_PROPERTY(AgIOService, double, m_imuFrequency, &AgIOService::imuFrequencyChanged)
     Q_OBJECT_BINDABLE_PROPERTY(AgIOService, double, m_steerFrequency, &AgIOService::steerFrequencyChanged)
     Q_OBJECT_BINDABLE_PROPERTY(AgIOService, double, m_machineFrequency, &AgIOService::machineFrequencyChanged)
+
+    // Built-in Android GNSS (QtPositioning)
+    Q_OBJECT_BINDABLE_PROPERTY(AgIOService, bool, m_androidGnssActive, &AgIOService::androidGnssActiveChanged)
+    AndroidGnssSource *m_androidGnssSource = nullptr;
 
     // NTRIP status (Qt 6.8 QProperty m_ntripStatus, m_rawTripCount already declared above)
     bool m_ntripEnabled;
@@ -1043,14 +1012,16 @@ private:
     // Worker threads
     // Phase 6.0.21: m_gpsThread removed (GPSWorker deleted - useless thread)
     // Phase 6.0.24: m_udpThread removed (event-driven socket in main thread)
+    // Phase DeviceInterface: DeviceManager handles serial in main thread
     QThread* m_ntripThread;
-    QThread* m_serialThread;
 
     // Workers
     // Phase 6.0.21: m_gpsWorker removed (deleted - useless thread with no I/O)
     // Phase 6.0.24: m_udpWorker removed (event-driven socket in main thread)
+    // Phase DeviceInterface: SerialWorker replaced with DeviceManager
     NTRIPWorker* m_ntripWorker;
-    SerialWorker* m_serialWorker;
+    DeviceManager* m_deviceManager;
+    CanBridge* m_canBridge = nullptr;  // implement CAN bus (Linux SocketCAN)
 
     // Phase 6.0.24: Event-driven UDP socket in main thread
     QUdpSocket* m_udpSocket;
@@ -1068,6 +1039,8 @@ private:
     // Phase 6.0.24: UDP connection state
     QHostAddress m_tractorAddress;
     int m_tractorPort;       // Port 8888: Module communication (PGN, autosteer, IMU)
+    QHostAddress m_yieldModuleAddress;
+    quint16 m_yieldModulePort;
     int m_rtcmPort;          // Port 2233: NTRIP/RTCM corrections (AgOpenGPS standard)
     int m_listenPort;
     bool m_isRunning;
@@ -1130,6 +1103,9 @@ private:
     quint32 m_localCntrRateControl;
     quint32 m_localCntrSteer;
     quint32 m_localCntrIMU;
+    quint32 m_localCntrYield;
+    quint32 m_localCntrPlough;
+    quint32 m_localCntrGPS;
     quint32 m_localCntrUDPOut;
     quint32 m_localCntrUDPIn;
     quint32 m_localCntrUDPInBytes;
@@ -1160,13 +1136,34 @@ private:
     bool m_pendingModuleUpdates;        // Flag for batching updates
     QTimer* m_modulePingTimer;          // Sends PGN 200 hello every second (ModSim compatibility)
 
+    // Transport used by the AutoSteer module (detected from hello source).
+    // PGNs are routed to the transport where the module announced itself.
+    enum class AutosteerTransport { Unknown, Serial, UDP };
+    AutosteerTransport m_autosteerTransport = AutosteerTransport::Unknown;
+    bool isAutoSteerPgn(const QByteArray& pgnData) const;
+
+    // Blockage / RateControl / Yield / Machine(239) each go through the transport
+    // selected in settings: "UDP", "Serial" or "CAN" (transport_* settings).
+    // Returns the transport for a module PGN (empty if the PGN is not a module
+    // one) and the DeviceManager port used when it is "Serial".
+    QString moduleTransportForPgn(quint8 pgn, QString* serialDevice = nullptr) const;
+    bool isCanTransportUsed() const;
+    // Sends a module PGN through its selected transport. Returns false when the
+    // caller should use the regular UDP path.
+    bool routeModulePgn(const QByteArray& pgnData);
+    // Incoming module PGN from Serial or CAN: parse, track heartbeat, dispatch
+    void processModuleFrame(const QByteArray& frame, const QString& transport, const QString& sourceID);
+    // Heartbeat + signals for module data PGNs (244, 240, 223, 243, 220), all transports
+    void dispatchModulePgn(const PGNParser::ParsedData& data);
+    void updateCanStatusText();
+
     // PHASE 6.0.22.12: Protocol status tracking (protocol-centric)
     void updateModuleStatus(const QString& protocolId, const QString& transport,
                            const QString& sourceID, qint64 timestampMs);
     void applyPendingModuleUpdates();   // Apply batched updates to QML properties
     void sendModuleHello();             // Sends PGN 200 hello to modules (ModSim compatibility)
-    QString detectModuleType(const PGNParser::ParsedData& data);  // PHASE 6.0.22.12: No longer used, kept for compatibility
     bool shouldAcceptData(const QString& protocolId, const QString& transport);
+    void feedSatelliteModel(const QByteArray& nmea, const QString& transport, const QString& sourceID);
 
     // Setup methods
     void setupWorkerThreads();
@@ -1175,27 +1172,16 @@ private:
     void initializeUdpSocket();  // Phase 6.0.24: Event-driven UDP initialization
 
     // Phase 6.0.24: UDP utility methods
-    void sendModuleData(const QByteArray& moduleData);
     QByteArray buildHeartbeatPacket() const;
     bool bindSocket();
     void cleanupConnection();
-    void updateReceiveRate();
     void updateSendRate();
     void resetStatistics();
-    void processModuleResponse(const QByteArray& data);
-    void handlePGNProtocol(const QByteArray& data);
-    void validateModuleConnection();
-    void manageModuleTimeouts();
     QString getSubnetFromIP(const QString& ip);
     void updateSubnetList();
     void initializeModuleStatus();
-    void processModuleHeartbeat(const QByteArray& data);
     void updateModuleConnectionStatus(const QString& moduleType, bool connected);
-    void recordModuleHistory(const QString& moduleType, bool connected);
     void processHelloMessage(const QByteArray& data);
-    void checkSubnetMismatch(const QString& moduleSubnet, const QString& moduleIP);
-    QString getCurrentPCSubnet();
-    void emitTrafficChangedThrottled(bool force = false);
 
     // Utility methods
     // Phase 6.0.21: updateVehiclePosition() removed - GPS/position data now in FormGPS

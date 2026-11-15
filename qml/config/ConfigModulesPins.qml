@@ -299,6 +299,9 @@ Rectangle{
             anchors.rightMargin: 5
             text: qsTr("Send + Save")
         }
-        onClicked: save_settings()
+        onClicked: {
+            save_settings()
+            ModuleComm.modulesSend236()
+        }
     }
 }

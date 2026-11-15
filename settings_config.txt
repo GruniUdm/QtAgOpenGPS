@@ -403,3 +403,8 @@ serverImport_serverUrl|serverImport/serverUrl|""|QString|
 serverImport_password|serverImport/password|""|QString|
 serverImport_autoLogin|serverImport/autoLogin|false|bool|
 
+can_interface|can/interface|"can1"|QString|
+transport_blockage|transport/blockage|"UDP"|QString|
+transport_rateControl|transport/rateControl|"UDP"|QString|
+transport_yield|transport/yield|"UDP"|QString|
+transport_machine|transport/machine|"UDP"|QString|

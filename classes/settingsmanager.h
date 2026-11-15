@@ -479,6 +479,11 @@ signals:
     void serverImport_serverUrlChanged();
     void serverImport_passwordChanged();
     void serverImport_autoLoginChanged();
+    void can_interfaceChanged();
+    void transport_blockageChanged();
+    void transport_rateControlChanged();
+    void transport_yieldChanged();
+    void transport_machineChanged();
     void menuGroupChanged();
     void featureGroupChanged();
     void abGroupChanged();

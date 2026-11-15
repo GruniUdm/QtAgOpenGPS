@@ -28,6 +28,14 @@ void CTraffic::setHelloFromIMU(quint32 value) {
     m_helloFromIMU = value;
 }
 
+void CTraffic::setHelloFromYield(quint32 value) {
+    m_helloFromYield = value;
+}
+
+void CTraffic::setHelloFromGPS(quint32 value) {
+    m_helloFromGPS = value;
+}
+
 void CTraffic::setCntrUDPOut(quint32 value) {
     m_cntrUDPOut = value;
 }
@@ -78,6 +86,14 @@ quint32 CTraffic::helloFromIMU() const {
     return m_helloFromIMU;
 }
 
+quint32 CTraffic::helloFromYield() const {
+    return m_helloFromYield;
+}
+
+quint32 CTraffic::helloFromGPS() const {
+    return m_helloFromGPS;
+}
+
 quint32 CTraffic::cntrUDPOut() const {
     return m_cntrUDPOut;
 }
@@ -126,6 +142,14 @@ QBindable<quint32> CTraffic::bindableHelloFromAutoSteer() {
 
 QBindable<quint32> CTraffic::bindableHelloFromIMU() {
     return QBindable<quint32>(&m_helloFromIMU);
+}
+
+QBindable<quint32> CTraffic::bindableHelloFromYield() {
+    return QBindable<quint32>(&m_helloFromYield);
+}
+
+QBindable<quint32> CTraffic::bindableHelloFromGPS() {
+    return QBindable<quint32>(&m_helloFromGPS);
 }
 
 QBindable<quint32> CTraffic::bindableCntrUDPOut() {

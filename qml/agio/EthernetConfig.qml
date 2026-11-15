@@ -89,6 +89,17 @@ Dialog {
                 TabButton {
                     text: qsTr("Active Protocols")
                 }
+                // Module transport (UDP / Serial / CAN) - not on Android, where the
+                // Java service owns the CAN bus and modules always talk UDP to the app
+                TabButton {
+                    id: transportTab
+                    text: qsTr("Transport")
+                }
+
+                Component.onCompleted: {
+                    if (Qt.platform.os === "android")
+                        removeItem(transportTab)
+                }
             }
 
             StackLayout {
@@ -150,7 +161,7 @@ Dialog {
                                         Layout.fillWidth: true
                                         spacing: 5 * theme.scaleWidth
 
-                                        TextField {
+                                        Comp.KeyboardTextField{
                                             id: spIP1
                                             Layout.fillWidth: true
                                             Layout.minimumWidth: 40 * theme.scaleWidth
@@ -164,7 +175,7 @@ Dialog {
                                             text: "."
                                             font.pixelSize: 11 * theme.scaleWidth
                                         }
-                                        TextField {
+                                        Comp.KeyboardTextField{
                                             id: spIP2
                                             Layout.fillWidth: true
                                             Layout.minimumWidth: 40 * theme.scaleWidth
@@ -178,7 +189,7 @@ Dialog {
                                             text: "."
                                             font.pixelSize: 11 * theme.scaleWidth
                                         }
-                                        TextField {
+                                        Comp.KeyboardTextField{
                                             id: spIP3
                                             Layout.fillWidth: true
                                             Layout.minimumWidth: 40 * theme.scaleWidth
@@ -208,7 +219,7 @@ Dialog {
                                                 // Direct call to AgIOService (replaces old SettingsManager.btnSendSubnet_clicked)
                                                 AgIOService.configureSubnet()
 
-                                                timedMessage.addMessage(2000, "IP Address Change", ("IP address changed to " +
+                                                timedMessage.addMessage(2000, qsTr("IP Address Change"), (qsTr("IP address changed to ") +
                                                                                                     SettingsManager.ethernet_ipOne + "." + SettingsManager.ethernet_ipTwo + "." + SettingsManager.ethernet_ipThree + "!"))
                                             }
                                         }
@@ -405,42 +416,104 @@ Dialog {
                             title: "Module Status"
                             Layout.fillWidth: true
 
-                            GridLayout {
-                                columns: 2
-                                columnSpacing: 10 * theme.scaleWidth
-                                rowSpacing: 5 * theme.scaleHeight
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 30 * theme.scaleWidth
 
-                                Text { color: "black"; text: "Machine:" }
-                                Text {
-                                    property bool moduleOnline: (AgIOService.ready && AgIOService.traffic) ?
-                                                                    (AgIOService.traffic.helloFromMachine < 3) : false
-                                    text: (AgIOService.ready && AgIOService.traffic) ?
-                                              (moduleOnline ? "✅ Online" : "❌ Offline (" + AgIOService.traffic.helloFromMachine + ")") :
-                                              "⏳ Waiting..."
-                                    color: (AgIOService.ready && AgIOService.traffic) ? (moduleOnline ? "green" : "red") : "gray"
-                                    font.pixelSize: 15
+                                GridLayout {
+                                    columns: 2
+                                    columnSpacing: 10 * theme.scaleWidth
+                                    rowSpacing: 5 * theme.scaleHeight
+
+                                    Text { color: "black"; text: "Machine:" }
+                                    Text {
+                                        property bool moduleOnline: (AgIOService.ready && AgIOService.traffic) ?
+                                                                        (AgIOService.traffic.helloFromMachine < 3) : false
+                                        text: (AgIOService.ready && AgIOService.traffic) ?
+                                                  (moduleOnline ? "✅ Online" : "❌ Offline (" + AgIOService.traffic.helloFromMachine + ")") :
+                                                  "⏳ Waiting..."
+                                        color: (AgIOService.ready && AgIOService.traffic) ? (moduleOnline ? "green" : "red") : "gray"
+                                        font.pixelSize: 15
+                                    }
+
+                                    Text { color: "black"; text: "AutoSteer:" }
+                                    Text {
+                                        property bool moduleOnline: (AgIOService.ready && AgIOService.traffic) ?
+                                                                        (AgIOService.traffic.helloFromAutoSteer < 3) : false
+                                        text: (AgIOService.ready && AgIOService.traffic) ?
+                                                  (moduleOnline ? "✅ Online" : "❌ Offline (" + AgIOService.traffic.helloFromAutoSteer + ")") :
+                                                  "⏳ Waiting..."
+                                        color: (AgIOService.ready && AgIOService.traffic) ? (moduleOnline ? "green" : "red") : "gray"
+                                        font.pixelSize: 15
+                                    }
+
+                                    Text { color: "black"; text: "IMU:" }
+                                    Text {
+                                        property bool moduleOnline: (AgIOService.ready && AgIOService.traffic) ?
+                                                                        (AgIOService.traffic.helloFromIMU < 3) : false
+                                        text: (AgIOService.ready && AgIOService.traffic) ?
+                                                  (moduleOnline ? "✅ Online" : "❌ Offline (" + AgIOService.traffic.helloFromIMU + ")") :
+                                                  "⏳ Waiting..."
+                                        color: (AgIOService.ready && AgIOService.traffic) ? (moduleOnline ? "green" : "red") : "gray"
+                                        font.pixelSize: 15
+                                    }
+
+                                    Text { color: "black"; text: "GNSS:" }
+                                    Text {
+                                        property bool moduleOnline: (AgIOService.ready && AgIOService.traffic) ?
+                                                                        (AgIOService.traffic.helloFromGPS < 10) : false
+                                        text: (AgIOService.ready && AgIOService.traffic) ?
+                                                  (moduleOnline ? "✅ Online" : "❌ Offline (" + AgIOService.traffic.helloFromGPS + ")") :
+                                                  "⏳ Waiting..."
+                                        color: (AgIOService.ready && AgIOService.traffic) ? (moduleOnline ? "green" : "red") : "gray"
+                                        font.pixelSize: 15
+                                    }
                                 }
 
-                                Text { color: "black"; text: "AutoSteer:" }
-                                Text {
-                                    property bool moduleOnline: (AgIOService.ready && AgIOService.traffic) ?
-                                                                    (AgIOService.traffic.helloFromAutoSteer < 3) : false
-                                    text: (AgIOService.ready && AgIOService.traffic) ?
-                                              (moduleOnline ? "✅ Online" : "❌ Offline (" + AgIOService.traffic.helloFromAutoSteer + ")") :
-                                              "⏳ Waiting..."
-                                    color: (AgIOService.ready && AgIOService.traffic) ? (moduleOnline ? "green" : "red") : "gray"
-                                    font.pixelSize: 15
-                                }
+                                GridLayout {
+                                    columns: 2
+                                    columnSpacing: 10 * theme.scaleWidth
+                                    rowSpacing: 5 * theme.scaleHeight
 
-                                Text { color: "black"; text: "IMU:" }
-                                Text {
-                                    property bool moduleOnline: (AgIOService.ready && AgIOService.traffic) ?
-                                                                    (AgIOService.traffic.helloFromIMU < 3) : false
-                                    text: (AgIOService.ready && AgIOService.traffic) ?
-                                              (moduleOnline ? "✅ Online" : "❌ Offline (" + AgIOService.traffic.helloFromIMU + ")") :
-                                              "⏳ Waiting..."
-                                    color: (AgIOService.ready && AgIOService.traffic) ? (moduleOnline ? "green" : "red") : "gray"
-                                    font.pixelSize: 15
+                                    Text { color: "black"; text: "RateControl:" }
+                                    Text {
+                                        property bool moduleOnline: (AgIOService.ready && AgIOService.traffic) ?
+                                                                        (AgIOService.traffic.helloFromRateControl < 10) : false
+                                        text: (AgIOService.ready && AgIOService.traffic) ?
+                                                  (moduleOnline ? "✅ Online" : "❌ Offline (" + AgIOService.traffic.helloFromRateControl + ")") :
+                                                  "⏳ Waiting..."
+                                        color: (AgIOService.ready && AgIOService.traffic) ? (moduleOnline ? "green" : "red") : "gray"
+                                        font.pixelSize: 15
+                                    }
+
+                                    Text { color: "black"; text: "Yield:" }
+                                    Text {
+                                        property bool moduleOnline: (AgIOService.ready && AgIOService.traffic) ?
+                                                                        (AgIOService.traffic.helloFromYield < 10) : false
+                                        text: (AgIOService.ready && AgIOService.traffic) ?
+                                                  (moduleOnline ? "✅ Online" : "❌ Offline (" + AgIOService.traffic.helloFromYield + ")") :
+                                                  "⏳ Waiting..."
+                                        color: (AgIOService.ready && AgIOService.traffic) ? (moduleOnline ? "green" : "red") : "gray"
+                                        font.pixelSize: 15
+                                    }
+
+                                    Text { color: "black"; text: "Plough:" }
+                                    Text {
+                                        text: AgIOService.ploughConnected ? "✅ Online" : "❌ Offline"
+                                        color: AgIOService.ploughConnected ? "green" : "red"
+                                        font.pixelSize: 15
+                                    }
+
+                                    Text { color: "black"; text: "Blockage:" }
+                                    Text {
+                                        property bool moduleOnline: (AgIOService.ready && AgIOService.traffic) ?
+                                                                        (AgIOService.traffic.helloFromBlockage < 10) : false
+                                        text: (AgIOService.ready && AgIOService.traffic) ?
+                                                  (moduleOnline ? "✅ Online" : "❌ Offline (" + AgIOService.traffic.helloFromBlockage + ")") :
+                                                  "⏳ Waiting..."
+                                        color: (AgIOService.ready && AgIOService.traffic) ? (moduleOnline ? "green" : "red") : "gray"
+                                        font.pixelSize: 15
+                                    }
                                 }
                             }
                         }
@@ -594,6 +667,12 @@ Dialog {
                             }
                         }
                     }
+                }
+
+                // Module transport tab: UDP / Serial / CAN per module (not on Android)
+                Loader {
+                    active: Qt.platform.os !== "android"
+                    sourceComponent: ModuleTransport {}
                 }
             }
         }

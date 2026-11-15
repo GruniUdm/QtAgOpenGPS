@@ -32,6 +32,8 @@ class CTraffic : public QObject {
     Q_PROPERTY(quint32 helloFromRateControl READ helloFromRateControl WRITE setHelloFromRateControl NOTIFY helloFromRateControlChanged BINDABLE bindableHelloFromRateControl)
     Q_PROPERTY(quint32 helloFromAutoSteer READ helloFromAutoSteer WRITE setHelloFromAutoSteer NOTIFY helloFromAutoSteerChanged BINDABLE bindableHelloFromAutoSteer)
     Q_PROPERTY(quint32 helloFromIMU READ helloFromIMU WRITE setHelloFromIMU NOTIFY helloFromIMUChanged BINDABLE bindableHelloFromIMU)
+    Q_PROPERTY(quint32 helloFromYield READ helloFromYield WRITE setHelloFromYield NOTIFY helloFromYieldChanged BINDABLE bindableHelloFromYield)
+    Q_PROPERTY(quint32 helloFromGPS READ helloFromGPS WRITE setHelloFromGPS NOTIFY helloFromGPSChanged BINDABLE bindableHelloFromGPS)
     Q_PROPERTY(quint32 cntrUDPOut READ cntrUDPOut WRITE setCntrUDPOut NOTIFY cntrUDPOutChanged BINDABLE bindableCntrUDPOut)
     Q_PROPERTY(quint32 cntrUDPIn READ cntrUDPIn WRITE setCntrUDPIn NOTIFY cntrUDPInChanged BINDABLE bindableCntrUDPIn)
     Q_PROPERTY(quint32 cntrUDPInBytes READ cntrUDPInBytes WRITE setCntrUDPInBytes NOTIFY cntrUDPInBytesChanged BINDABLE bindableCntrUDPInBytes)
@@ -50,6 +52,8 @@ public:
         , m_helloFromRateControl(99)
         , m_helloFromAutoSteer(99)
         , m_helloFromIMU(99)
+        , m_helloFromYield(99)
+        , m_helloFromGPS(99)
         , m_cntrUDPOut(0)
         , m_cntrUDPIn(0)
         , m_cntrUDPInBytes(0)
@@ -67,6 +71,8 @@ public:
     quint32 helloFromRateControl() const;
     quint32 helloFromAutoSteer() const;
     quint32 helloFromIMU() const;
+    quint32 helloFromYield() const;
+    quint32 helloFromGPS() const;
     quint32 cntrUDPOut() const;
     quint32 cntrUDPIn() const;
     quint32 cntrUDPInBytes() const;
@@ -81,6 +87,8 @@ public:
     void setHelloFromRateControl(quint32 value);
     void setHelloFromAutoSteer(quint32 value);
     void setHelloFromIMU(quint32 value);
+    void setHelloFromYield(quint32 value);
+    void setHelloFromGPS(quint32 value);
     void setCntrUDPOut(quint32 value);
     void setCntrUDPIn(quint32 value);
     void setCntrUDPInBytes(quint32 value);
@@ -95,6 +103,8 @@ public:
     QBindable<quint32> bindableHelloFromRateControl();
     QBindable<quint32> bindableHelloFromAutoSteer();
     QBindable<quint32> bindableHelloFromIMU();
+    QBindable<quint32> bindableHelloFromYield();
+    QBindable<quint32> bindableHelloFromGPS();
     QBindable<quint32> bindableCntrUDPOut();
     QBindable<quint32> bindableCntrUDPIn();
     QBindable<quint32> bindableCntrUDPInBytes();
@@ -110,6 +120,8 @@ signals:
     void helloFromRateControlChanged();
     void helloFromAutoSteerChanged();
     void helloFromIMUChanged();
+    void helloFromYieldChanged();
+    void helloFromGPSChanged();
     void cntrUDPOutChanged();
     void cntrUDPInChanged();
     void cntrUDPInBytesChanged();
@@ -125,6 +137,8 @@ private:
     Q_OBJECT_BINDABLE_PROPERTY(CTraffic, quint32, m_helloFromRateControl, &CTraffic::helloFromRateControlChanged)
     Q_OBJECT_BINDABLE_PROPERTY(CTraffic, quint32, m_helloFromAutoSteer, &CTraffic::helloFromAutoSteerChanged)
     Q_OBJECT_BINDABLE_PROPERTY(CTraffic, quint32, m_helloFromIMU, &CTraffic::helloFromIMUChanged)
+    Q_OBJECT_BINDABLE_PROPERTY(CTraffic, quint32, m_helloFromYield, &CTraffic::helloFromYieldChanged)
+    Q_OBJECT_BINDABLE_PROPERTY(CTraffic, quint32, m_helloFromGPS, &CTraffic::helloFromGPSChanged)
     Q_OBJECT_BINDABLE_PROPERTY(CTraffic, quint32, m_cntrUDPOut, &CTraffic::cntrUDPOutChanged)
     Q_OBJECT_BINDABLE_PROPERTY(CTraffic, quint32, m_cntrUDPIn, &CTraffic::cntrUDPInChanged)
     Q_OBJECT_BINDABLE_PROPERTY(CTraffic, quint32, m_cntrUDPInBytes, &CTraffic::cntrUDPInBytesChanged)

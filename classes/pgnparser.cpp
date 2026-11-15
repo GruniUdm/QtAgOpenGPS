@@ -85,12 +85,7 @@ PGNParser::ParsedData PGNParser::parseMultiNMEA(const QString& buffer) {
         }
     }
     
-    // Track GSV message progress across multiple sentences
-    int runningTotalMessages = 0;
-    int runningCurrentMessage = 0;
-    int runningTotalSatellites = 0;
-    QList<SatelliteInfo> runningSatellitesData;
-    QList<int> runningSatellitesInUse;
+    QString satelliteOnlyType;
     bool firstValidSentence = true;
     
     for (const QString& sentence : sentences) {
@@ -100,7 +95,14 @@ PGNParser::ParsedData PGNParser::parseMultiNMEA(const QString& buffer) {
         ParsedData parsed = parseNMEA(trimmedSentence);
         
         if (!parsed.isValid) continue;
-        
+
+        // GSV/GSA are consumed by SatelliteModel separately (see AgIOService::feedSatelliteModel),
+        // they must not become the primary sentence of a mixed buffer
+        if (parsed.sentenceType == "GSV" || parsed.sentenceType == "GSA") {
+            if (satelliteOnlyType.isEmpty()) satelliteOnlyType = parsed.sentenceType;
+            continue;
+        }
+
         // Merge data from this sentence
         if (firstValidSentence) {
             // Copy primary fields from first valid sentence
@@ -148,32 +150,14 @@ PGNParser::ParsedData PGNParser::parseMultiNMEA(const QString& buffer) {
                 result.yawRate = parsed.yawRate;
             }
         }
-        
-        // Accumulate GSV data (may span multiple messages)
-        if (parsed.sentenceType == "GSV") {
-            runningTotalMessages = parsed.gsvTotalMessages;
-            runningCurrentMessage = parsed.gsvCurrentMessage;
-            runningTotalSatellites = parsed.gsvTotalSatellites;
-            runningSatellitesData.append(parsed.satellitesData);
-        }
-
-        // Accumulate GSA data (satellites in use)
-        if (parsed.sentenceType == "GSA") {
-            for (int prn : parsed.satellitesInUse) {
-                if (!runningSatellitesInUse.contains(prn)) {
-                    runningSatellitesInUse.append(prn);
-                }
-            }
-        }
     }
-    
-    // Copy accumulated satellite data
-    result.satellitesData = runningSatellitesData;
-    result.satellitesInUse = runningSatellitesInUse;
-    result.gsvTotalMessages = runningTotalMessages;
-    result.gsvCurrentMessage = runningCurrentMessage;
-    result.gsvTotalSatellites = runningTotalSatellites;
-    
+
+    if (firstValidSentence) {
+        // Buffer contained only GSV/GSA
+        if (satelliteOnlyType.isEmpty()) return result;
+        result.sentenceType = satelliteOnlyType;
+    }
+
     result.isValid = true;
     return result;
 }
@@ -207,10 +191,10 @@ PGNParser::ParsedData PGNParser::parseNMEA(const QString& sentence) {
     else if (type == "PAOGI") {
         return parsePAOGI(sentence);  // PHASE 6.0.22.12: AgOpenGPS dual antenna + IMU
     }
-    else if (type == "GSA" || type == "GPGSA" || type == "GNGSA" || type == "GBGSA" || type == "GLGSA") {
-        return parseGSA(sentence);
+    else if (type.length() == 5 && type.endsWith("GSA")) {
+        return parseGSA(sentence);  // Any talker: GP, GL, GA, GB, BD, GQ, GN
     }
-    else if (type == "GSV" || type == "GPGSV" || type == "GNGSV" || type == "GBGSV" || type == "GLGSV" || type == "GAGSV") {
+    else if (type.length() == 5 && type.endsWith("GSV")) {
         return parseGSV(sentence);
     }
     else if (type == "HDT" || type == "GPHDT" || type == "GNHDT") {
@@ -247,6 +231,8 @@ PGNParser::ParsedData PGNParser::parsePGN(const QByteArray& data) {
     switch (pgn) {
         case 126:  // 0x7E - Hello AutoSteer (WAS angle + status)
             return parsePGN126(data);
+        case 199:  // 0xC7 - HelloAgIO (legacy AutoSteer hello, e.g. STM32Autosteer_USB_v5)
+            return parsePGN199(data);
         case 253:  // 0xFD - AutoSteer Status (periodic)
             return parsePGN253(data);
         case 250:  // 0xFA - AutoSteer Sensor (pressure/current monitoring)
@@ -255,6 +241,12 @@ PGNParser::ParsedData PGNParser::parsePGN(const QByteArray& data) {
             return parsePGN244(data);
         case 240:  // 0xF0 - RateControl Data
             return parsePGN240(data);
+        case 243:  // 0xF3 - Wheel Speed
+            return parsePGN243(data);
+        case 223:  // 0xDF - Yield Data (pulse-based mass flow)
+            return parsePGN223(data);
+        case 220:  // 0xDC - Machine Plough Data
+            return parsePGN220(data);
         case 211:  // 0xD3 - IMU Data (heading, roll, pitch)
             return parsePGN211(data);
         case 212:  // 0xD4 - IMU Disconnect (Phase 6.0.25)
@@ -567,19 +559,13 @@ PGNParser::ParsedData PGNParser::parsePANDA(const QString& sentence) {
 }
 
 PGNParser::ParsedData PGNParser::parseGSA(const QString& sentence) {
+    // $--GSA,mode,fix,prn1..prn12,PDOP,HDOP,VDOP[,systemId]*CS
+    // NMEA 4.10+ adds systemId (1=GPS, 2=GLONASS, 3=Galileo, 4=BeiDou, 5=QZSS, 6=NavIC)
     ParsedData data;
     QStringList fields = splitNMEA(sentence);
 
-    // TEMP DEBUG: Log GSA parsing
-    static int gsaLogCounter = 0;
-    if (++gsaLogCounter % 50 == 1) {
-        qCDebug(pgnparser) << "GSA DEBUG - fields:" << fields.size() << "sentence:" << sentence;
-    }
-
     if (fields.size() < 18) {
-        if (gsaLogCounter % 50 == 1) {
-            qCDebug(pgnparser) << "GSA rejected - too few fields:" << fields.size() << "need 18";
-        }
+        qCDebug(pgnparser) << "GSA rejected - too few fields:" << fields.size() << "need 18";
         return data;
     }
 
@@ -588,10 +574,16 @@ PGNParser::ParsedData PGNParser::parseGSA(const QString& sentence) {
         data.hdop = fields[16].toDouble();
     }
 
+    data.gnssSystemId = systemIdFromTalker(fields[0].left(2));
+    if (fields.size() >= 19 && !fields[18].isEmpty()) {
+        data.gnssSystemId = fields[18].toInt(nullptr, 16);
+    }
+
     // Fields 3-14: PRN of satellites used in solution
     for (int i = 3; i <= 14; i++) {
-        if (!fields[i].isEmpty() && fields[i] != "") {
-            data.satellitesInUse.append(fields[i].toInt());
+        int prn = fields[i].toInt();
+        if (prn > 0) {
+            data.satellitesInUse.append(prn);
         }
     }
 
@@ -603,37 +595,16 @@ PGNParser::ParsedData PGNParser::parseGSA(const QString& sentence) {
 }
 
 PGNParser::ParsedData PGNParser::parseGSV(const QString& sentence) {
+    // $--GSV,total,msg,inView{,prn,elev,az,snr}x(0..4)[,signalId]*CS
     ParsedData data;
     QStringList fields = splitNMEA(sentence);
 
-    // TEMP DEBUG: Log GSV parsing
-    static int gsvLogCounter = 0;
-    if (++gsvLogCounter % 50 == 1) {
-        qCDebug(pgnparser) << "GSV DEBUG - fields:" << fields.size() << "sentence:" << sentence;
-    }
-
-    if (fields.size() < 8) {
-        if (gsvLogCounter % 50 == 1) {
-            qCDebug(pgnparser) << "GSV rejected - too few fields:" << fields.size() << "need 8";
-        }
+    if (fields.size() < 4) {
+        qCDebug(pgnparser) << "GSV rejected - too few fields:" << fields.size() << "need 4";
         return data;
     }
 
-    // Determine satellite system by talker ID
-    int systemId = 1; // GPS by default
-    QString talker = fields[0].mid(1, 2); // GP, GL, GA, BD, GN
-    if (talker == "GL") {
-        systemId = 2; // GLONASS
-    } else if (talker == "GA") {
-        systemId = 3; // Galileo
-    } else if (talker == "BD" || talker == "GB") {
-        systemId = 4; // BeiDou
-    } else if (talker == "GN") {
-        // Mixed GNSS - try to determine from PRN range
-        // GPS: 1-32, GLONASS: 65-96, Galileo: 1-36 (with prefix), BeiDou: 1-63
-        // For GN mixed, we'll set default GPS and let it be determined per-satellite
-        systemId = 1;
-    }
+    data.gnssSystemId = systemIdFromTalker(fields[0].left(2));
 
     // GSV metadata
     data.gsvTotalMessages = fields[1].toInt();
@@ -641,11 +612,21 @@ PGNParser::ParsedData PGNParser::parseGSV(const QString& sentence) {
     data.gsvTotalSatellites = fields[3].toInt();
     data.satellites = data.gsvTotalSatellites;
 
+    if (data.gsvTotalMessages <= 0 || data.gsvCurrentMessage <= 0) {
+        return data;
+    }
+
+    // NMEA 4.10+: one extra trailing field with signal ID (L1, L2, L5...)
+    int satFields = fields.size() - 4;
+    if (satFields % 4 == 1) {
+        data.gsvSignalId = fields.last().toInt(nullptr, 16);
+        satFields -= 1;
+    }
+
     // Extract satellites (up to 4 per message, starting at field 4)
-    // Format per satellite: PRN, Elevation, Azimuth, SNR
-    for (int i = 0; i < 4 && (4 + i * 4) < fields.size(); i++) {
+    // Format per satellite: PRN, Elevation, Azimuth, SNR (SNR empty = not tracked)
+    for (int i = 0; i < satFields / 4; i++) {
         int baseIdx = 4 + i * 4;
-        if (baseIdx + 3 >= fields.size()) break;
 
         SatelliteInfo sat;
         sat.prn = fields[baseIdx].toInt();
@@ -653,23 +634,10 @@ PGNParser::ParsedData PGNParser::parseGSV(const QString& sentence) {
 
         sat.elevation = fields[baseIdx + 1].toInt();
         sat.azimuth = fields[baseIdx + 2].toInt();
-        sat.snr = fields[baseIdx + 3].toInt();
-        sat.systemId = systemId;
-
-        // Fix systemId based on PRN for mixed GNSS
-        if (talker == "GN") {
-            if (sat.prn >= 65 && sat.prn <= 96) {
-                sat.systemId = 2; // GLONASS
-            } else if (sat.prn >= 1 && sat.prn <= 36) {
-                // Could be GPS or Galileo - GPS by default for GP-style PRNs
-                sat.systemId = 1;
-            } else if (sat.prn >= 301 && sat.prn <= 336) {
-                sat.systemId = 3; // Galileo (extended)
-                sat.prn = sat.prn - 300;
-            } else if (sat.prn >= 401 && sat.prn <= 563) {
-                sat.systemId = 4; // BeiDou (extended)
-                sat.prn = sat.prn - 400;
-            }
+        sat.snr = fields[baseIdx + 3].isEmpty() ? -1 : fields[baseIdx + 3].toInt();
+        sat.systemId = data.gnssSystemId;
+        if (sat.systemId == 0) {
+            sat.systemId = systemIdFromPrn(sat.prn);
         }
 
         data.satellitesData.append(sat);
@@ -679,7 +647,28 @@ PGNParser::ParsedData PGNParser::parseGSV(const QString& sentence) {
     data.sentenceType = "GSV";
     data.sourceType = "NMEA";
     return data;
+}
 
+int PGNParser::systemIdFromTalker(const QString& talker) {
+    if (talker == "GP") return 1;
+    if (talker == "GL") return 2;
+    if (talker == "GA") return 3;
+    if (talker == "GB" || talker == "BD") return 4;
+    if (talker == "GQ" || talker == "QZ") return 5;
+    if (talker == "GI") return 6;
+    return 0;  // GN (mixed) or unknown
+}
+
+int PGNParser::systemIdFromPrn(int& prn) {
+    // Mixed-talker (GN) numbering, NMEA 4.0 and common receiver extensions
+    if (prn >= 1 && prn <= 32) return 1;                            // GPS
+    if (prn >= 33 && prn <= 64) return 1;                           // SBAS (shown with GPS)
+    if (prn >= 65 && prn <= 96) return 2;                           // GLONASS
+    if (prn >= 193 && prn <= 202) return 5;                         // QZSS
+    if (prn >= 211 && prn <= 246) { prn -= 210; return 3; }         // Galileo (u-blox)
+    if (prn >= 301 && prn <= 336) { prn -= 300; return 3; }         // Galileo
+    if (prn >= 401 && prn <= 463) { prn -= 400; return 4; }         // BeiDou
+    return 0;
 }
 
 // PHASE 6.0.22.12: Additional NMEA parsers for ModSim compatibility
@@ -803,10 +792,17 @@ PGNParser::ParsedData PGNParser::parseKSXT(const QString& sentence) {
         data.imuPitch = fields[9].toDouble();
     }
 
-    // Field 10: Position status (0=invalid, 1=single, 2=float, 3=fixed)
+    // Field 10: Position status (0=invalid, 1=single, 2=float, 3=fixed, 4=dgps)
     if (!fields[10].isEmpty()) {
         int posStatus = fields[10].toInt();
-        data.quality = posStatus;  // Map to quality (3=RTK fixed)
+        switch (posStatus) {
+        case 0: data.quality = 0; break;  // Invalid
+        case 1: data.quality = 1; break;  // Single → GPS fix
+        case 2: data.quality = 5; break;  // Float → RTK Float
+        case 3: data.quality = 4; break;  // Fixed → RTK Fixed
+        case 4: data.quality = 2; break;  // DGPS → DGPS
+        default: data.quality = posStatus; break;
+        }
     }
 
     // Field 13: Position satellites
@@ -948,121 +944,6 @@ PGNParser::ParsedData PGNParser::parsePAOGI(const QString& sentence) {
 
 // ========== PGN BINARY PARSERS ==========
 
-PGNParser::ParsedData PGNParser::parsePGN127(const QByteArray& data) {
-    ParsedData result;
-
-    if (data.size() < 10) {
-        return result;
-    }
-
-    // PGN 127 format: Steer Data IN (WAS - Wheel Angle Sensor)
-    // Bytes 0-4: Header (0x80, 0x81, 0x7F, length, CRC)
-    // Bytes 5-6: WAS value (int16)
-
-    qint16 wasRaw = (static_cast<unsigned char>(data[5])) |
-                    (static_cast<unsigned char>(data[6]) << 8);
-
-    result.wasValue = wasRaw;
-    result.hasWAS = true;
-
-    result.isValid = true;
-    result.sourceType = "PGN";
-    result.pgnNumber = 127;
-
-    return result;
-}
-
-PGNParser::ParsedData PGNParser::parsePGN128(const QByteArray& data) {
-    ParsedData result;
-
-    if (data.size() < 21) {
-        qCDebug(pgnparser) << "PGN 128 too short:" << data.size();
-        return result;
-    }
-
-    // PGN 128 format: GPS binary
-    // Bytes 0-4: Header (0x80, 0x81, 0x80, length, CRC)
-    // Bytes 5-8: Latitude (int32, 1e-7 degrees)
-    // Bytes 9-12: Longitude (int32, 1e-7 degrees)
-    // Bytes 13-14: Altitude (int16, cm)
-    // Bytes 15-16: Speed (uint16, cm/s)
-    // Bytes 17-18: Heading (uint16, 0.01 degrees)
-    // Byte 19: Quality
-    // Byte 20: Satellites
-
-    qint32 latRaw = (static_cast<unsigned char>(data[5])) |
-                    (static_cast<unsigned char>(data[6]) << 8) |
-                    (static_cast<unsigned char>(data[7]) << 16) |
-                    (static_cast<unsigned char>(data[8]) << 24);
-
-    qint32 lonRaw = (static_cast<unsigned char>(data[9])) |
-                    (static_cast<unsigned char>(data[10]) << 8) |
-                    (static_cast<unsigned char>(data[11]) << 16) |
-                    (static_cast<unsigned char>(data[12]) << 24);
-
-    result.latitude = latRaw * 1e-7;
-    result.longitude = lonRaw * 1e-7;
-
-    qint16 altRaw = (static_cast<unsigned char>(data[13])) |
-                    (static_cast<unsigned char>(data[14]) << 8);
-    result.altitude = altRaw / 100.0;
-
-    quint16 speedRaw = (static_cast<unsigned char>(data[15])) |
-                       (static_cast<unsigned char>(data[16]) << 8);
-    result.speed = speedRaw * 0.036;  // cm/s to km/h
-
-    quint16 headingRaw = (static_cast<unsigned char>(data[17])) |
-                         (static_cast<unsigned char>(data[18]) << 8);
-    result.heading = headingRaw * 0.01;
-
-    result.quality = static_cast<unsigned char>(data[19]);
-    result.satellites = static_cast<unsigned char>(data[20]);
-
-    result.isValid = true;
-    result.sourceType = "PGN";
-    result.pgnNumber = 128;
-
-    return result;
-}
-
-PGNParser::ParsedData PGNParser::parsePGN129(const QByteArray& data) {
-    ParsedData result;
-
-    if (data.size() < 10) {
-        qCDebug(pgnparser) << "PGN 129 too short:" << data.size();
-        return result;
-    }
-
-    // PGN 129 format: IMU binary
-    // Bytes 0-4: Header (0x80, 0x81, 0x81, length, CRC)
-    // Bytes 5-6: Roll (int16, 0.01 degrees)
-    // Bytes 7-8: Pitch (int16, 0.01 degrees)
-    // Bytes 9-10: Yaw (int16, 0.01 degrees) - optional
-
-    qint16 rollRaw = (static_cast<unsigned char>(data[5])) |
-                     (static_cast<unsigned char>(data[6]) << 8);
-
-    qint16 pitchRaw = (static_cast<unsigned char>(data[7])) |
-                      (static_cast<unsigned char>(data[8]) << 8);
-
-    result.imuRoll = rollRaw * 0.01;
-    result.imuPitch = pitchRaw * 0.01;
-
-    if (data.size() > 10) {
-        qint16 yawRaw = (static_cast<unsigned char>(data[9])) |
-                        (static_cast<unsigned char>(data[10]) << 8);
-        result.imuHeading = yawRaw * 0.01;
-    }
-
-    result.hasIMU = true;
-
-    result.isValid = true;
-    result.sourceType = "PGN";
-    result.pgnNumber = 129;
-
-    return result;
-}
-
 PGNParser::ParsedData PGNParser::parsePGN203(const QByteArray& data) {
     ParsedData result;
 
@@ -1117,6 +998,39 @@ PGNParser::ParsedData PGNParser::parsePGN126(const QByteArray& data) {
     static int logCounter = 0;
     if (++logCounter % 50 == 0) {
         qCDebug(pgnparser) << "PGN 126 - WAS angle:" << wasAngle << "degrees";
+    }
+
+    return result;
+}
+
+PGNParser::ParsedData PGNParser::parsePGN199(const QByteArray& data) {
+    // PGN 199 (0xC7): HelloAgIO (legacy AutoSteer hello)
+    // Frame: 80 81 7F C7 01 00 47  (source=0x7F, pgn=0xC7, len=1, data=0x00, crc)
+    // Purpose: module identification heartbeat sent by STM32Autosteer_USB_v5
+    //  until it receives a valid PGN 254 (steering control)
+
+    ParsedData result;
+
+    if (data.size() < 7) {
+        return result;
+    }
+
+    // Validate header and PGN
+    if ((unsigned char)data[0] != 0x80 || (unsigned char)data[1] != 0x81) {
+        return result;
+    }
+    if ((unsigned char)data[3] != 0xC7) {
+        return result;
+    }
+
+    result.isValid = true;
+    result.sourceType = "PGN";
+    result.pgnNumber = 199;
+    result.sentenceType = "AUTOSTEER_HELLO";
+
+    static int logCounter = 0;
+    if (++logCounter % 20 == 1) {
+        qCDebug(pgnparser) << "✅ PGN 199: AutoSteer module detected (helloAgIO)";
     }
 
     return result;
@@ -1234,8 +1148,94 @@ PGNParser::ParsedData PGNParser::parsePGN240(const QByteArray& data) {
     result.rateControlInData[0] = static_cast<quint8>(data[5]); // ID
     result.rateControlInData[1] = RateApplied;
     result.rateControlInData[2] = AccQty;
-    result.rateControlInData[3] = static_cast<quint8>(data[10]); // PWM
+    result.rateControlInData[3] = static_cast<qint8>(data[10]) * 2; // PWM
     result.rateControlInData[4] = static_cast<quint8>(data[11]); // Status
+
+    return result;
+}
+
+PGNParser::ParsedData PGNParser::parsePGN243(const QByteArray& data) {
+    // PGN 243 (0xF3): Wheel Speed
+    // Byte 0-1: Header (0x80 0x81)
+    // Byte 2: Source ID (0x7b = Machine)
+    // Byte 3: PGN (0xF3 = 243) Wheel Speed
+    // Byte 4: Length (6 bytes)
+    // Byte 5: Module ID
+    // Byte 6-7: WheelSpeed (uint16 LE, x100 km/h)
+    // Byte 8-10: WheelCounts (uint24 LE)
+    // Byte 11: Checksum
+
+    ParsedData result;
+
+    if (data.size() != 12) {
+        return result;
+    }
+
+    if ((unsigned char)data[0] != 0x80 || (unsigned char)data[1] != 0x81) {
+        return result;
+    }
+    if ((unsigned char)data[3] != 0xF3) {
+        return result;
+    }
+
+    int moduleID = static_cast<quint8>(data[5]);
+    if (moduleID < 0 || moduleID > 3) {
+        return result;
+    }
+
+    double wheelSpeed = static_cast<double>((static_cast<quint8>(data[7]) << 8) | static_cast<quint8>(data[6])) / 100.0;
+    int wheelCounts = static_cast<quint8>(data[8])
+                    | (static_cast<quint8>(data[9]) << 8)
+                    | (static_cast<quint8>(data[10]) << 16);
+
+    result.isValid = true;
+    result.sourceType = "PGN";
+    result.pgnNumber = 243;
+    result.sentenceType = "Wheel_Speed_IN";
+    result.moduleType = "Machine";
+    result.wheelSpeed[moduleID] = wheelSpeed;
+    result.wheelCounts[moduleID] = wheelCounts;
+
+    return result;
+}
+
+PGNParser::ParsedData PGNParser::parsePGN220(const QByteArray& data) {
+    // PGN 220 (0xDC): Machine Plough Data In
+    // Format: 0x80 0x81 0x7B 0xDC 0x08 1   2   3   4   0   0   0   0   [CRC]
+    // Purpose: Plough Module
+    // Byte 5-6: current width (int16 LE)
+    // Byte 7: plough mode
+    // Byte 12: dead band
+
+    ParsedData result;
+
+    if (data.size() < 14) {
+        return result;
+    }
+
+    // Validate header
+    if ((unsigned char)data[0] != 0x80 || (unsigned char)data[1] != 0x81) {
+        return result;
+    }
+
+    // Validate PGN
+    if ((unsigned char)data[3] != 0xDC) {
+        return result;
+    }
+
+    // Extract width and mode
+    qint16 widthraw = static_cast<qint16>(
+        (static_cast<quint8>(data[6]) << 8) | static_cast<quint8>(data[5])
+        );
+    result.width = widthraw;
+    result.mode = data[7];
+    result.deadBand = data[12];
+
+    result.isValid = true;
+    result.sourceType = "PGN";
+    result.pgnNumber = 220;
+    result.sentenceType = "PloughModule";
+    result.moduleType = "Machine";
 
     return result;
 }
@@ -1285,6 +1285,54 @@ PGNParser::ParsedData PGNParser::parsePGN244(const QByteArray& data) {
     //              << "deg, PWM:" << result.pwmDisplay
     //              << ", Switch:" << QString::number(result.switchByte, 16);
     // }
+
+    return result;
+}
+
+PGNParser::ParsedData PGNParser::parsePGN223(const QByteArray& data) {
+    // PGN 223 (0xDF): Yield Data In
+    // Byte 0-1: Header (0x80 0x81)
+    // Byte 2: Source ID
+    // Byte 3: PGN (0xDF = 223)
+    // Byte 4: Length (8 or 9 bytes)
+    // Byte 5-6: pulse count (uint16 LE)
+    // Byte 7: dirty elevator load % (0-100)
+    // Byte 8-9: period ms (uint16 LE)
+    // Byte 10-11: low time ms (uint16 LE)
+    // Byte 12: calibration status (v2, 14-byte packets only)
+    // Last byte: Checksum
+
+    ParsedData result;
+
+    // Accept both 13-byte (v1) and 14-byte (v2 with calStatus)
+    if (data.size() != 13 && data.size() != 14) {
+        return result;
+    }
+
+    if ((unsigned char)data[0] != 0x80 || (unsigned char)data[1] != 0x81)
+        return result;
+    if ((unsigned char)data[3] != 0xDF)
+        return result;
+
+    result.isValid = true;
+    result.sourceType = "PGN";
+    result.pgnNumber = 223;
+    result.sentenceType = "Yield_Data_IN";
+    result.moduleType = "Machine";
+
+    result.yieldPulseCount = static_cast<quint16>(
+        (static_cast<quint8>(data[6]) << 8) | static_cast<quint8>(data[5]));
+    result.yieldLoadDirty = static_cast<quint8>(data[7]);
+    result.yieldPeriodMs = static_cast<quint16>(
+        (static_cast<quint8>(data[9]) << 8) | static_cast<quint8>(data[8]));
+    result.yieldLowTimeMs = static_cast<quint16>(
+        (static_cast<quint8>(data[11]) << 8) | static_cast<quint8>(data[10]));
+
+    // Calibration status byte (v2 only, byte 12)
+    if (data.size() >= 14)
+        result.yieldCalStatus = static_cast<quint8>(data[12]);
+    else
+        result.yieldCalStatus = 0;
 
     return result;
 }

@@ -148,6 +148,7 @@ Drawer {
             anchors.fill: parent
             Comp.IconButtonTextBeside{
                 //objectName: bluetooth
+                visible: false
                 text: qsTr("Bluetooth")
                 icon.source: prefix + "/images/BlueTooth.png"
               //  color:  AgIOService.bluetoothConnected ? "green" : "red"
@@ -256,6 +257,20 @@ Drawer {
                     console.log("🔧 AgIO Service toggled:", SettingsManager.feature_isAgIOOn)
                 }
             }
+
+            // Comp.IconButtonTextBeside {
+            //     isChecked: AgIOService.androidGnssActive
+            //     text: qsTr("Android GNSS") + (AgIOService.androidGnssActive ? qsTr(" ON") : qsTr(" OFF"))
+            //     icon.source: prefix + "/images/Satellite64.png"
+            //     color: AgIOService.androidGnssActive ? "green" : "red"
+            //     onClicked: {
+            //         if (AgIOService.androidGnssActive)
+            //             AgIOService.stopAndroidGnss()
+            //         else
+            //             AgIOService.startAndroidGnss()
+            //         console.log("🛰 Android GNSS toggled:", AgIOService.androidGnssActive)
+            //     }
+            // }
             }
 
         Drawer {

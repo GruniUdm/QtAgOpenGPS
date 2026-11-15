@@ -60,6 +60,9 @@ SETTINGS_PROPERTY_STRING_IMPL(rate_productName2, rate, "rate/productName2", "2",
 SETTINGS_PROPERTY_STRING_IMPL(rate_productName3, rate, "rate/productName3", "3", setRate_productName3)
 SETTINGS_PROPERTY_STRING_IMPL(serverImport_serverUrl, serverImport, "serverImport/serverUrl", "", setServerImport_serverUrl)
 SETTINGS_PROPERTY_STRING_IMPL(serverImport_password, serverImport, "serverImport/password", "", setServerImport_password)
+SETTINGS_PROPERTY_STRING_IMPL(can_interface, can, "can/interface", "can1", setCan_interface)
+SETTINGS_PROPERTY_STRING_IMPL(transport_rateControl, transport, "transport/rateControl", "UDP", setTransport_rateControl)
+SETTINGS_PROPERTY_STRING_IMPL(transport_machine, transport, "transport/machine", "UDP", setTransport_machine)
 
 
 SETTINGS_PROPERTY_IMPL(bool, feature_isOffsetFixOn, feature, "feature/isOffsetFixOn", false, setFeature_isOffsetFixOn)

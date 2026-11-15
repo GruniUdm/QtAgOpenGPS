@@ -85,7 +85,9 @@ public:
         countsPerDegree = 9,
         wasOffsetLo = 10,
         wasOffsetHi = 11,
-        ackerman = 12
+        ackerman = 12,
+        maxSteerAngle = 13,
+        steerExp = 14
     };
     Q_ENUM(CPGN_FC_Fields)
 
@@ -232,6 +234,74 @@ public:
 
 Q_DECLARE_METATYPE(CPGN_EE)
 
+//Plough Config (PGN 221)
+class CPGN_DD
+{
+    Q_GADGET
+    Q_PROPERTY(QByteArray pgn MEMBER pgn)
+
+public:
+    enum CPGN_DD_Fields {
+        raiseTime = 5,
+        lowerTime = 6,
+        enableHyd = 7,
+        set0 = 8,
+        user1 = 9,
+        user2 = 10,
+        user3 = 11,
+        user4  = 12,
+    };
+    Q_ENUM(CPGN_DD_Fields)
+
+    QByteArray pgn;
+    // PGN  - 127.221 0xDD Plough Config
+
+    CPGN_DD();
+    inline bool operator==(const CPGN_DD &other) const {
+        return (this->pgn == other.pgn);
+    }
+    inline bool operator!=(const CPGN_DD &other) const {
+        return !(this->pgn == other.pgn);
+    }
+    void MakeCRC();
+};
+
+Q_DECLARE_METATYPE(CPGN_DD)
+
+//Plough Status (PGN 222)
+class CPGN_DE
+{
+    Q_GADGET
+    Q_PROPERTY(QByteArray pgn MEMBER pgn)
+
+public:
+    QByteArray pgn;
+
+    enum CPGN_DE_Fields {
+        uturn = 5,
+        speed = 6,
+        hydLift = 7,
+        tram = 8,
+        geoStop = 9, //out of bounds etc
+        user = 10,
+        sc1to8 = 11,
+        sc9to16 = 12
+    };
+
+    Q_ENUM(CPGN_DE_Fields)
+
+    // PGN  - 127.222 0xDE Plough Status
+    CPGN_DE() : pgn(QByteArray( "\x80\x81\x7f\xde\x08\x00\x00\x00\x00\x00\x00\x00\x00\xCC", 14)) { }
+    inline bool operator==(const CPGN_DE &other) const {
+        return (this->pgn == other.pgn);
+    }
+    inline bool operator!=(const CPGN_DE &other) const {
+        return !(this->pgn == other.pgn);
+    }
+    void MakeCRC();
+};
+Q_DECLARE_METATYPE(CPGN_DE)
+
 //Relay Config
 class CPGN_EC
 {
@@ -273,7 +343,7 @@ public:
 
     Q_ENUM(CPGN_EC_Fields)
 
-    // PGN  - 127.237 0x7FED
+    // PGN  - 127.236 0x7FEС
     CPGN_EC();
     inline bool operator==(const CPGN_EC &other) const {
         return (this->pgn == other.pgn);
@@ -368,6 +438,9 @@ public:
     inline bool operator==(const CPGN_F5 &other) const {
         return (this->pgn == other.pgn);
     }
+    inline bool operator!=(const CPGN_F5 &other) const {
+        return !(*this == other);
+    }
     void MakeCRC();
 };
 Q_DECLARE_METATYPE(CPGN_F5)
@@ -394,6 +467,9 @@ public:
     CPGN_F2();
     inline bool operator==(const CPGN_F2 &other) const {
         return (this->pgn == other.pgn);
+    }
+    inline bool operator!=(const CPGN_F2 &other) const {
+        return !(*this == other);
     }
     void MakeCRC();
 };
@@ -422,8 +498,37 @@ public:
     inline bool operator==(const CPGN_F1 &other) const {
         return (this->pgn == other.pgn);
     }
+    inline bool operator!=(const CPGN_F1 &other) const {
+        return !(*this == other);
+    }
     void MakeCRC();
 };
 Q_DECLARE_METATYPE(CPGN_F1)
+
+//Yield Calibration Command
+class CPGN_E0
+{
+    Q_GADGET
+    Q_PROPERTY(QByteArray pgn MEMBER pgn)
+public:
+    QByteArray pgn;
+
+    enum CPGN_E0_Fields {
+        Command = 5,
+        ValueLo = 6,
+        ValueHi = 7
+    };
+    Q_ENUM(CPGN_E0_Fields)
+
+    CPGN_E0(int hasValue = 0);
+    inline bool operator==(const CPGN_E0 &other) const {
+        return (this->pgn == other.pgn);
+    }
+    inline bool operator!=(const CPGN_E0 &other) const {
+        return !(*this == other);
+    }
+    void MakeCRC();
+};
+Q_DECLARE_METATYPE(CPGN_E0)
 
 #endif // CPGN_H

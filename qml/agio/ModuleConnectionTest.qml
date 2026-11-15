@@ -63,7 +63,7 @@ ApplicationWindow {
                     RowLayout {
                         Layout.fillWidth: true
                         
-                        TextField {
+                        Comp.KeyboardTextField{
                             id: testModuleIP
                             text: "192.168.1.126"
                             placeholderText: "Module IP (e.g., 192.168.1.126)"

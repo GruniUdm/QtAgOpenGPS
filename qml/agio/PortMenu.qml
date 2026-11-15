@@ -19,7 +19,16 @@ Dialog {
     anchors.centerIn: parent
     modal: false
     function show(){
-        visible = true
+        sourseTable.update_model()
+        parent.visible = true
+    }
+
+    onVisibleChanged: {
+        if (visible) {
+            sourseTable.update_model()
+        } else {
+            AgIOService.stopBluetoothDiscovery()
+        }
     }
 
     property int sortBy: 1
@@ -135,6 +144,7 @@ Dialog {
                 visible: true
                 Layout.alignment: Qt.AlignHCenter
                 onClicked: {
+                    AgIOService.stopBluetoothDiscovery()
                     bluetoothScanningDialog.close();
                 }
             }
@@ -142,9 +152,16 @@ Dialog {
 
         onClosed: {
             console.log("Bluetooth scanning dialog closed");
-            if (isBluetoothScanning) {
-                //deviceManager.stopBluetoothDiscovery();
-                isBluetoothScanning = false;
+            AgIOService.stopBluetoothDiscovery()
+            isBluetoothScanning = false;
+        }
+    }
+
+    Connections {
+        target: AgIOService
+        function onSerialPortListChanged() {
+            if (portMenu.visible) {
+                sourseTable.update_model()
             }
         }
     }
@@ -158,7 +175,7 @@ Dialog {
         anchors.leftMargin: 5
         anchors.bottom: parent.bottom
         //color: "white"
-        color: Material.backgroundColor
+        color: "ghostwhite"
         Row {
             anchors.fill: parent
             spacing: 4
@@ -171,7 +188,7 @@ Dialog {
                 text: qsTr("Delete port")
                 enabled: sourseTable.currentIndex > -1 && sourseTable.currentType === "BT"
                 onClicked: {
-                    portInterface.deleteport(sourseTable.currentFieldName)
+                    AgIOService.disconnectPort(moduleType)
                     // После удаления список должен обновиться (через backend)
                 }
             }
@@ -179,8 +196,10 @@ Dialog {
                 id: btSearch
                 icon.source: prefix + "/images/BlueTooth.png"
                 text: qsTr("Discover BT")
-                enabled: sourseTable.currentIndex > -1
-                onClicked: {bluetoothScanningDialog.open(); // Qt 6.8 MODERN: Direct Q_INVOKABLE call
+                enabled: true
+                onClicked: {
+                    AgIOService.startBluetoothDiscovery()
+                    bluetoothScanningDialog.open();
                 }
             }
         }
@@ -227,7 +246,13 @@ Dialog {
                 //height: 75
                 enabled: sourseTable.currentIndex > -1
                 onClicked: {
-                    portInterface.openport(sourseTable.currentportName) // Qt 6.8 MODERN: Direct Q_INVOKABLE call
+                    if (sourseTable.currentType === "ANDROID_GNSS") {
+                        SettingsManager.gnss_SerialPort = "AndroidGNSS"
+                        SettingsManager.gnss_BaudRate = 0
+                        AgIOService.startAndroidGnss()
+                    } else {
+                        AgIOService.connectPort(moduleType, sourseTable.portName, parseInt(portBaud))
+                    }
                     sourseTable.clear_selection()
                     portMenu.close()
                 }
