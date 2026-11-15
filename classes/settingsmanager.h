@@ -265,6 +265,7 @@ signals:
     void menu_isSimulatorOnChanged();
     void menu_isSkyOnChanged();
     void menu_isSpeedoOnChanged();
+    void menu_isServerOnChanged();
     void section_isFastChanged();
     void section_position1Changed();
     void section_position10Changed();

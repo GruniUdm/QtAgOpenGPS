@@ -144,6 +144,7 @@ SETTINGS_PROPERTY_DECLARATIONS(bool, menu_isSideGuideLines, setMenu_isSideGuideL
 SETTINGS_PROPERTY_DECLARATIONS(bool, menu_isSimulatorOn, setMenu_isSimulatorOn)
 SETTINGS_PROPERTY_DECLARATIONS(bool, menu_isSkyOn, setMenu_isSkyOn)
 SETTINGS_PROPERTY_DECLARATIONS(bool, menu_isSpeedoOn, setMenu_isSpeedoOn)
+SETTINGS_PROPERTY_DECLARATIONS(bool, menu_isServerOn, setMenu_isServerOn)
 SETTINGS_PROPERTY_DECLARATIONS(bool, section_isFast, setSection_isFast)
 SETTINGS_PROPERTY_DECLARATIONS(bool, seed_blockageIsOn, setSeed_blockageIsOn)
 SETTINGS_PROPERTY_DECLARATIONS(bool, sound_autoSteerSound, setSound_autoSteerSound)

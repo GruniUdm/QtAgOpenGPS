@@ -192,6 +192,7 @@ Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, bool, m_menu_isSideGuideLi
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, bool, m_menu_isSimulatorOn, true, &SettingsManager::menu_isSimulatorOnChanged)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, bool, m_menu_isSkyOn, true, &SettingsManager::menu_isSkyOnChanged)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, bool, m_menu_isSpeedoOn, false, &SettingsManager::menu_isSpeedoOnChanged)
+Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, bool, m_menu_isServerOn, false, &SettingsManager::menu_isServerOnChanged)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, bool, m_section_isFast, false, &SettingsManager::section_isFastChanged)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, double, m_section_position1, -2, &SettingsManager::section_position1Changed)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, double, m_section_position10, 0, &SettingsManager::section_position10Changed)

@@ -177,7 +177,7 @@ Drawer{
             }
             Comp.IconButtonTextBeside{
                 text: qsTr("Server Settings")
-                visible: true
+                visible: SettingsManager.menu_isServerOn
                 icon.source: prefix + "/images/AgShare.png"
                 onClicked: {
                     hamburgerMenuRoot.visible = false

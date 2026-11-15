@@ -263,9 +263,9 @@ void FormGPS::on_qml_created(QObject *object, const QUrl &url)
     connect(FieldInterface::instance(), &FieldInterface::openField, this, &FormGPS::field_open);
     connect(FieldInterface::instance(), &FieldInterface::newFieldFrom, this, &FormGPS::field_new_from);
     connect(FieldInterface::instance(), &FieldInterface::newFieldFromKML, this, &FormGPS::field_new_from_KML);
-    connect(FieldInterface::instance(), &FieldInterface::newFieldFromServer, this, &FormGPS::field_new_from_server);
     connect(FieldInterface::instance(), &FieldInterface::closeField, this, &FormGPS::field_close);
     connect(FieldInterface::instance(), &FieldInterface::deleteField, this, &FormGPS::field_delete);
+    connect(FieldInterface::instance(), &FieldInterface::newFieldFromServer, this, &FormGPS::field_new_from_server);
     //connect(FieldInterface::instance(), &FieldInterface::exportFieldZip, this, &FormGPS::field_export_zip);
     //connect(FieldInterface::instance(), &FieldInterface::importFieldZip, this, &FormGPS::field_import_zip);
 

@@ -4,7 +4,6 @@
 // Menu when we send a field to the server (RTKBase geozones)
 import QtQuick
 import QtQuick.Controls.Fusion
-import QtQuick.Controls.Material
 import QtQuick.Layouts
 
 import AOG
@@ -18,10 +17,58 @@ Dialog{
     anchors.centerIn: parent
     visible: false
     modal: false
+    background: Rectangle {
+        color: aogInterface.backgroundColor
+    }
 
     property string selectedFieldName: ""
     property string currentPage: "login"
     property bool includeFullField: true
+    property bool uploadSucceeded: false
+
+    // 1 = name A→Z, 2 = name Z→A
+    property int sortBy: 1
+    // Отфильтрованный и отсортированный список полей с границей
+    property var visibleFields: []
+
+    function rebuildList() {
+        var src = FieldInterface.field_list
+        var arr = []
+        for (var i = 0; i < src.length; ++i) {
+            if (src[i].hasBoundary) {
+                arr.push({
+                    name: src[i].name,
+                    hasBoundary: src[i].hasBoundary
+                })
+            }
+        }
+        if (sortBy === 1) {
+            arr.sort(function(a, b) { return String(a.name).localeCompare(String(b.name)) })
+        } else {
+            arr.sort(function(a, b) { return String(b.name).localeCompare(String(a.name)) })
+        }
+        visibleFields = arr
+
+        // Восстанавливаем выделение по имени, если строка ещё есть
+        fieldList.currentIndex = -1
+        if (selectedFieldName !== "") {
+            for (var j = 0; j < arr.length; ++j) {
+                if (arr[j].name === selectedFieldName) {
+                    fieldList.currentIndex = j
+                    break
+                }
+            }
+            // если поле пропало — сбрасываем выбор
+            if (fieldList.currentIndex === -1) {
+                selectedFieldName = ""
+            }
+        }
+    }
+
+    function clearSelection() {
+        selectedFieldName = ""
+        fieldList.currentIndex = -1
+    }
 
     function show() {
         parent.visible = true
@@ -32,6 +79,9 @@ Dialog{
         errorText.visible = false
         statusText.visible = false
         progressIndicator.visible = false
+        uploadSucceeded = false
+        clearSelection()
+        rebuildList()
 
         if (ServerImportService.loggedIn) {
             currentPage = "list"
@@ -49,9 +99,17 @@ Dialog{
 
     TopLine{
         id: topLine
+        onBtnCloseClicked: fieldSendToServer.visible = false
         titleText: currentPage === "login" ? qsTr("Server Login") :
                    currentPage === "list" ? qsTr("Send Field To Server") :
                    qsTr("Uploading Field")
+    }
+
+    Connections {
+        target: FieldInterface
+        function onField_listChanged() {
+            rebuildList()
+        }
     }
 
     Connections{
@@ -66,7 +124,6 @@ Dialog{
             statusText.visible = false
         }
         function onLoginPendingChanged() {
-            // Auto-login started externally (e.g. at app startup)
             if (ServerImportService.loginPending && currentPage === "login") {
                 statusText.text = qsTr("Connecting...")
                 statusText.visible = true
@@ -79,10 +136,11 @@ Dialog{
             }
         }
         function onUploadSuccess() {
-            statusText.color = Material.accent
+            statusText.color = "green"
             statusText.text = qsTr("Field '%1' sent successfully!").arg(fieldSendToServer.selectedFieldName)
             statusText.visible = true
             progressIndicator.visible = false
+            uploadSucceeded = true
         }
         function onUploadFailed(error) {
             statusText.color = "red"
@@ -91,10 +149,11 @@ Dialog{
             progressIndicator.visible = false
         }
         function onUploadFullFieldSuccess() {
-            statusText.color = Material.accent
+            statusText.color = "green"
             statusText.text = qsTr("Field '%1' sent successfully!").arg(fieldSendToServer.selectedFieldName)
             statusText.visible = true
             progressIndicator.visible = false
+            uploadSucceeded = true
         }
         function onUploadFullFieldFailed(error) {
             statusText.color = "red"
@@ -123,22 +182,19 @@ Dialog{
                 text: qsTr("Server URL")
                 font.bold: true
                 font.pixelSize: 14
-                color: Material.foreground
             }
-            TextField{
+            KeyboardTextField{
                 id: serverUrlField
                 Layout.fillWidth: true
                 height: 40
-                placeholderText: "Server URL"
                 selectByMouse: true
             }
             Text{
                 text: qsTr("Password")
                 font.bold: true
                 font.pixelSize: 14
-                color: Material.foreground
             }
-            TextField{
+            KeyboardTextField{
                 id: passwordField
                 Layout.fillWidth: true
                 height: 40
@@ -146,6 +202,7 @@ Dialog{
                 echoMode: TextInput.Password
                 selectByMouse: true
                 onAccepted: btnLogin.clicked()
+                kbOnEnter: function() { btnLogin.clicked() }
             }
             Text{
                 id: errorText
@@ -183,26 +240,29 @@ Dialog{
             id: fieldList
             anchors.fill: parent
             clip: true
-            model: FieldInterface.field_list
+            spacing: 2
+            model: fieldSendToServer.visibleFields
+            currentIndex: -1
+
             delegate: Rectangle{
                 width: fieldList.width
-                height: modelData.hasBoundary ? 40 : 0
-                color: ma.containsMouse ? Material.listHighlightColor : "transparent"
-                border.color: Material.frameColor
-                border.width: 1
+                height: 40
                 radius: 4
-                clip: true
+                border.color: "black"
+                border.width: 1
+                color: ListView.isCurrentItem ? "light blue" : "light grey"
 
                 MouseArea{
                     id: ma
                     anchors.fill: parent
                     hoverEnabled: true
-                    enabled: modelData.hasBoundary
                     onClicked: {
+                        // Только выделяем строку — переход не делаем
+                        fieldList.currentIndex = index
                         fieldSendToServer.selectedFieldName = modelData.name
                         statusText.visible = false
                         progressIndicator.visible = false
-                        currentPage = "import"
+                        uploadSucceeded = false
                     }
                 }
                 Text{
@@ -210,10 +270,9 @@ Dialog{
                     anchors.leftMargin: 10
                     anchors.verticalCenter: parent.verticalCenter
                     text: modelData.name
-                    color: Material.foreground
                     font.pixelSize: 14
                     elide: Text.ElideRight
-                    opacity: modelData.hasBoundary ? 1.0 : 0.0
+                    color: ListView.isCurrentItem ? "white" : "black"
                 }
             }
 
@@ -242,13 +301,11 @@ Dialog{
                 text: qsTr("Send field '%1' to server?").arg(fieldSendToServer.selectedFieldName)
                 font.pixelSize: 16
                 font.bold: true
-                color: Material.foreground
             }
 
             Text{
                 id: zoneInfo
                 Layout.alignment: Qt.AlignHCenter
-                color: Material.foreground
                 text: includeFullField
                       ? qsTr("Full field data (boundary, AB lines, flags, tracks, contour, etc.) will be uploaded.")
                       : qsTr("Only the field boundary will be uploaded as a geozone.")
@@ -290,49 +347,78 @@ Dialog{
         id: grid3
         z: 4
         width: parent.width - 10
-        height: 50
+        height: sort.height + 10
         anchors.left: parent.left
         anchors.leftMargin: 5
         anchors.bottom: parent.bottom
-        color: Material.backgroundColor
-        Row {
-            anchors.fill: parent
-            spacing: 4
-        }
+        color: aogInterface.backgroundColor
+
         Row {
             spacing: 5
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             anchors.rightMargin: 10
+
+            IconButtonTransparent {
+                id: sort
+                icon.source: prefix + "/images/Sort.png"
+                text: qsTr("Toggle Sort")
+                visible: currentPage === "list"
+                onClicked: {
+                    fieldSendToServer.sortBy = fieldSendToServer.sortBy === 1 ? 2 : 1
+                    rebuildList()
+                }
+            }
+
             IconButtonTransparent {
                 id: cancelBtn
-                icon.source:  prefix + "/images/Cancel64.png"
-                text: qsTr("Close")
-                enabled: true
-                onClicked: fieldSendToServer.close()
-            }
-            IconButtonTransparent {
-                id: backBtn
-                icon.source: prefix + "/images/back-button.png"
-                text: qsTr("Back")
-                visible: currentPage === "import"
+                icon.source: currentPage === "import" ? prefix + "/images/back-button.png" : prefix + "/images/Cancel64.png"
+                text: currentPage === "import" ? qsTr("Back") : currentPage === "list" ? qsTr("Cancel") : qsTr("Close")
+                enabled: !progressIndicator.visible
                 onClicked: {
                     if (currentPage === "import") {
                         currentPage = "list"
+                    } else {
+                        fieldSendToServer.close()
                     }
                 }
             }
+
             IconButtonTransparent {
                 id: actionBtn
+                // На странице списка — активна только когда что-то выделено
                 visible: currentPage === "list" || currentPage === "import"
                 icon.source: prefix + "/images/OK64.png"
-                text: currentPage === "import" ? qsTr("Send") : qsTr("Select Field")
+                text: uploadSucceeded ? qsTr("Exit")
+                                      : (currentPage === "import" ? qsTr("Send") : qsTr("Select Field"))
                 enabled: currentPage === "import"
                          ? (fieldSendToServer.selectedFieldName !== "" && !progressIndicator.visible)
-                         : false
+                         : (currentPage === "list" && selectedFieldName !== "")
                 onClicked: {
+                    if (uploadSucceeded) {
+                        fieldSendToServer.close()
+                        return
+                    }
+                    if (currentPage === "list") {
+                        // Переходим на страницу подтверждения
+                        statusText.visible = false
+                        progressIndicator.visible = false
+                        uploadSucceeded = false
+                        currentPage = "import"
+                        return
+                    }
                     if (currentPage === "import") {
                         statusText.visible = false
+                        uploadSucceeded = false
+                        if (!fieldSendToServer.includeFullField &&
+                                aog.getFieldBoundaryCount(fieldSendToServer.selectedFieldName) > 1) {
+                            fieldSendToServer.includeFullField = true
+                            statusText.color = "orange"
+                            statusText.text = qsTr("This field has inner boundaries. A geozone can only hold the outer boundary, so full field upload was selected. Press Send again.")
+                            statusText.visible = true
+                            progressIndicator.visible = false
+                            return
+                        }
                         progressIndicator.visible = true
                         if (fieldSendToServer.includeFullField) {
                             var fullJson = aog.getFieldFullJson(fieldSendToServer.selectedFieldName)

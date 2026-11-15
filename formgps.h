@@ -678,13 +678,12 @@ public slots:
     void field_new(QString field_name);
     void field_new_from(QString existing, QString field_name, int flags);
     void field_new_from_KML(QString field_name, QString file_name);
-    void field_new_from_server(QString field_name, QString json_data);
-    void LoadGeoJsonBoundary(const QJsonArray &points);
     void field_delete(QString field_name);
-    void field_saveas(QString field_name);
     void field_load_json(QString field_name);
     void FindLatLon(QString filename);
     void LoadKMLBoundary(QString filename);
+    void field_new_from_server(QString field_name, QString json_data);
+    void LoadGeoJsonBoundary(const QJsonArray &points);
 
     //modules ui callback
     // Note: modulesSend238/251/252 are Q_INVOKABLE versions for QML

@@ -145,6 +145,7 @@ SETTINGS_PROPERTY_IMPL(bool, menu_isSideGuideLines, menu, "menu/isSideGuideLines
 SETTINGS_PROPERTY_IMPL(bool, menu_isSimulatorOn, menu, "menu/isSimulatorOn", true, setMenu_isSimulatorOn)
 SETTINGS_PROPERTY_IMPL(bool, menu_isSkyOn, menu, "menu/isSkyOn", true, setMenu_isSkyOn)
 SETTINGS_PROPERTY_IMPL(bool, menu_isSpeedoOn, menu, "menu/isSpeedoOn", false, setMenu_isSpeedoOn)
+SETTINGS_PROPERTY_IMPL(bool, menu_isServerOn, menu, "menu/isServerOn", false, setMenu_isServerOn)
 SETTINGS_PROPERTY_IMPL(bool, section_isFast, section, "section/isFast", false, setSection_isFast)
 SETTINGS_PROPERTY_IMPL(bool, seed_blockageIsOn, seed, "seed/blockageIsOn", false, setSeed_blockageIsOn)
 SETTINGS_PROPERTY_IMPL(bool, sound_autoSteerSound, sound, "sound/autoSteerSound", true, setSound_autoSteerSound)

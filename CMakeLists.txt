@@ -435,6 +435,7 @@ qt_add_qml_module(QtAgOpenGPS
     SOURCES backend/camera.h backend/camera.cpp
     SOURCES backend/rtspvideoplayer.h backend/rtspvideoplayer.cpp
     SOURCES backend/worldgrid.h backend/worldgrid.cpp
+    SOURCES backend/serverimportservice.h backend/serverimportservice.cpp
     SOURCES backend/sectionproperties.h backend/sectionproperties.cpp
     SOURCES backend/layerservice.h backend/layerservice.cpp
     SOURCES backend/deviceinterface.h backend/deviceinterface.cpp
@@ -446,7 +447,6 @@ qt_add_qml_module(QtAgOpenGPS
     SOURCES classes/androidserial/androidserialport.h classes/androidserial/androidserialport.cpp
     SOURCES classes/androidserial/androidcanserialport.h classes/androidserial/androidcanserialport.cpp
     SOURCES classes/androidserial/androidserialportinfo.h classes/androidserial/androidserialportinfo.cpp
-    SOURCES backend/serverimportservice.h backend/serverimportservice.cpp
     SOURCES models/recordedpathmodel.h models/recordedpathmodel.cpp
     SOURCES models/fencelinemodel.h models/fencelinemodel.cpp
     SOURCES models/flagmodel.h models/flagmodel.cpp

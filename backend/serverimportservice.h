@@ -64,7 +64,6 @@ public:
     Q_INVOKABLE void fetchFieldList();
     Q_INVOKABLE void downloadField(const QString &name);
     Q_INVOKABLE void logout();
-    Q_INVOKABLE void clearSavedCredentials();
     Q_INVOKABLE void tryAutoLogin();
 
 signals:
@@ -84,7 +83,6 @@ signals:
     void fieldListReady(const QJsonArray &fields);
     void fieldDownloadReady(const QString &name, const QString &jsonData);
     void fieldDownloadFailed(const QString &error);
-    void fieldImportReady(const QString &fieldName, const QJsonObject &geozone);
 
 private slots:
     void onCsrfTokenReceived(QNetworkReply *reply);

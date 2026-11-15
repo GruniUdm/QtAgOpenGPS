@@ -196,6 +196,7 @@ void SettingsManager::initializeFromSettings()
     m_menu_isSimulatorOn.setValue(m_qsettings->value("menu/isSimulatorOn", true).toBool());
     m_menu_isSkyOn.setValue(m_qsettings->value("menu/isSkyOn", true).toBool());
     m_menu_isSpeedoOn.setValue(m_qsettings->value("menu/isSpeedoOn", false).toBool());
+    m_menu_isServerOn.setValue(m_qsettings->value("menu/isServerOn", false).toBool());
     m_section_isFast.setValue(m_qsettings->value("section/isFast", false).toBool());
     m_section_position1.setValue(m_qsettings->value("section/position1", -2).toDouble());
     m_section_position10.setValue(m_qsettings->value("section/position10", 0).toDouble());

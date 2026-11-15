@@ -5,13 +5,13 @@
 #include <QUrlQuery>
 #include <QRegularExpression>
 #include <QLoggingCategory>
-#include <QSettings>
 #include <QThread>
 #include <QNetworkCookieJar>
 #include <QJsonObject>
 #include <QJsonDocument>
 #include <QFile>
 #include <QTextStream>
+#include <QSettings>
 #include "classes/settingsmanager.h"
 
 Q_LOGGING_CATEGORY(serverimport_log, "serverimport.qtagopengps")
@@ -230,7 +230,6 @@ void ServerImportService::onLoginFinished(QNetworkReply *reply)
 
     // Successful login: redirected away from /login
     m_loggedIn = true;
-    // Persist credentials via SettingsManager
     SettingsManager::instance()->setServerImport_serverUrl(m_serverUrl);
     SettingsManager::instance()->setServerImport_password(m_password);
     emit loggedInChanged();
@@ -345,19 +344,6 @@ void ServerImportService::logout()
     emit loggedInChanged();
 }
 
-void ServerImportService::clearSavedCredentials()
-{
-    auto *s = SettingsManager::instance();
-    s->setServerImport_serverUrl("");
-    s->setServerImport_password("");
-    s->setServerImport_autoLogin(false);
-    m_serverUrl.clear();
-    m_password.clear();
-    m_loggedIn = false;
-    emit serverUrlChanged();
-    emit loggedInChanged();
-}
-
 void ServerImportService::uploadFullField(const QString &name, const QString &fullJson)
 {
     if (!m_loggedIn) {
@@ -368,7 +354,6 @@ void ServerImportService::uploadFullField(const QString &name, const QString &fu
     QString baseUrl = m_serverUrl;
     QDEBUG << "Uploading full field to" << baseUrl + "/api/fields/import";
 
-    // Parse the full JSON to wrap as needed, or just forward it
     QJsonDocument doc = QJsonDocument::fromJson(fullJson.toUtf8());
     if (!doc.isObject()) {
         emit uploadFullFieldFailed("Invalid JSON");
@@ -403,7 +388,6 @@ void ServerImportService::onUploadFullFieldFinished(QNetworkReply *reply)
     } else {
         QByteArray body = reply->readAll();
         QString bodyStr = QString::fromUtf8(body);
-        // Log to file for debugging
         QFile log("/tmp/aog_upload_error.txt");
         if (log.open(QIODevice::Append | QIODevice::Text)) {
             QTextStream l(&log);

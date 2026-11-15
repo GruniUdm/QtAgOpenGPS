@@ -189,6 +189,7 @@ menu_isSideGuideLines|menu/isSideGuideLines|false|bool|
 menu_isSimulatorOn|menu/isSimulatorOn|true|bool|
 menu_isSkyOn|menu/isSkyOn|true|bool|
 menu_isSpeedoOn|menu/isSpeedoOn|false|bool|
+menu_isServerOn|menu/isServerOn|false|bool|
 section_isFast|section/isFast|false|bool|
 section_position1|section/position1|-2|double|
 section_position10|section/position10|0|double|

@@ -119,6 +119,13 @@ Item {
                 onCheckedChanged: SettingsManager.menu_isKeyboardOn = checked
             }
             DisplayAndFeaturesBtns{
+                id: server
+                text: qsTr("Server")
+                icon.source: prefix + "/images/AgShare.png"
+                isChecked: SettingsManager.menu_isServerOn
+                onCheckedChanged: SettingsManager.menu_isServerOn = checked
+            }
+            DisplayAndFeaturesBtns{
                 id: polygon
                 text: qsTr("Polygons")
                 icon.source: prefix + "/images/Config/ConD_Poligons.png"

@@ -63,6 +63,7 @@ Drawer {
             IconButtonTextBeside{
                 objectName: "btnFieldFromServer"
                 isChecked: false
+                visible: SettingsManager.menu_isServerOn
                 text: qsTr("From Server")
                 icon.source: prefix + "/images/AgShare.png"
                 onClicked: {
@@ -72,6 +73,7 @@ Drawer {
             }
             IconButtonTextBeside{
                 objectName: "btnFieldSendToServer"
+                visible: SettingsManager.menu_isServerOn
                 isChecked: false
                 text: qsTr("Send to Server")
                 icon.source: prefix + "/images/AgShare.png"

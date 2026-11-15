@@ -4,7 +4,6 @@
 // Menu when we import a field from the server (RTKBase geozones)
 import QtQuick
 import QtQuick.Controls.Fusion
-import QtQuick.Controls.Material
 import QtQuick.Layouts
 
 import AOG
@@ -18,6 +17,9 @@ Dialog{
     anchors.centerIn: parent
     visible: false
     modal: false
+    background: Rectangle {
+        color: aogInterface.backgroundColor
+    }
 
     property string selectedZoneId: ""
     property string selectedZoneName: ""
@@ -28,6 +30,36 @@ Dialog{
     property string fullFieldName: ""
     property string fullFieldJson: ""
 
+    // 1 = name A→Z, 2 = name Z→A, 3 = crop / type
+    property int sortBy: 1
+
+    function applySort(list) {
+        var arr = list.slice()
+        if (sortBy === 1) {
+            arr.sort(function(a, b) {
+                return String(a.name).localeCompare(String(b.name))
+            })
+        } else if (sortBy === 2) {
+            arr.sort(function(a, b) {
+                return String(b.name).localeCompare(String(a.name))
+            })
+        } else {
+            arr.sort(function(a, b) {
+                var c = String(a.crop || "").localeCompare(String(b.crop || ""))
+                if (c !== 0) return c
+                return String(a.name).localeCompare(String(b.name))
+            })
+        }
+        return arr
+    }
+
+    function clearSelection() {
+        selectedZoneId = ""
+        selectedZoneName = ""
+        selectedZonePoints = []
+        geozoneList.currentIndex = -1
+    }
+
     function show() {
         parent.visible = true
         fieldFromServer.visible = true
@@ -35,54 +67,84 @@ Dialog{
         serverUrlField.text = SettingsManager.serverImport_serverUrl
         passwordField.text = SettingsManager.serverImport_password
         errorText.visible = false
-        loadingIndicator.visible = false
+        loadingOverlay.visible = false
         geozoneList.model = []
+        clearSelection()
         sourceType = "geozone"
 
         if (ServerImportService.loggedIn) {
             currentPage = "list"
             loadGeozones()
         } else if (ServerImportService.loginPending) {
-            loadingIndicator.visible = true
+            loadingOverlay.visible = true
         } else if (serverUrlField.text && passwordField.text) {
-            loadingIndicator.visible = true
+            loadingOverlay.visible = true
             ServerImportService.login(serverUrlField.text, passwordField.text)
         }
     }
 
     function loadGeozones() {
-        loadingIndicator.visible = true
+        clearSelection()
+        loadingOverlay.visible = true
         ServerImportService.fetchGeozones()
     }
 
     function loadFullFields() {
-        loadingIndicator.visible = true
+        clearSelection()
+        loadingOverlay.visible = true
         ServerImportService.fetchFieldList()
+    }
+
+    // ===== Loading Overlay =====
+    Rectangle {
+        id: loadingOverlay
+        anchors.fill: parent
+        color: "#80000000"
+        visible: false
+        z: 100
+
+        MouseArea { anchors.fill: parent }
+
+        ColumnLayout {
+            anchors.centerIn: parent
+            spacing: 10
+
+            BusyIndicator {
+                running: loadingOverlay.visible
+                Layout.alignment: Qt.AlignHCenter
+            }
+            Text {
+                text: qsTr("Loading...")
+                color: "white"
+                font.pixelSize: 16
+                Layout.alignment: Qt.AlignHCenter
+            }
+        }
     }
 
     TopLine{
         id: topLine
+        onBtnCloseClicked: fieldFromServer.visible = false
         titleText: currentPage === "login" ? qsTr("Server Login") :
                    currentPage === "list" ? (sourceType === "fullfield" ? qsTr("Select Full Field From Server") : qsTr("Select Geozone From Server")) :
                    qsTr("Import Field")
-        onBtnCloseClicked: fieldFromServer.close()
     }
 
     Connections{
         target: ServerImportService
         function onLoginSuccess() {
-            loadingIndicator.visible = false
+            loadingOverlay.visible = false
             currentPage = "list"
             loadGeozones()
         }
         function onLoginFailed(error) {
-            loadingIndicator.visible = false
+            loadingOverlay.visible = false
             errorText.text = error
             errorText.visible = true
         }
         function onLoginPendingChanged() {
             if (ServerImportService.loginPending && currentPage === "login") {
-                loadingIndicator.visible = true
+                loadingOverlay.visible = true
             }
         }
         function onLoggedInChanged() {
@@ -92,7 +154,7 @@ Dialog{
             }
         }
         function onGeozonesReady(geozones) {
-            loadingIndicator.visible = false
+            loadingOverlay.visible = false
             var list = []
             for (var i = 0; i < geozones.length; i++) {
                 var zone = geozones[i]
@@ -105,19 +167,20 @@ Dialog{
                     info: zone.name + (zone.crop ? " (" + zone.crop + ")" : "")
                 })
             }
-            geozoneList.model = list
+            geozoneList.model = applySort(list)
+            clearSelection()
             if (list.length === 0) {
                 errorText.text = qsTr("No fields found on server")
                 errorText.visible = true
             }
         }
         function onFetchFailed(error) {
-            loadingIndicator.visible = false
+            loadingOverlay.visible = false
             errorText.text = error
             errorText.visible = true
         }
         function onFieldListReady(fields) {
-            loadingIndicator.visible = false
+            loadingOverlay.visible = false
             var list = []
             for (var i = 0; i < fields.length; i++) {
                 var f = fields[i]
@@ -130,14 +193,15 @@ Dialog{
                     info: f.name + " (" + qsTr("full field") + ")"
                 })
             }
-            geozoneList.model = list
+            geozoneList.model = applySort(list)
+            clearSelection()
             if (list.length === 0) {
                 errorText.text = qsTr("No full fields found on server")
                 errorText.visible = true
             }
         }
         function onFieldDownloadReady(name, json) {
-            loadingIndicator.visible = false
+            loadingOverlay.visible = false
             var ok = aog.importFieldFromJson(name, json)
             if (ok) {
                 aog.field_open(name)
@@ -148,7 +212,7 @@ Dialog{
             }
         }
         function onFieldDownloadFailed(error) {
-            loadingIndicator.visible = false
+            loadingOverlay.visible = false
             errorText.text = error
             errorText.visible = true
         }
@@ -173,22 +237,19 @@ Dialog{
                 text: qsTr("Server URL")
                 font.bold: true
                 font.pixelSize: 14
-                color: Material.foreground
             }
-            TextField{
+            KeyboardTextField{
                 id: serverUrlField
                 Layout.fillWidth: true
                 height: 40
-                placeholderText: "http://"
                 selectByMouse: true
             }
             Text{
                 text: qsTr("Password")
                 font.bold: true
                 font.pixelSize: 14
-                color: Material.foreground
             }
-            TextField{
+            KeyboardTextField{
                 id: passwordField
                 Layout.fillWidth: true
                 height: 40
@@ -196,6 +257,7 @@ Dialog{
                 echoMode: TextInput.Password
                 selectByMouse: true
                 onAccepted: btnLogin.clicked()
+                kbOnEnter: function() { btnLogin.clicked() }
             }
             IconButtonTransparent{
                 id: btnLogin
@@ -205,8 +267,10 @@ Dialog{
                 enabled: serverUrlField.text && passwordField.text
                 onClicked: {
                     errorText.visible = false
-                    loadingIndicator.visible = true
-                    ServerImportService.login(serverUrlField.text.trim(), passwordField.text)
+                    loadingOverlay.visible = true
+                    Qt.callLater(function() {
+                        ServerImportService.login(serverUrlField.text.trim(), passwordField.text)
+                    })
                 }
             }
         }
@@ -274,30 +338,25 @@ Dialog{
                 Layout.fillHeight: true
                 clip: true
                 model: []
+                spacing: 2
+                currentIndex: -1
+
                 delegate: Rectangle{
                     width: geozoneList.width
                     height: 40
-                    color: ma.containsMouse ? Material.listHighlightColor : "transparent"
-                    border.color: Material.frameColor
-                    border.width: 1
                     radius: 4
+                    color: ListView.isCurrentItem ? "light blue" : "light grey"
 
                     MouseArea{
                         id: ma
                         anchors.fill: parent
                         hoverEnabled: true
                         onClicked: {
+                            // Только выделяем — никаких скачиваний и переходов
+                            geozoneList.currentIndex = index
                             selectedZoneId = modelData.zoneId
                             selectedZoneName = modelData.name
                             selectedZonePoints = modelData.points
-                            fieldNameField.text = modelData.name
-                            if (fieldFromServer.sourceType === "fullfield") {
-                                // Full field: download and import directly
-                                loadingIndicator.visible = true
-                                ServerImportService.downloadField(modelData.name)
-                            } else {
-                                currentPage = "import"
-                            }
                         }
                     }
                     Text{
@@ -305,9 +364,9 @@ Dialog{
                         anchors.leftMargin: 10
                         anchors.verticalCenter: parent.verticalCenter
                         text: modelData.info
-                        color: Material.foreground
                         font.pixelSize: 14
                         elide: Text.ElideRight
+                        color: ListView.isCurrentItem ? "white" : "black"
                     }
                 }
 
@@ -320,15 +379,17 @@ Dialog{
     Rectangle{
         id: grid3
         z: 4
-        visible: true
         width: parent.width - 10
         height: deleteField.height + 10
         anchors.left: parent.left
         anchors.leftMargin: 5
         anchors.bottom: parent.bottom
-        color: Material.backgroundColor
+        color: aogInterface.backgroundColor
+
+        // Левая группа: Delete (скрыта, как и раньше)
         Row {
-            anchors.fill: parent
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
             spacing: 4
             IconButtonTransparent {
                 id: deleteField
@@ -337,9 +398,37 @@ Dialog{
                 text: qsTr("Delete Field")
             }
         }
+
+        // Правая группа: Sort / Cancel(Back) / Open(Import)
         Row {
             spacing: 5
             anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+
+            IconButtonTransparent {
+                id: sort
+                icon.source: prefix + "/images/Sort.png"
+                text: qsTr("Toggle Sort")
+                visible: currentPage === "list"
+                onClicked: {
+                    fieldFromServer.sortBy = (fieldFromServer.sortBy % 3) + 1
+                    // сохраняем выделение
+                    var selId = selectedZoneId
+                    geozoneList.model = applySort(geozoneList.model)
+                    // после пересортировки currentIndex сбрасывается
+                    geozoneList.currentIndex = -1
+                    if (selId !== "") {
+                        // пытаемся найти элемент обратно по id
+                        for (var i = 0; i < geozoneList.model.length; ++i) {
+                            if (geozoneList.model[i].zoneId === selId) {
+                                geozoneList.currentIndex = i
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+
             IconButtonTransparent {
                 id: cancelBtn
                 icon.source: currentPage === "import" ? prefix + "/images/back-button.png" : prefix + "/images/Cancel64.png"
@@ -352,17 +441,21 @@ Dialog{
                     }
                 }
             }
+
             IconButtonTransparent {
                 id: actionBtn
-                icon.source: prefix + "/images/OK64.png"
-                text: (currentPage === "import" || sourceType === "fullfield") ? qsTr("Import") : qsTr("Import Selected")
+                icon.source: currentPage === "import" ? prefix + "/images/OK64.png"
+                                                   : prefix + "/images/FileOpen.png"
+                text: currentPage === "import" ? qsTr("Import") : qsTr("Open")
+                // На странице списка включаем только когда что-то выделено
                 enabled: currentPage === "import"
                          ? (fieldNameField.text.trim().length > 0 && !nameError.visible)
-                         : (sourceType === "geozone" && selectedZoneId !== "")
-                visible: currentPage !== "list" || sourceType === "geozone"
+                         : (selectedZoneId !== "")
+                visible: currentPage !== "login"
                 onClicked: {
                     if (currentPage === "import") {
-                        loadingIndicator.visible = true
+                        // Geozone: импорт из уже загруженных в память точек
+                        loadingOverlay.visible = true
                         fieldFromServer.visible = false
                         aog.fieldNewFromServer(fieldNameField.text.trim(),
                                                JSON.stringify({
@@ -371,7 +464,15 @@ Dialog{
                                                    points: selectedZonePoints
                                                }))
                     } else if (sourceType === "geozone") {
+                        // Geozone: переходим на страницу ввода имени
                         currentPage = "import"
+                    } else if (sourceType === "fullfield") {
+                        // Fullfield: скачиваем файл с сервера и импортируем
+                        loadingOverlay.visible = true
+                        var fname = selectedZoneId
+                        Qt.callLater(function() {
+                            ServerImportService.downloadField(fname)
+                        })
                     }
                 }
             }
@@ -397,15 +498,14 @@ Dialog{
                 text: qsTr("Enter Field Name")
                 font.bold: true
                 font.pixelSize: 15
-                color: Material.foreground
             }
             Rectangle{
                 Layout.fillWidth: true
                 height: 50
                 color: "transparent"
-                border.color: Material.frameColor
+                border.color: "darkgray"
                 border.width: 1
-                TextField{
+                KeyboardTextField{
                     id: fieldNameField
                     anchors.fill: parent
                     anchors.margins: 1
@@ -430,22 +530,12 @@ Dialog{
             }
 
             Text{
-                color: Material.foreground
                 text: qsTr("Field: %1 | Points: %2").arg(selectedZoneName).arg(selectedZonePoints.length)
                 font.pixelSize: 14
             }
 
             Item{
                 Layout.fillHeight: true
-            }
-
-            Text{
-                id: loadingIndicator
-                visible: false
-                color: Material.foreground
-                text: qsTr("Loading...")
-                font.pixelSize: 16
-                Layout.alignment: Qt.AlignHCenter
             }
         }
     }

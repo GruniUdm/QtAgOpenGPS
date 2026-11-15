@@ -86,11 +86,10 @@ Dialog {
             font.bold: true
             font.pixelSize: 14
         }
-        TextField{
+        Comp.KeyboardTextField{
             id: serverUrlField
             Layout.fillWidth: true
             height: 40
-            placeholderText: "http://"
             selectByMouse: true
         }
         Text{
@@ -98,7 +97,7 @@ Dialog {
             font.bold: true
             font.pixelSize: 14
         }
-        TextField{
+        Comp.KeyboardTextField{
             id: passwordField
             Layout.fillWidth: true
             height: 40
@@ -107,6 +106,9 @@ Dialog {
             selectByMouse: true
             enabled: !ServerImportService.loggedIn
             onAccepted: btnLogin.clicked()
+            // See the other login fields: the custom keyboard's Enter
+            // cannot emit accepted() from QML.
+            kbOnEnter: function() { btnLogin.clicked() }
         }
 
         Item{ height: 5; width: 1 }
