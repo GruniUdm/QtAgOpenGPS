@@ -5,7 +5,6 @@
 import QtQuick
 import QtQuick.Controls.Fusion
 import QtQuick.Layouts
-import QtQuick.Controls.Material
 import AOG
 //import Settings
 
@@ -18,6 +17,9 @@ Dialog {
     width:1000  * theme.scaleWidth
     anchors.centerIn: parent
     visible: false
+    background: Rectangle {
+        color: aogInterface.backgroundColor
+    }
     function show(){
         parent.visible = true
         fieldFromExisting.visible = true
@@ -27,6 +29,7 @@ Dialog {
     TopLine{
         id: topLine
         titleText: qsTr("Create New Field from Existing Field")
+        onBtnCloseClicked: fieldFromExisting.visible = false
     }
 
     FieldTable {
@@ -80,7 +83,7 @@ Dialog {
                 font.pixelSize: 15
                 text: qsTr("---")
             }
-            TextField{
+            KeyboardTextField{
                 id: newField
                 objectName: "fieldFromExisting"
                 placeholderText: focus || text ? "" : qsTr("New field name")

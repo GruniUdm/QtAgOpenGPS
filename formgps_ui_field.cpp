@@ -788,6 +788,8 @@ static QJsonObject readFieldTxt(const QString &dir)
 
 static QJsonObject readBoundary(const QString &dir, double latStart, double lonStart)
 {
+    Q_UNUSED(latStart)
+    Q_UNUSED(lonStart)
     QJsonObject obj;
     QDir d(dir);
     d.setNameFilters(QStringList() << "Boundary.txt");
@@ -797,43 +799,88 @@ static QJsonObject readBoundary(const QString &dir, double latStart, double lonS
     QTextStream r(&f);
     r.setLocale(QLocale::C);
     r.readLine(); // $Boundary
-    QString line = r.readLine();
-    bool isDriveThru = (line == "True");
-    obj["isDriveThru"] = isDriveThru;
-    line = r.readLine();
-    if (line == "True" || line == "False") {
-        line = r.readLine(); // point count or 2nd isDriveThru
-        if (line == "True" || line == "False")
-            line = r.readLine(); // point count
-    }
-    int numPoints = line.toInt();
-    if (numPoints <= 0) { f.close(); return obj; }
 
-    QJsonArray pts;
-    for (int i = 0; i < numPoints && !r.atEnd(); i++) {
-        line = r.readLine();
-        int c1 = line.indexOf(',');
-        int c2 = line.indexOf(',', c1 + 1);
-        if (c1 == -1) continue;
-        double easting = QStringView(line).left(c1).toDouble();
-        double northing = QStringView(line).mid(c1 + 1, c2 - c1 - 1).toDouble();
-        double height = line.mid(c2 + 1).toDouble();
-        double lat, lon;
-        Backend::instance()->pn()->ConvertLocalToWGS84(northing, easting, lat, lon);
-        QJsonArray pt;
-        pt.append(lat);
-        pt.append(lon);
-        pt.append(height);
-        pts.append(pt);
+    QJsonArray polygons;
+    bool firstBlock = true;
+    while (!r.atEnd()) {
+        QString line = r.readLine().trimmed();
+        if (line.isEmpty()) continue;
+
+        bool isDriveThru = false;
+        if (line == "True" || line == "False") {
+            isDriveThru = (line == "True");
+            if (r.atEnd()) break;
+            line = r.readLine().trimmed();
+        }
+        int numPoints = line.toInt();
+        if (numPoints <= 0) continue;
+
+        QJsonArray pts;
+        for (int i = 0; i < numPoints && !r.atEnd(); i++) {
+            line = r.readLine();
+            int c1 = line.indexOf(',');
+            if (c1 == -1) continue;
+            int c2 = line.indexOf(',', c1 + 1);
+            double easting = QStringView(line).left(c1).toDouble();
+            double northing = (c2 == -1)
+                ? QStringView(line).mid(c1 + 1).toDouble()
+                : QStringView(line).mid(c1 + 1, c2 - c1 - 1).toDouble();
+            double height = (c2 == -1) ? 0.0 : line.mid(c2 + 1).toDouble();
+            double lat, lon;
+            Backend::instance()->pn()->ConvertLocalToWGS84(northing, easting, lat, lon);
+            QJsonArray pt;
+            pt.append(lat);
+            pt.append(lon);
+            pt.append(height);
+            pts.append(pt);
+        }
+        if (pts.isEmpty()) continue;
+
+        QJsonObject poly;
+        poly["points"] = pts;
+        poly["isDriveThru"] = isDriveThru;
+        polygons.append(poly);
+
+        if (firstBlock) {
+            obj["isDriveThru"] = isDriveThru;
+            firstBlock = false;
+        }
     }
     f.close();
 
-    QJsonArray polygons;
-    QJsonObject poly;
-    poly["points"] = pts;
-    polygons.append(poly);
-    obj["polygons"] = polygons;
+    if (!polygons.isEmpty())
+        obj["polygons"] = polygons;
     return obj;
+}
+
+int FormGPS::getFieldBoundaryCount(const QString &fieldName)
+{
+    QString dir = fieldDirPath(fieldName, androidDirectory);
+    QDir d(dir);
+    d.setNameFilters(QStringList() << "Boundary.txt");
+    QString path = dir + "/" + (d.count() > 0 ? d[0] : "Boundary.txt");
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return 0;
+    QTextStream r(&f);
+    r.setLocale(QLocale::C);
+    r.readLine(); // $Boundary
+
+    int blocks = 0;
+    while (!r.atEnd()) {
+        QString line = r.readLine().trimmed();
+        if (line.isEmpty()) continue;
+        if (line == "True" || line == "False") {
+            if (r.atEnd()) break;
+            line = r.readLine().trimmed();
+        }
+        int numPoints = line.toInt();
+        if (numPoints <= 0) continue;
+        for (int i = 0; i < numPoints && !r.atEnd(); i++)
+            r.readLine();
+        blocks++;
+    }
+    f.close();
+    return blocks;
 }
 
 static QJsonArray readFlags(const QString &dir)
@@ -1593,19 +1640,30 @@ bool FormGPS::importFieldFromJson(const QString &fieldName, const QString &jsonD
             w.setLocale(QLocale::C);
             w.setRealNumberNotation(QTextStream::FixedNotation);
             w << "$Boundary" << Qt::endl;
-            w << (boundary["isDriveThru"].toBool() ? "True" : "False") << Qt::endl;
 
-            QJsonArray pts = bndPolygons[0].toObject()["points"].toArray();
-            w << pts.size() << Qt::endl;
-            for (const auto &ptv : pts) {
-                QJsonArray pt = ptv.toArray();
-                if (pt.size() < 2) continue;
-                double easting, northing;
-                toUTM(pt[0].toDouble(), pt[1].toDouble(), easting, northing);
-                double height = (pt.size() > 2) ? pt[2].toDouble() : 0;
-                w << qSetRealNumberPrecision(3) << easting << ","
-                  << qSetRealNumberPrecision(3) << northing << ","
-                  << qSetRealNumberPrecision(5) << height << Qt::endl;
+            for (int pidx = 0; pidx < bndPolygons.size(); pidx++) {
+                QJsonObject poly = bndPolygons[pidx].toObject();
+                bool driveThru = poly.contains("isDriveThru")
+                    ? poly["isDriveThru"].toBool()
+                    : boundary["isDriveThru"].toBool();
+                QJsonArray pts = poly["points"].toArray();
+                QVector<QJsonArray> validPts;
+                for (const auto &ptv : pts) {
+                    QJsonArray pt = ptv.toArray();
+                    if (pt.size() >= 2) validPts.append(pt);
+                }
+                if (validPts.isEmpty()) continue;
+
+                w << (driveThru ? "True" : "False") << Qt::endl;
+                w << validPts.size() << Qt::endl;
+                for (const QJsonArray &pt : validPts) {
+                    double easting, northing;
+                    toUTM(pt[0].toDouble(), pt[1].toDouble(), easting, northing);
+                    double height = (pt.size() > 2) ? pt[2].toDouble() : 0;
+                    w << qSetRealNumberPrecision(3) << easting << ","
+                      << qSetRealNumberPrecision(3) << northing << ","
+                      << qSetRealNumberPrecision(5) << height << Qt::endl;
+                }
             }
             bndFile.close();
         }

@@ -49,7 +49,7 @@ void TextNode::createTextNode(const QString &text, double size)
     double y = 0.0;
 
     for (int n = 0; n < text.length(); n++) {
-        char idx = text.at(n).toLatin1();
+        int idx = TextNode::glyphIndex(text.at(n));
 
         // Calculate texture coordinates for this character
         double u = static_cast<double>(idx % FontMetrics::GlyphsPerLine) * u_step;
@@ -150,13 +150,21 @@ void TextNode::updateUniforms(const QMatrix4x4 &mvp,
     }
 }
 
-double TextNode::textWidth(const QString &text, double size)
+int TextNode::glyphIndex(QChar ch)
 {
-    if (text.isEmpty()) {
-        return 0.0;
-    }
-    // Width is CharXSpacing * size for each character except the last,
-    // plus the full glyph width for the last character
-    return (text.length() - 1) * FontMetrics::CharXSpacing * size
-           + FontMetrics::GlyphWidth * size;
+    ushort u = ch.unicode();
+
+    // ASCII printable characters map directly to their code point
+    if (u >= 0x20 && u <= 0x7E)
+        return u;
+
+    // Cyrillic А..я (0x410..0x44F) stored after the ASCII block
+    if (u >= 0x410 && u <= 0x44F)
+        return 0x80 + (u - 0x410);
+
+    if (u == 0x401) return 0x80 + 64; // Ё
+    if (u == 0x451) return 0x80 + 65; // ё
+
+    // Unknown character -> '?'
+    return 0x3F;
 }

@@ -45,7 +45,11 @@ public:
                         bool useColor = true);
 
     // Get the width of rendered text in world units (before size scaling)
-    static double textWidth(const QString &text, double size);
+
+    // Map a character to its cell index in the font atlas.
+    // Covers ASCII printable (0x20..0x7E) and Cyrillic (А..я, Ё, ё);
+    // any other character maps to '?'.
+    static int glyphIndex(QChar ch);
 
 private:
     TextureFactory *m_textureFactory;

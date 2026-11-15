@@ -403,6 +403,7 @@ qt_add_qml_module(QtAgOpenGPS
     ${IMAGE_REL_PATHS}
     ${SHADER_REL_PATHS}
     ${SOUND_REL_PATHS}
+    RESOURCES android/AndroidManifest.xml android/build.gradle android/res/values/libs.xml android/res/xml/qtprovider_paths.xml android/gradle.properties android/gradlew android/gradlew.bat
     SOURCES backend/backend.h backend/backend.cpp
     SOURCES backend/brightnesscontroller.h backend/brightnesscontroller.cpp
     SOURCES backend/screenbrightness.h backend/screenbrightness.cpp

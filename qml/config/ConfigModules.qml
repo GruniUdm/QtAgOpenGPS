@@ -103,7 +103,7 @@ Rectangle{
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Layout.preferredWidth: parent.width * 0.7
+                Layout.preferredWidth: 420 * theme.scaleWidth
 
                 Text {
                     Layout.alignment: Qt.AlignHCenter
@@ -196,7 +196,7 @@ Rectangle{
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Layout.preferredWidth: parent.width * 0.3
+                Layout.preferredWidth: 180 * theme.scaleWidth
                 spacing: 0
 
                 Text {

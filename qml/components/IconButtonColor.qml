@@ -30,7 +30,6 @@ IconButton {
     property color color: aogInterface.backgroundColor
     property color colorChecked: "#99ff99"
     property color colorHover: "white"
-    onButtonTextChanged: text = buttonText
 
     topInset: if(text.length>0)
                   text1.height
@@ -54,6 +53,7 @@ IconButton {
             anchors.left: parent.left
             font.bold: true
             font.pixelSize: 15
+            color: "black"
         }
     }
 }

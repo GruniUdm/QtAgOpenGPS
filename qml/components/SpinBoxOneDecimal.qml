@@ -42,7 +42,7 @@ Item {
         width: 150 * theme.scaleWidth
         property int decimals: spinBox_singledigit.decimals
 
-        contentItem: TextInput {
+        contentItem: KeyboardTextInput {
             id: text_input
             text: spinner.textFromValue(spinner.value, spinner.locale)
             font: spinner.font
@@ -51,7 +51,10 @@ Item {
             verticalAlignment: Qt.AlignVCenter
             anchors.horizontalCenter: spinner.horizontalCenter
             anchors.verticalCenter: spinner.verticalCenter
-            readOnly: !spinner.editable
+            // See components/SpinBoxCustomized.qml: readOnly goes through
+            // baseReadOnly so the custom keyboard can lift it without losing
+            // the binding.
+            baseReadOnly: !spinner.editable
             validator: spinner.validator
             inputMethodHints: Qt.ImhFormattedNumbersOnly
         }

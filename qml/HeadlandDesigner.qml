@@ -64,6 +64,14 @@ Popup{
             height: width  //1:1 aspect ratio
             //width: parent.width * .7
             color: "black"
+            clip: true
+
+            Comp.SatelliteUnderlay {
+                shown: headlandDesigner.visible
+                zoom: HeadlandInterface.zoom
+                sX: HeadlandInterface.sX
+                sY: HeadlandInterface.sY
+            }
 
             Rectangle {
                 id: a_rect

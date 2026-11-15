@@ -4,7 +4,6 @@
 // Menu when we load a field from KML
 import QtQuick
 import QtQuick.Controls.Fusion
-import QtQuick.Controls.Material
 import QtQuick.Dialogs
 
 import ".."
@@ -16,12 +15,16 @@ Dialog{
     width:700  * theme.scaleWidth
     anchors.centerIn: parent
     visible: false
+    background: Rectangle {
+        color: aogInterface.backgroundColor
+    }
     function show(){
         parent.visible = true
     }
     TopLine{
         id: topLine
         titleText: qsTr("Load From KML")
+        onBtnCloseClicked: fieldFromKML.visible = false
     }
 
     Rectangle{
@@ -42,7 +45,7 @@ Dialog{
             font.pixelSize: 15
             text: qsTr("Enter Field Name")
         }
-        TextField{
+        KeyboardTextField{
             id: newField
             anchors.left: parent.left
             anchors.right: parent.right

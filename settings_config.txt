@@ -178,6 +178,7 @@ imu_rollFilter|imu/rollFilter|0|double|
 imu_rollZero|imu/rollZero|0|double|
 jobMenu_location|jobMenu/location|QPoint(200,200)|QPoint|
 jobMenu_size|jobMenu/size|"640,530"|QString|
+key_hotKeys|key/hotKeys|"1","2","3","4","5","6","7","8","A","C","G","M","N","P","T","Y"|QVariantList|
 menu_isCompassOn|menu/isCompassOn|true|bool|
 menu_isGridOn|menu/isGridOn|true|bool|
 menu_isLightBarNotSteerBar|menu/isLightBarNotSteerBar|false|bool|

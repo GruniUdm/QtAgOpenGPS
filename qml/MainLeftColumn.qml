@@ -62,8 +62,8 @@ Item {
             implicitHeight: theme.buttonSize
             Layout.alignment: Qt.AlignCenter
             onClicked: {
-                Backend.currentFieldSetDistanceUser(0)
-                Backend.currentFieldSetWorkedAreaTotalUser(0)
+                Backend.currentField_setDistanceUser(0)
+                Backend.currentField_setWorkedAreaTotalUser(0)
             }
 
             background: Rectangle{

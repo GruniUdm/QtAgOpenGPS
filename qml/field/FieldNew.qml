@@ -4,7 +4,6 @@
 // Menu when we create new field
 import QtQuick
 import QtQuick.Controls.Fusion
-import QtQuick.Controls.Material
 import AOG
 
 import ".."
@@ -16,6 +15,9 @@ Dialog {
     width:700  * theme.scaleWidth
     anchors.centerIn: parent
     visible: false
+    background: Rectangle {
+        color: aogInterface.backgroundColor
+    }
     function show(){
         parent.visible = true
     }
@@ -27,6 +29,7 @@ Dialog {
     TopLine{
         id: topLine
         titleText: qsTr("New Field")
+        onBtnCloseClicked: fieldNew.visible = false
     }
 
     //color: "lightgray"
@@ -48,7 +51,7 @@ Dialog {
             font.pixelSize: 15
             text: qsTr("Enter Field Name")
         }
-        TextField{
+        KeyboardTextField{
             id: newField
             anchors.left: parent.left
             anchors.right: parent.right

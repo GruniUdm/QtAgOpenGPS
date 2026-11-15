@@ -984,7 +984,7 @@ Dialog {
             id: btnPinsSave
             Layout.topMargin: 20 * theme.scaleHeight
             Layout.bottomMargin: 5 * theme.scaleHeight
-            enabled: false
+            enabled: notSaved
             icon.source: notSaved?prefix + "/images/ToolAcceptNotSaved.png":prefix + "/images/ToolAcceptChange.png"
             Text{
                 anchors.verticalCenter: parent.verticalCenter

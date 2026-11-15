@@ -6,7 +6,6 @@ import QtQuick
 import QtQuick.Layouts
 import Qt.labs.folderlistmodel
 import QtQuick.Controls.Fusion
-import QtQuick.Controls.Material
 import AOG
 
 import ".."
@@ -32,6 +31,7 @@ Item {
         TopLine{
             id: topLine
             titleText: qsTr("Start or Delete A Boundary")
+            onBtnCloseClicked: boundaryMenuPopup.visible = false
         }
         Rectangle{
             id: boundaryMain

@@ -123,6 +123,14 @@ Popup{
             height: width  //1:1 aspect ratio
 
             color: "black"
+            clip: true
+
+            Comp.SatelliteUnderlay {
+                shown: headacheDesigner.visible
+                zoom: HeadacheInterface.zoom
+                sX: HeadacheInterface.sX
+                sY: HeadacheInterface.sY
+            }
 
             Rectangle {
                 id: a_rect

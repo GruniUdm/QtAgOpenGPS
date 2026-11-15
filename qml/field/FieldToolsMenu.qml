@@ -147,6 +147,17 @@ Drawer {
                     //aog.btnFlag();
                 }
             }
+            IconButtonTextBeside {
+                id: btnExportKml
+                icon.source: prefix + "/images/FileSave.png"
+                text: qsTr("Export to KML")
+                visible: true
+                onClicked: {
+                    fieldToolsMenu.visible = false
+                    aog.ExportFieldAs_KML()
+                    timedMessage.addMessage(2500, qsTr("Export to KML"), qsTr("Field.kml saved"))
+                }
+            }
         }
     }
 }

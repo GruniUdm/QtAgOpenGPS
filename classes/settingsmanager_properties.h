@@ -6,8 +6,10 @@
 #include "settingsmanager_macros.h"
 
 // Generated Q_PROPERTY declarations with Qt6 bindable support
+// Total properties: 447
 
 
+// QString Properties (62 properties) - DECLARATIONS ONLY
 SETTINGS_PROPERTY_STRING_DECLARATIONS(menu_language, setMenu_language)
 SETTINGS_PROPERTY_STRING_DECLARATIONS(brand_HBrand, setBrand_HBrand)
 SETTINGS_PROPERTY_STRING_DECLARATIONS(brand_TBrand, setBrand_TBrand)
@@ -71,6 +73,7 @@ SETTINGS_PROPERTY_STRING_DECLARATIONS(transport_rateControl, setTransport_rateCo
 SETTINGS_PROPERTY_STRING_DECLARATIONS(transport_yield, setTransport_yield)
 SETTINGS_PROPERTY_STRING_DECLARATIONS(transport_machine, setTransport_machine)
 
+// bool Properties (143 properties) - DECLARATIONS ONLY
 SETTINGS_PROPERTY_DECLARATIONS(bool, feature_isOffsetFixOn, setFeature_isOffsetFixOn)
 SETTINGS_PROPERTY_DECLARATIONS(bool, feature_isKeepOffsetFixOn, setFeature_isKeepOffsetFixOn)
 SETTINGS_PROPERTY_DECLARATIONS(bool, ardMac_isDanFoss, setArdMac_isDanFoss)
@@ -215,6 +218,7 @@ SETTINGS_PROPERTY_DECLARATIONS(bool, plough_plowControlOn, setPlough_plowControl
 SETTINGS_PROPERTY_DECLARATIONS(bool, plough_isCalibrated, setPlough_isCalibrated)
 SETTINGS_PROPERTY_DECLARATIONS(bool, plough_autoWidthEnabled, setPlough_autoWidthEnabled)
 
+// double Properties (109 properties) - DECLARATIONS ONLY
 SETTINGS_PROPERTY_DECLARATIONS(double, ab_lineLength, setAb_lineLength)
 SETTINGS_PROPERTY_DECLARATIONS(double, ardSteer_maxSpeed, setArdSteer_maxSpeed)
 SETTINGS_PROPERTY_DECLARATIONS(double, ardSteer_minSpeed, setArdSteer_minSpeed)
@@ -325,6 +329,7 @@ SETTINGS_PROPERTY_DECLARATIONS(double, sim_longitude, setSim_longitude)
 SETTINGS_PROPERTY_DECLARATIONS(double, rate_calSpeed, setRate_calSpeed)
 SETTINGS_PROPERTY_DECLARATIONS(double, yield_binCapacity, setYield_binCapacity)
 
+// int Properties (81 properties) - DECLARATIONS ONLY
 SETTINGS_PROPERTY_DECLARATIONS(int, ardMac_hydLowerTime, setArdMac_hydLowerTime)
 SETTINGS_PROPERTY_DECLARATIONS(int, ardMac_hydRaiseTime, setArdMac_hydRaiseTime)
 SETTINGS_PROPERTY_DECLARATIONS(int, ardMac_setting0, setArdMac_setting0)
@@ -457,6 +462,7 @@ SETTINGS_PROPERTY_RECT_DECLARATIONS(window_abDrawLocation, setWindow_abDrawLocat
 SETTINGS_PROPERTY_RECT_DECLARATIONS(window_bingMapSize, setWindow_bingMapSize)
 SETTINGS_PROPERTY_RECT_DECLARATIONS(window_formNudgeLocation, setWindow_formNudgeLocation)
 
+// QVector<int> Properties (10 properties) - DECLARATIONS ONLY
 SETTINGS_PROPERTY_VECTOR_INT_DECLARATIONS(relay_pinConfig, setRelay_pinConfig)
 SETTINGS_PROPERTY_VECTOR_INT_DECLARATIONS(tool_zones, setTool_zones)
 SETTINGS_PROPERTY_VECTOR_INT_DECLARATIONS(rate_confProduct0, setRate_confProduct0)

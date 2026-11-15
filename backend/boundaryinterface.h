@@ -42,6 +42,10 @@ public:
 
     SIMPLE_BINDABLE_PROPERTY(QList<QVariant>, list)
 
+    // Existing fences in WGS84 for the OSM map: [{ outer: bool, path: [QGeoCoordinate] }]
+    // Filled on request by updateFenceLinesWgs().
+    SIMPLE_BINDABLE_PROPERTY(QList<QVariant>, fenceLinesWgs)
+
     SIMPLE_BINDABLE_PROPERTY_PTR(BoundariesProperties*, properties)
 
 signals:
@@ -61,6 +65,7 @@ signals:
 
     void loadBoundaryFromKML(QString filename);
     void addBoundaryOSMPoint(double latitude, double longitude);
+    void updateFenceLinesWgs();
 
 
 private:
@@ -73,6 +78,7 @@ private:
     Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(BoundaryInterface, int, m_pointCount, false, &BoundaryInterface::pointCountChanged)
     Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(BoundaryInterface, int, m_count, false, &BoundaryInterface::countChanged)
     Q_OBJECT_BINDABLE_PROPERTY(BoundaryInterface, QList<QVariant>, m_list, &BoundaryInterface::listChanged)
+    Q_OBJECT_BINDABLE_PROPERTY(BoundaryInterface, QList<QVariant>, m_fenceLinesWgs, &BoundaryInterface::fenceLinesWgsChanged)
     Q_OBJECT_BINDABLE_PROPERTY(BoundaryInterface, BoundariesProperties*, m_properties, &BoundaryInterface::propertiesChanged)
 };
 

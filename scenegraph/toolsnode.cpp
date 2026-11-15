@@ -241,23 +241,30 @@ void ToolsNode::update(const QMatrix4x4 &mv,
 
                     for (int i = 0; i < tool->zones().count()-1; i++ ){
                         int section = tool->zones()[i];
+                        // zones() holds section indices (0 = unused filler slot).
+                        // Broken/short zone configs made us index sections()
+                        // out of range -> QList::operator[] assert. Skip invalid.
+                        if (section <= 0 || section >= tool->sections().count())
+                            continue;
                         dividers.append( { tool->sections()[section]->leftPosition(), -trailingTool - 0.4f, 0 });
                         dividers.append( { tool->sections()[section]->leftPosition(), -trailingTool + 0.2f, 0 });
                     }
                     auto *geometry = AOGGeometry::createThickLinesGeometry(dividers);
-                    auto *geomNode = new QSGGeometryNode();
-                    geomNode->setGeometry(geometry);
-                    geomNode->setFlag(QSGNode::OwnsGeometry);
+                    if (geometry) {
+                        auto *geomNode = new QSGGeometryNode();
+                        geomNode->setGeometry(geometry);
+                        geomNode->setFlag(QSGNode::OwnsGeometry);
 
-                    auto *lineMaterial = new ThickLineMaterial();
-                    lineMaterial->setColor(QColor::fromRgbF(0.5f, 0.80f, 0.950f));
-                    lineMaterial->setLineWidth(2.0f);
+                        auto *lineMaterial = new ThickLineMaterial();
+                        lineMaterial->setColor(QColor::fromRgbF(0.5f, 0.80f, 0.950f));
+                        lineMaterial->setLineWidth(2.0f);
 
-                    geomNode->setMaterial(lineMaterial);
-                    geomNode->setFlag(QSGNode::OwnsMaterial);
+                        geomNode->setMaterial(lineMaterial);
+                        geomNode->setFlag(QSGNode::OwnsMaterial);
 
-                    appendChildNode(geomNode);
-                    toolNodes.append(geomNode);
+                        appendChildNode(geomNode);
+                        toolNodes.append(geomNode);
+                    }
                 }
 
                 //trams?

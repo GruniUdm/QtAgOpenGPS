@@ -52,17 +52,10 @@ Button {
         checked = isChecked;
     }
 
-    //This is specific to this base type... must be re-implemented in subtypes
-    onCheckedChanged: {
-        if (checked && useIconChecked) {
-            content_image.source = iconChecked
-            //console.warn("icon should be ", content_image.source)
-        } else {
-            content_image.source = icon.source
-            //console.warn("icon should be ", content_image.source)
-        }
-
-    }
+    // This is specific to this base type... must be re-implemented in subtypes
+    // The content_image.source is a BINDING (see below), so it stays correct even
+    // when checked/iconChecked change during initial component instantiation,
+    // before content_image (defined in contentItem) exists yet.
 
     property url iconChecked: icon.source
     property bool useIconChecked: false
@@ -119,7 +112,9 @@ Button {
             anchors.leftMargin: parent.width * 0.00
             anchors.rightMargin: parent.width * 0.00
             fillMode: Image.PreserveAspectFit
-            source: icon_button.icon.source
+            source: icon_button.checked && icon_button.useIconChecked
+                    ? icon_button.iconChecked
+                    : icon_button.icon.source
         }
 
         MultiEffect {
@@ -210,7 +205,9 @@ Button {
                     }
                     PropertyChanges {
                         target: content_image
-                        source: icon_button.icon.source
+                        source: (icon_button.checked && icon_button.useIconChecked)
+                                ? icon_button.iconChecked
+                                : icon_button.icon.source
                     }
                 },
                 // Hover + checked state (specific combination)

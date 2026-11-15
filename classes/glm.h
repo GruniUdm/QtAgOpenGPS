@@ -186,7 +186,7 @@ namespace glm {
         return lround(number);
     }
 
-    static inline bool IsPointInPolygon(QVector<Vec3> polygon, Vec3 testPoint) {
+    static inline bool IsPointInPolygon(const QVector<Vec3> &polygon, Vec3 testPoint) {
         bool result = false;
         int j = polygon.count() - 1;
         for (int i = 0; i < polygon.count(); i++)
@@ -208,7 +208,7 @@ namespace glm {
         return result;
     }
 
-    static inline bool IsPointInPolygon(QVector<Vec3> polygon, Vec2 testPoint) {
+    static inline bool IsPointInPolygon(const QVector<Vec3> &polygon, Vec2 testPoint) {
         bool result = false;
         int j = polygon.count() - 1;
         for (int i = 0; i < polygon.count(); i++)
@@ -230,7 +230,7 @@ namespace glm {
         return result;
     }
 
-    static inline bool IsPointInPolygon(QVector<Vec2> polygon, Vec2 testPoint) {
+    static inline bool IsPointInPolygon(const QVector<Vec2> &polygon, Vec2 testPoint) {
         bool result = false;
         int j = polygon.count() - 1;
         for (int i = 0; i < polygon.count(); i++)
@@ -252,7 +252,7 @@ namespace glm {
         return result;
     }
 
-    static inline bool IsPointInPolygon(QVector<Vec2> polygon, Vec3 testPoint) {
+    static inline bool IsPointInPolygon(const QVector<Vec2> &polygon, Vec3 testPoint) {
         bool result = false;
         int j = polygon.count() - 1;
         for (int i = 0; i < polygon.count(); i++)
@@ -272,6 +272,60 @@ namespace glm {
             j = i;
         }
         return result;
+    }
+
+    // Bounding box of a polygon, computed once and then reused for every
+    // point-in-polygon test.  The tram generators test tens of thousands of
+    // points against the same fence, and the vast majority of those tests are
+    // decided by the bbox alone - a point outside the box can never be inside
+    // the polygon, so the O(vertices) ray cast can be skipped entirely.
+    struct PolygonBounds {
+        double minE = 0, maxE = 0, minN = 0, maxN = 0;
+        bool valid = false;
+    };
+
+    template <typename VecT>
+    static inline PolygonBounds PolygonBoundsOf(const QVector<VecT> &polygon) {
+        PolygonBounds b;
+        const int n = polygon.count();
+        if (n == 0)
+            return b;
+        b.minE = b.maxE = polygon[0].easting;
+        b.minN = b.maxN = polygon[0].northing;
+        for (int i = 1; i < n; i++) {
+            const double e = polygon[i].easting;
+            const double nn = polygon[i].northing;
+            if (e < b.minE) b.minE = e;
+            if (e > b.maxE) b.maxE = e;
+            if (nn < b.minN) b.minN = nn;
+            if (nn > b.maxN) b.maxN = nn;
+        }
+        b.valid = true;
+        return b;
+    }
+
+    static inline bool PolygonBoundsContain(const PolygonBounds &b, double easting, double northing) {
+        if (!b.valid)
+            return true; // no bounds: fall through to the full test
+        return easting >= b.minE && easting <= b.maxE
+            && northing >= b.minN && northing <= b.maxN;
+    }
+
+    // Same ray cast as the overloads above, preceded by a bbox reject.
+    // Identical results - the reject only removes points that provably cannot
+    // be inside the polygon.
+    static inline bool IsPointInPolygon(const QVector<Vec2> &polygon,
+                                        const PolygonBounds &bounds, Vec2 testPoint) {
+        if (!PolygonBoundsContain(bounds, testPoint.easting, testPoint.northing))
+            return false;
+        return IsPointInPolygon(polygon, testPoint);
+    }
+
+    static inline bool IsPointInPolygon(const QVector<Vec2> &polygon,
+                                        const PolygonBounds &bounds, Vec3 testPoint) {
+        if (!PolygonBoundsContain(bounds, testPoint.easting, testPoint.northing))
+            return false;
+        return IsPointInPolygon(polygon, testPoint);
     }
 
     static inline int GetLineIntersection(double p0x, double p0y, double p1x, double p1y,

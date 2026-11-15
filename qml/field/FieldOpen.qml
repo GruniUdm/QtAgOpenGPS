@@ -5,7 +5,6 @@
 import QtQuick
 import QtQuick.Controls.Fusion
 import QtQuick.Layouts
-import QtQuick.Controls.Material
 import AOG
 
 import ".."
@@ -23,11 +22,16 @@ Dialog {
         parent.visible = true
     }
 
+    background: Rectangle {
+        color: aogInterface.backgroundColor
+    }
+
     property int sortBy: 1
 
     TopLine{
         id: topLine
         titleText: qsTr("Open Field")
+        onBtnCloseClicked: fieldOpen.visible = false
     }
 
     FieldTable {
@@ -67,7 +71,7 @@ Dialog {
         anchors.leftMargin: 5
         anchors.bottom: parent.bottom
         //color: "white"
-        color: Material.backgroundColor
+        color: aogInterface.backgroundColor
         Row {
             anchors.fill: parent
             spacing: 4

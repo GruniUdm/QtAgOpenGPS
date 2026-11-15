@@ -80,6 +80,7 @@ public:
     double goalPointLookAhead = 1.0;
     double goalPointLookAheadHold = 1.0;
     double goalPointLookAheadMult = 1.0;
+    double goalPointAcquireFactor = 0.9;
     double uturnCompensation = 0.0;
 
     double stanleyDistanceErrorGain = 1.0;
@@ -154,6 +155,7 @@ public:
     SIMPLE_BINDABLE_PROPERTY (double, avgPivDistance)
     SIMPLE_BINDABLE_PROPERTY (double, avgSpeed)
     SIMPLE_BINDABLE_PROPERTY (double, fixHeading)
+    SIMPLE_BINDABLE_PROPERTY (double, guidanceSteerAngleDeg)
 
 signals:
     //void setLookAheadGoal(double);
@@ -271,6 +273,7 @@ private:
     Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(CVehicle, double, m_avgPivDistance, 32000, &CVehicle::avgPivDistanceChanged)
     Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(CVehicle, double, m_avgSpeed, 0, &CVehicle::avgSpeedChanged)
     Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(CVehicle, double, m_fixHeading, 0, &CVehicle::fixHeadingChanged)
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(CVehicle, double, m_guidanceSteerAngleDeg, 0, &CVehicle::guidanceSteerAngleDegChanged)
 
 };
 

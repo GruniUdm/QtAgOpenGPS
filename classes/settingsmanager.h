@@ -77,6 +77,7 @@ public:
     #include "settingsmanager_properties.h"
 
 signals:
+    // ===== GENERATED NOTIFY SIGNALS (447 signals) =====
     // Required for Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS signal references
     void menu_languageChanged();
     void feature_isOffsetFixOnChanged();

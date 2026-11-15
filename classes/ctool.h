@@ -27,7 +27,7 @@ class CTool: public QObject
     Q_OBJECT
 public:
     ///---- in settings
-    double width;
+    double width = 0.0;
     double applyWidth;
     ///----
     double halfWidth, contourWidth;

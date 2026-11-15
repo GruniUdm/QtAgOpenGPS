@@ -317,6 +317,7 @@ public:
     //very first fix to setup grid etc
     bool isFirstFixPositionSet = false, isGPSPositionInitialized = false;
     bool m_forceGPSReinitialization = false;  // PHASE 6.0.41: Force latStart/lonStart update on mode switch even if field open
+    bool m_exitSavePerformed = false;  // Guard: run full save only once on application exit
     bool /*isReverse = false (CVehicle),*/ isSteerInReverse = true, isSuperSlow = false, isAutoSnaptoPivot = false;
     double startGPSHeading = 0;
 
@@ -522,8 +523,8 @@ public:
     Q_INVOKABLE void fieldNewFrom(const QString& fieldName, const QString& sourceField, int fieldType);
     Q_INVOKABLE void fieldNewFromKML(const QString& fieldName, const QString& kmlPath);
     Q_INVOKABLE void fieldNewFromServer(const QString& fieldName, const QString& jsonData);
-    Q_INVOKABLE void fieldDelete(const QString& fieldName);
     Q_INVOKABLE QString getFieldBoundaryJson(const QString& fieldName);
+    Q_INVOKABLE int getFieldBoundaryCount(const QString& fieldName);
     Q_INVOKABLE QString getFieldFullJson(const QString& fieldName);
     Q_INVOKABLE bool importFieldFromJson(const QString &fieldName, const QString &jsonData);
 

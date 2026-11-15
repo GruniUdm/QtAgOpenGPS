@@ -60,7 +60,7 @@ Rectangle {
     }
 
     Component.onCompleted: {
-        console.debug(qmlLog, "toolIndex is ", toolIndex);
+        console.debug("SectionButtons ready, toolIndex=" + toolIndex);
     }
 
     Connections {
@@ -86,7 +86,7 @@ Rectangle {
         SectionButton {
 
             Component.onCompleted: {
-                console.log(qmlLog, model);
+                console.log("SectionButton created");
 
             }
             property int numSections: Tools.toolsProperties.tools[toolIndex].sectionButtonsModel.rowCount()
@@ -99,7 +99,7 @@ Rectangle {
             onButtonClicked: {
                 //toggle tri state
                 Tools.setSectionButtonState(toolIndex,model.buttonNumber, (model.state + 1 ) % 3)
-                console.debug(qmlLog, "button clicked: ",model.buttonNumber, " new state is ", model.state);
+                console.debug("button clicked:", model.buttonNumber, " new state:", model.state);
             }
         }
     }

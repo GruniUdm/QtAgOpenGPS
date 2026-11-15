@@ -34,11 +34,13 @@ Item {
 
     function setValue(value) {
         spinner.value = value
+        text_input.text = spinner.textFromValue(spinner.value, spinner.locale)
     }
 
     onBoundValueChanged: {
         value = boundValue
         spinner.value = boundValue
+        text_input.text = spinner.textFromValue(spinner.value, spinner.locale)
     }
 
     SpinBox{
@@ -58,7 +60,7 @@ Item {
 			//console.debug("enter was pressed.  ignore it.")
 		}
 
-        contentItem: TextInput {
+        contentItem: KeyboardTextInput {
             id: text_input
             text: spinner.textFromValue(spinner.value, spinner.locale)
             font: spinner.font
@@ -67,7 +69,11 @@ Item {
             verticalAlignment: Qt.AlignVCenter
             anchors.horizontalCenter: spinner.horizontalCenter
             anchors.verticalCenter: spinner.verticalCenter
-            readOnly: !spinner.editable
+            // The custom keyboard assigns readOnly while it edits, which would
+            // destroy a binding on it, so the natural value lives in
+            // baseReadOnly.  QQuickSpinBox only ever sets the cursor on its
+            // content item, never readOnly, so nothing else fights over it.
+            baseReadOnly: !spinner.editable
             validator: spinner.validator
             inputMethodHints: Qt.ImhFormattedNumbersOnly
         }

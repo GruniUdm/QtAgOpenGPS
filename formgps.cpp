@@ -144,9 +144,18 @@ FormGPS::FormGPS(QWidget *parent) : QQmlApplicationEngine(parent)
 
 FormGPS::~FormGPS()
 {
+    if (s_instance == this)
+        s_instance = nullptr;
     qDebug() << "FormGPS destructor START - cleaning up resources";
 
     // Phase 6.0.45: Memory leak fixes - 5-step QML cleanup sequence
+
+#ifndef Q_OS_ANDROID
+    // Android exit hardening: skip the destructive QML engine cache teardown.
+    // clearComponentCache()/collectGarbage() destroy the QQuickWindow and the
+    // scene graph while the Android activity is still finishing, which crashes
+    // and makes Android recreate the activity (splash / "app restarts").
+    // The OS reclaims process memory, so the leak-cleanup is unnecessary there.
 
     // Step 1: Clear QML engine component cache to free QQmlObjectCreator instances
     // Addresses: 90,513 leaked QQmlObjectCreator::createInstance() allocations
@@ -157,6 +166,9 @@ FormGPS::~FormGPS()
     // Addresses: 62,426 leaked QQmlObjectCreator::populateInstance() allocations
     collectGarbage();
     qDebug() << "QML garbage collection completed";
+#else
+    qDebug() << "QML component cache teardown skipped on Android (process exiting)";
+#endif
 
     // Step 3: Clear Qt image caches to free QPixmap/QImage allocations
     // Addresses: 94 MB QMovie leak + 15 MB QImage leaks

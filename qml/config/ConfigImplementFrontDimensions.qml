@@ -7,42 +7,46 @@ import QtQuick.Controls.Fusion
 //import Settings
 import AOG
 
-
 import ".."
 import "../components"
 
-Rectangle{
+Rectangle {
     id: configImpDimWin
     anchors.fill: parent
     color: aogInterface.backgroundColor
     visible: false
-    Image{
+
+    Image {
         id: image1
-        source: prefix + "/images/ToolHitchPageFront.png"
+        source: SettingsManager.vehicle_vehicleType === 1
+                ? prefix + "/images/ToolHitchPageFrontHarvester.png"
+                : prefix + "/images/ToolHitchPageFront.png"
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-		anchors.leftMargin: 7  * theme.scaleWidth
-		anchors.rightMargin: 7 * theme.scaleWidth
-		anchors.topMargin: 7 * theme.scaleHeight
-		anchors.bottomMargin: 7 * theme.scaleHeight
-        height: parent.height*.75
+        anchors.leftMargin: 7 * theme.scaleWidth
+        anchors.rightMargin: 7 * theme.scaleWidth
+        anchors.topMargin: 7 * theme.scaleHeight
+        anchors.bottomMargin: 7 * theme.scaleHeight
+        height: parent.height * 0.75
     }
-    SpinBoxCM{
+
+    SpinBoxCM {
         id: frontHitchLength
         anchors.top: image1.bottom
         anchors.right: parent.right
         anchors.rightMargin: parent.width * 0.45
         from: 10
-        to:3000
+        to: 3000
         // Threading Phase 1: Front hitch length (absolute value)
-        boundValue: SettingsManager.vehicle_hitchLength < 0 ? -SettingsManager.vehicle_hitchLength : SettingsManager.vehicle_hitchLength
+        boundValue: SettingsManager.vehicle_hitchLength < 0
+                    ? -SettingsManager.vehicle_hitchLength
+                    : SettingsManager.vehicle_hitchLength
         onValueModified: SettingsManager.vehicle_hitchLength = value
-        TextLine{
-            text: qsTr("Units: ")+ Utils.cm_unit_abbrev()
+        TextLine {
+            text: qsTr("Units: ") + Utils.cm_unit_abbrev()
             font.bold: true
             anchors.top: parent.bottom
         }
     }
-
 }

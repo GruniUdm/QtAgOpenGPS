@@ -117,7 +117,14 @@ void CTool::loadSettings()
     }
 
     zoneRanges = SettingsManager::instance()->tool_zones();
-    if (zoneRanges.size() > 0) {
+    // Zoned section logic below indexes zoneRanges[i] and zoneRanges[i+1]
+    // (loops up to i == 8) and treats 0 as an unused zone slot. A short
+    // list - e.g. an INI that stored only count + boundaries - crashed with
+    // QList::operator[] "index out of range" in zones mode
+    // (isSectionsNotZones=false). Pad it to the length the loops expect.
+    while (zoneRanges.size() < 9)
+        zoneRanges.append(0);
+    if (zoneRanges.value(0) > 0) {
         zones = zoneRanges[0];
     } else {
         qWarning(ctool_log) << "ERROR: tool_zones is empty! Size:" << zoneRanges.size();
@@ -437,7 +444,7 @@ void CTool::sectionCalcWidths()
         }
 
         //calculate tool width based on extreme right and left values
-        double width = fabs(section[0].positionLeft) + fabs(section[numOfSections - 1].positionRight);
+        width = (section[numOfSections - 1].positionRight) - (section[0].positionLeft);
         SettingsManager::instance()->setVehicle_toolWidth(width);
 
         //left and right tool position
@@ -725,7 +732,7 @@ void CTool::ProcessLookAhead(int gpsHz,
 
         bool hydLiftOn = CVehicle::instance()->isHydLiftOn();
         double avgSpd = CVehicle::instance()->avgSpeed();
-        qWarning() << "hydLift: isHydLiftOn:" << hydLiftOn << "avgSpeed:" << avgSpd << "autoBtnState:" << (int)autoBtnState;
+        qCDebug(ctool_log) << "hydLift: isHydLiftOn:" << hydLiftOn << "avgSpeed:" << avgSpd << "autoBtnState:" << (int)autoBtnState;
 
         if (hydLiftOn && avgSpd > 0.2 && autoBtnState == SectionState::Auto)
         {
@@ -1162,6 +1169,7 @@ void CTool::ProcessLookAhead(int gpsHz,
                 if (!section[j].isMappingOn)
                 {
                     if (triStrip[j].isDrawing)
+                    {
                         triStrip[j].TurnMappingOff(secColors[j],
                                                    section[triStrip[j].currentStartSectionNum].leftPoint,
                                                    section[triStrip[j].currentEndSectionNum].rightPoint,
@@ -1368,8 +1376,9 @@ void CTool::onSectionButtonStatechanged(int toolIndex, int sectionButtonNo, Sect
         sectionButtonState[sectionButtonNo] = new_state;
     } else {
         //Zones mode -- one button controls multiple sections
-        if (sectionButtonNo >= zones ) {
+        if (sectionButtonNo >= zones || sectionButtonNo + 1 >= zoneRanges.size()) {
             qWarning(ctool_log) << "ERROR! section button changed but it was out size of the number of zones defined";
+            return;
         }
 
         int zone_left = (sectionButtonNo == 0 ? 0 : zoneRanges[sectionButtonNo]);

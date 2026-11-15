@@ -174,7 +174,7 @@ Item {
             isChecked: VehicleInterface.isHydLiftOn
             checkable: true
             //disabled: btnHeadland.checked
-            //visible: SettingsManager.ardMac_isHydEnabled && btnHeadland.visible
+            visible: SettingsManager.ardMac_isHydEnabled && btnHeadland.visible
             icon.source: prefix + "/images/HydraulicLiftOff.png"
             iconChecked: prefix + "/images/HydraulicLiftOn.png"
             buttonText: qsTr("HydLift")

@@ -78,15 +78,9 @@ void FormGPS::UpdateFixPosition()
     // GPS frequency is calculated from frame timing
     nowHz = 1000.0 / swFrame.elapsed(); //convert ms into hz
 
-    // Phase 6.0.20 Task 24 Step 5.6: Remove artificial 20 Hz ceiling in simulation mode
-    // - Simulation mode: Show real CPU performance (can be 50+ Hz)
-    // - Real mode fallback: Apply limits only if GPS disconnected
-    // if (!SettingsManager::instance()->menu_isSimulatorOn()) {
-    //     // Real mode fallback protection (GPS disconnected scenario)
-    //     if (nowHz > 50) nowHz = 50;
-    //     if (nowHz < 3) nowHz = 3;
-    // }
-    // Simulation mode: No limits, show true CPU performance
+    // Clamp gpsHz like AgOpenGPS (matching C# original)
+    if (nowHz > 70) nowHz = 70;
+    if (nowHz < 3) nowHz = 3;
 
     double mc_actualSteerAngleDegrees = ModuleComm::instance()->actualSteerAngleDegrees();
 
@@ -256,7 +250,7 @@ void FormGPS::UpdateFixPosition()
                 pn.fix.northing = stepFixPts[0].northing;
 
                 CVehicle::instance()->vehicleProperties()->set_firstHeadingSet(true);
-                TimedMessageBox(2000, "Direction Reset", "Forward is Set");
+                TimedMessageBox(2000, tr("Direction Reset"), tr("Forward is Set"));
 
                 lastGPS = pn.fix;
 
@@ -1017,6 +1011,9 @@ void FormGPS::UpdateFixPosition()
         p_254.pgn[CPGN_FE::steerAngleHi] = (char)(CVehicle::instance()->guidanceLineSteerAngle >> 8);
         p_254.pgn[CPGN_FE::steerAngleLo] = (char)(CVehicle::instance()->guidanceLineSteerAngle);
 
+        // Sync guidance target angle for QML display (chart)
+        CVehicle::instance()->set_guidanceSteerAngleDeg(CVehicle::instance()->guidanceLineSteerAngle * 0.01);
+
         if (CVehicle::instance()->isChangingDirection() && ahrs.imuHeading == 99999)
             p_254.pgn[CPGN_FE::status] = 0;  // PHASE 6.0.29: Changing direction → OFF (match C# original)
 
@@ -1042,6 +1039,8 @@ void FormGPS::UpdateFixPosition()
         p_254.pgn[CPGN_FE::steerAngleHi] = (char)(CVehicle::instance()->guidanceLineSteerAngle >> 8);
         p_254.pgn[CPGN_FE::steerAngleLo] = (char)(CVehicle::instance()->guidanceLineSteerAngle);
 
+        // Sync guidance target angle for QML display (chart)
+        CVehicle::instance()->set_guidanceSteerAngleDeg(CVehicle::instance()->guidanceLineSteerAngle * 0.01);
 
     }
 
@@ -1399,7 +1398,7 @@ void FormGPS::processSectionLookahead() {
 
 #define USE_QPAINTER_BACKBUFFER
 
-    qDebug(qpos) << "Main callback thread is" << QThread::currentThread();
+    //qDebug(qpos) << "Main callback thread is" << QThread::currentThread();
     QImage back_buffer;
 
 #ifdef USE_QPAINTER_BACKBUFFER
@@ -1480,7 +1479,7 @@ void FormGPS::processSectionLookahead() {
     }
 
 #ifdef USE_QPAINTER_BACKBUFFER
-    qDebug(qpos) << "After threaded back buffer drawing, section lookahead finished at " << swFrame.elapsed();
+    //qDebug(qpos) << "After threaded back buffer drawing, section lookahead finished at " << swFrame.elapsed();
     }, Qt::QueuedConnection);
     });
 #endif
@@ -1534,9 +1533,8 @@ void FormGPS::CalculatePositionHeading()
     
     static int latencyLogCounter = 0;
     if (++latencyLogCounter % 500 == 0) { // Log every 500 updates (~10s at 50Hz actual frequency)
-        double actualHz = 1000000000.0 / intervalBetweenCalls; // Convert ns to Hz
-        qDebug(qpos) << "📊 UpdateFixPosition - Interval:" << intervalBetweenCalls/1000000 << "ms"
-                 << "Actual Hz:" << actualHz << "GPS Hz:" << gpsHz;
+        //qDebug(qpos) << "📊 UpdateFixPosition - Interval (ms):" << intervalBetweenCalls/1000000
+        //             << "GPS Hz:" << gpsHz;
     }
 
     //guidance look ahead distance based on time or tool width at least
@@ -1670,7 +1668,7 @@ void FormGPS::CalculatePositionHeading()
     //precalc the sin and cos of heading * -1
     CVehicle::instance()->sinSectionHeading = sin(-tool.toolPivotPos.heading);
     CVehicle::instance()->cosSectionHeading = cos(-tool.toolPivotPos.heading);
-    qDebug(qpos) << "tool.width:" << tool.width << "sectionTriggerStepDistance" << CVehicle::instance()->sectionTriggerStepDistance;
+    //qDebug(qpos) << "tool.width:" << tool.width << "sectionTriggerStepDistance" << CVehicle::instance()->sectionTriggerStepDistance;
 
 }
 

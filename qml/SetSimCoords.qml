@@ -13,7 +13,12 @@ Rectangle{
     visible: false
     function show(){
         setSimCoordsRoot.visible = true
-        console.log("showing in setsim")
+        // C# FormNumeric pre-fills the box with the current value; the fields
+        // here only had placeholderText, so an empty lat/lon opened the custom
+        // keyboard with nothing in its preview strip (and OK wrote NaN).
+        // set_without_onchange() also pins the '.' decimal point.
+        latInput.set_without_onchange(SettingsManager.gps_simLatitude)
+        lonInput.set_without_onchange(SettingsManager.gps_simLongitude)
     }
     Comp.TextLine{
         id: textSimCoords

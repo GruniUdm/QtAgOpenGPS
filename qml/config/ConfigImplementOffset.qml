@@ -138,9 +138,9 @@ Rectangle{
                 onValueChanged: {
                     // Threading Phase 1: Update tool overlap with overlap/gap direction
                     if(overlap.checked){
-                        SettingsManager.vehicle_toolOverlap = -value
-                    } else {
                         SettingsManager.vehicle_toolOverlap = value
+                    } else {
+                        SettingsManager.vehicle_toolOverlap = -value
                     }
                 }
             }

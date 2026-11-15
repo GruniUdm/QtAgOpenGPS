@@ -111,9 +111,22 @@ class FieldViewItem : public QQuickItem
     Q_PROPERTY(bool showCoverage READ showCoverage WRITE setShowCoverage NOTIFY showCoverageChanged BINDABLE bindableShowCoverage)
     Q_PROPERTY(bool showGuidance READ showGuidance WRITE setShowGuidance NOTIFY showGuidanceChanged BINDABLE bindableShowGuidance)
 
+    // ===== Vehicle Screen Position Properties (for click detection)
+    Q_PROPERTY(double vehicleScreenX READ vehicleScreenX NOTIFY vehicleScreenPosChanged)
+    Q_PROPERTY(double vehicleScreenY READ vehicleScreenY NOTIFY vehicleScreenPosChanged)
+    Q_PROPERTY(double vehicleScreenLeft READ vehicleScreenLeft NOTIFY vehicleScreenPosChanged)
+    Q_PROPERTY(double vehicleScreenTop READ vehicleScreenTop NOTIFY vehicleScreenPosChanged)
+    Q_PROPERTY(double vehicleScreenWidth READ vehicleScreenWidth NOTIFY vehicleScreenPosChanged)
+    Q_PROPERTY(double vehicleScreenHeight READ vehicleScreenHeight NOTIFY vehicleScreenPosChanged)
+
     // ===== Color Properties =====
     Q_PROPERTY(QColor guidanceColor READ guidanceColor WRITE setGuidanceColor NOTIFY guidanceColorChanged BINDABLE bindableGuidanceColor)
     Q_PROPERTY(QColor backgroundColor READ backgroundColor WRITE setBackgroundColor NOTIFY backgroundColorChanged BINDABLE bindableBackgroundColor)
+
+    // True while a pan drag has moved far enough to be considered a drag rather
+    // than a click. Lets the QML mouse area suppress click handling (flag marks)
+    // after the user has panned the map.
+    Q_PROPERTY(bool panDragged READ panDragged NOTIFY panDraggedChanged)
 
 public:
     explicit FieldViewItem(QQuickItem *parent = nullptr);
@@ -157,6 +170,17 @@ public:
     void setBackgroundColor(const QColor &color);
     QBindable<QColor> bindableBackgroundColor();
 
+    // ===== Vehicle Screen Position =====
+    double vehicleScreenX() const { return m_vehicleScreenX; }
+    double vehicleScreenY() const { return m_vehicleScreenY; }
+    double vehicleScreenLeft() const { return m_vehicleScreenLeft; }
+    double vehicleScreenTop() const { return m_vehicleScreenTop; }
+    double vehicleScreenWidth() const { return m_vehicleScreenWidth; }
+    double vehicleScreenHeight() const { return m_vehicleScreenHeight; }
+
+    // ===== Pan Drag State =====
+    bool panDragged() const { return m_panDragged; }
+
     // ===== Public Methods =====
     Q_INVOKABLE void requestUpdate();  // Call this instead of update() to also sync singleton data
     Q_INVOKABLE void updateVehicle();
@@ -193,6 +217,9 @@ signals:
     void boundaryColorChanged();
     void guidanceColorChanged();
     void backgroundColorChanged();
+
+    // Pan drag signal
+    void panDraggedChanged();
 
 protected:
     // ===== Core Scene Graph Methods =====
@@ -270,6 +297,14 @@ private:
         bool hasGuidance = false;
     };
     RenderData m_renderData;
+
+    // ===== Vehicle Screen Position (computed in updatePolish) =====
+    double m_vehicleScreenX = 0;
+    double m_vehicleScreenY = 0;
+    double m_vehicleScreenLeft = 0;
+    double m_vehicleScreenTop = 0;
+    double m_vehicleScreenWidth = 0;
+    double m_vehicleScreenHeight = 0;
 
     // ===== Grouped Property Objects =====
     CameraProperties *m_camera = nullptr;

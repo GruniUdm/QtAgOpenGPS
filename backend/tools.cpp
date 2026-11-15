@@ -195,6 +195,8 @@ void Tools::generateToolFromSettings() {
     } else {
         QVector<int> zoneRanges;
         zoneRanges = SettingsManager::instance()->tool_zones();
+        while (zoneRanges.size() < 9)
+            zoneRanges.append(0);
         if (zoneRanges.size() > 1) {
             numButtons = zoneRanges[0];
             newTool->set_zones(zoneRanges.mid(1));
@@ -251,8 +253,12 @@ void Tools::generateToolFromSettings() {
     for (i = 0 ; i < numSections; i++) {
         newTool->createSection();
         if (SettingsManager::instance()->tool_isSectionsNotZones()) {
-            newTool->sections()[i]->set_leftPosition(sectionPos[i]);
-            newTool->sections()[i]->set_rightPosition(sectionPos[i+1]);
+            // sectionPos[] has 17 entries; clamp so more sections can't
+            // read out of bounds.
+            int leftIdx = qMin(i, 16);
+            int rightIdx = qMin(i + 1, 16);
+            newTool->sections()[i]->set_leftPosition(sectionPos[leftIdx]);
+            newTool->sections()[i]->set_rightPosition(sectionPos[rightIdx]);
         } else {
             newTool->sections()[i]->set_leftPosition(rowLeft + i*rowUnitWidth);
             newTool->sections()[i]->set_rightPosition(rowLeft + (i+1)*rowUnitWidth);

@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Fusion
 
-TextField {
+KeyboardTextField {
 	id: root
 	property double bottomVal: 1
 	property double topVal: 100

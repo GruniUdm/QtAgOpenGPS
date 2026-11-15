@@ -48,6 +48,7 @@ Drawer {
                 onClicked: { fieldMenu.visible = false ; fieldOpen.sortBy = 2 ; fieldOpen.visible = true; TracksInterface.select(-1);}
             }
             IconButtonTextBeside{
+                visible: false
                 objectName: "btnFieldISOXML"
                 isChecked: false
                 text: qsTr("ISO-XML")
@@ -109,16 +110,15 @@ Drawer {
                 icon.source: prefix + "/images/FilePrevious.png"
                 // Threading Phase 1: Resume field enable check
                 enabled: SettingsManager.f_currentDir !== "Default" && !Backend.isJobStarted
-                onEnabledChanged: fieldToResumeText.visible = enabled
+                //onEnabledChanged: fieldToResumeText.visible = enabled
 
                 onClicked: {
                     fieldMenu.visible = false
                     aog.fieldOpen(SettingsManager.f_currentDir) // Qt 6.8 MODERN: Direct Q_INVOKABLE call
                 }
-                Text{ //show which field will be enabled
+                Text{
                     id: fieldToResumeText
-                    visible: false
-                    onVisibleChanged: console.log("rtxt: " + fieldToResumeText.visible)
+                    visible: parent.enabled           // или: SettingsManager.f_currentDir !== "Default" && !Backend.isJobStarted
                     anchors.left: parent.horizontalCenter
                     anchors.bottom: parent.bottom
                     anchors.bottomMargin: 5

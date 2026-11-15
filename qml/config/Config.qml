@@ -26,6 +26,9 @@ Dialog {
     title: qsTr("General Settings")
 
     onVisibleChanged: {
+        if (visible) {
+            VehicleInterface.requestVehicleUpdateList()
+        }
         vehicleMenu.checked = false
         implementMenuBtn.checked = false
         sourcesMenubtn.checked = false

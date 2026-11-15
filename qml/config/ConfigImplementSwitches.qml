@@ -49,9 +49,14 @@ Rectangle{
 			IconButtonTextBeside{
 				icon.source: prefix + "/images/HydraulicLiftOff.png"
                 checkable: true
-                // Threading Phase 1: Remote work system enable
-                isChecked: SettingsManager.f_isRemoteWorkSystemOn
-                onCheckedChanged: SettingsManager.f_isRemoteWorkSystemOn = checked
+                // Threading Phase 1: Work switch enable (mirrors C# ConfigTool chkSelectWorkSwitch)
+                isChecked: SettingsManager.f_isWorkSwitchEnabled
+                onCheckedChanged: {
+                    SettingsManager.f_isWorkSwitchEnabled = checked
+                    // C# ConfigTool.Designer.cs: isRemoteWorkSystemOn auto-derived from switch enables
+                    SettingsManager.f_isRemoteWorkSystemOn =
+                        SettingsManager.f_isSteerWorkSwitchEnabled || checked
+                }
 				text: qsTr("Work Switch")
 			}
 
@@ -63,7 +68,7 @@ Rectangle{
                 id: workSwitchMan
 				icon.source: prefix + "/images/ManualOff.png"
                 checkable: true
-                enabled: SettingsManager.f_isRemoteWorkSystemOn
+                enabled: SettingsManager.f_isWorkSwitchEnabled
                 isChecked: SettingsManager.f_isWorkSwitchManualSections
                 onCheckedChanged: SettingsManager.f_isWorkSwitchManualSections = checked
 				text: qsTr("Manual Sections")
@@ -73,7 +78,7 @@ Rectangle{
                 id: workSwitchAuto
 				icon.source: prefix + "/images/SectionMasterOff.png"
                 checkable: true
-                enabled: SettingsManager.f_isRemoteWorkSystemOn
+                enabled: SettingsManager.f_isWorkSwitchEnabled
                 isChecked: !SettingsManager.f_isWorkSwitchManualSections
                 onCheckedChanged: SettingsManager.f_isWorkSwitchManualSections = !checked
 				text: qsTr("Auto Sections")
@@ -90,6 +95,7 @@ Rectangle{
 				colorChecked2: "green"
 				colorChecked3: "green"
                 checkable: true
+                enabled: SettingsManager.f_isWorkSwitchEnabled
                 // Threading Phase 1: Work switch active low logic
                 isChecked: SettingsManager.f_isWorkSwitchActiveLow
                 onCheckedChanged: SettingsManager.f_isWorkSwitchActiveLow = checked
@@ -127,7 +133,12 @@ Rectangle{
 			IconButtonTextBeside{
                 // Threading Phase 1: Steer work switch enable
                 isChecked: SettingsManager.f_isSteerWorkSwitchEnabled
-                onCheckedChanged: SettingsManager.f_isSteerWorkSwitchEnabled = checked
+                onCheckedChanged: {
+                    SettingsManager.f_isSteerWorkSwitchEnabled = checked
+                    // C# ConfigTool.Designer.cs: isRemoteWorkSystemOn auto-derived from switch enables
+                    SettingsManager.f_isRemoteWorkSystemOn =
+                        SettingsManager.f_isWorkSwitchEnabled || checked
+                }
                 checkable: true
 				text: qsTr("Steer Switch")
 				icon.source: prefix + "/images/AutoSteerOff.png"
@@ -153,6 +164,7 @@ Rectangle{
                 isChecked: !SettingsManager.f_isSteerWorkSwitchManualSections
                 onCheckedChanged: SettingsManager.f_isSteerWorkSwitchManualSections = !checked
                 enabled: SettingsManager.f_isSteerWorkSwitchEnabled
+                checkable: true
                 text: qsTr("Auto Sections")
 				icon.source: prefix + "/images/SectionMasterOff.png"
 			}

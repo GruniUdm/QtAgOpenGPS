@@ -95,6 +95,11 @@ Window {
     Component.onCompleted: {
         // Singletons created on first access. No need to check if they
         // exist.
+        if (SettingsManager.display_isStartFullscreen === true)
+            // Same path as the MainTopPanel fullscreen button: showFullScreen()
+            // (a bare `visibility = Window.FullScreen` assignment left the
+            // Android gesture/nav strip visible at the bottom on this build).
+            Qt.callLater(function() { mainWindow.showFullScreen(); });
         console.log(qmlLog, "=== FACTORY FUNCTION DEBUG ===")
         console.log(qmlLog, "Settings available:", typeof SettingsManager !== 'undefined')
         console.log(qmlLog, "TracksInterface available:", typeof TracksInterface !== 'undefined')
@@ -482,7 +487,7 @@ Window {
 
         anchors.top: topLine.bottom
         anchors.left: parent.left
-        anchors.right: parent.right
+        anchors.right: mainWindow.activeRightView !== "" ? rightDock.left : parent.right
         anchors.bottom: parent.bottom
         //z: -1
 
@@ -506,30 +511,27 @@ Window {
             id: mainMouseArea
             anchors.fill: parent
 
-            property int fromX: 0
-            property int fromY: 0
-            property Matrix4x4 clickModelView
-            property Matrix4x4 clickProjection
-            property Matrix4x4 panModelView
-            property Matrix4x4 panProjection
-
-            onClicked: function(mouse) {
-                parent.clicked(mouse)
-            }
-
-            onPressed: if(panButton.checked){
-                           //save a copy of the coordinates
-                           fromX = mouseX
-                           fromY = mouseY
+            // Panning is done in C++ (FieldViewItem) so the drag uses the same
+            // projection/view matrices as rendering and stays correct for any
+            // camera mode (2D/3D, north/free) and zoom level.
+            onPressed: if (displayButtons.panEnabled) {
+                           fieldView.panBegin(mouseX, mouseY)
                        }
 
-            onPositionChanged: if(panButton.checked){
-                                    var scale = fieldView.width * (fieldView.camera.zoom)/2000000
-                                    fieldView.camera.panOffsetX += (mouseX - fromX) * scale
-                                    fieldView.camera.panOffsetY += (fromY - mouseY) * scale
-                                    fromX = mouseX
-                                    fromY = mouseY
+            onPositionChanged: if (displayButtons.panEnabled) {
+                                    fieldView.panMove(mouseX, mouseY)
                                 }
+
+            onReleased: if (displayButtons.panEnabled) {
+                             fieldView.panEnd()
+                         }
+
+            onClicked: function(mouse) {
+                // A pan drag must not be treated as a click (it would drop a flag mark).
+                if (fieldView.panDragged)
+                    return
+                parent.clicked(mouse)
+            }
 
             onWheel:(wheel)=>{
                         if (wheel.angleDelta.y > 0) {
@@ -541,8 +543,8 @@ Window {
 
             Image {
                 id: reverseArrow
-                x: VehicleInterface.screenCoord.x - 150
-                y: VehicleInterface.screenCoord.y - height
+                x: fieldView.vehicleScreenX - 150
+                y: fieldView.vehicleScreenY - height
                 width: 70 * theme.scaleWidth
                 height: 70 * theme.scaleHeight
                 source: prefix + "/images/Images/z_ReverseArrow.png"
@@ -551,16 +553,14 @@ Window {
             MouseArea{
                 //button that catches any clicks on the vehicle in the GL Display
                 id: resetDirection
+                x: fieldView.vehicleScreenLeft
+                y: fieldView.vehicleScreenTop
+                width: fieldView.vehicleScreenWidth
+                height: fieldView.vehicleScreenHeight
                 onClicked: {
-                    //isn't this redundant with the onPressed?
                     Backend.resetDirection()
                     console.log(qmlLog, "reset direction clicked")
                 }
-                propagateComposedEvents: true
-                x: VehicleInterface.screenBounding.x
-                y: VehicleInterface.screenBounding.y
-                width: VehicleInterface.screenBounding.width
-                height: VehicleInterface.screenBounding.height
                 onPressed: (mouse)=>{
                                Backend.resetDirection()
                                console.log(qmlLog, "reset direction pressed")
@@ -702,6 +702,7 @@ Window {
             anchors.right: parent.right
             anchors.rightMargin: rightColumn.width + 10
             anchors.bottomMargin: 6
+            visible: mainWindow.activeRightView === "" && Backend.isJobStarted && leftColumn.visible
 
         }
 
@@ -716,24 +717,16 @@ Window {
             anchors.right: rightColumn.left
             anchors.bottom: bottomButtons.top
             visible: !noGPS.visible
-            Comp.IconButtonTransparent{ //button to pan around main GL
-                id: panButton
-                implicitWidth: 50
-                implicitHeight: 50 * theme.scaleHeight
-                checkable: true
-                anchors.top: parent.top
-                anchors.left: parent.left
-                anchors.margins: 30
-                icon.source: prefix + "/images/Pan.png"
-                iconChecked: prefix + "/images/SwitchOff.png"
-                onClicked: {
-                    if (!checked) {
-                        fieldView.camera.panOffsetX = 0
-                        fieldView.camera.panOffsetY = 0
-                    }
 
-                }
-            }
+            // Offset between the center of inner and the center of the
+            // FieldViewItem rendering area. Used to keep the lightbar (and the
+            // elements following it) centered on the map instead of on the
+            // area between the button columns, which shifts when the right
+            // column appears or the right dock is opened.
+            readonly property real fieldViewCenterOffset:
+                (fieldView.width > 0 && inner.width > 0)
+                ? (fieldView.x + fieldView.width / 2) - (inner.x + inner.width / 2)
+                : 0
             Image{
                 id: hydLiftIndicator
                 property bool isDown: VehicleInterface.hydLiftDown
@@ -779,7 +772,7 @@ Window {
                 visible: SettingsManager.gps_isRTK
                 anchors.top: simulatorOnText.bottom
                 anchors.topMargin: 30
-                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.horizontalCenter: simulatorOnText.horizontalCenter
                 text: qsTr("Lost RTK")
                 font.pixelSize: 65
                 color: "#cc5200"
@@ -792,7 +785,7 @@ Window {
                         text = "Lost RTK"
                 }
                 onTextChanged: if (ageAlarm.text.length > 0)
-                                   console.log(qmlLog, "rtk alarm sound")
+                    console.log("rtk alarm sound")
 
             }
 
@@ -816,8 +809,9 @@ Window {
             LightBar {
                 id: lightbar
                 anchors.top: parent.top
+                anchors.topMargin: 5
                 anchors.horizontalCenter: parent.horizontalCenter
-                anchors.margins: 5
+                anchors.horizontalCenterOffset: inner.fieldViewCenterOffset
                 dotDistance: VehicleInterface.avgPivDistance / 10 //avgPivotDistance is averaged
                 visible: (VehicleInterface.guidanceLineDistanceOff !== 32000 &&
                           SettingsManager.menu_isLightBarOn) ?
@@ -827,8 +821,8 @@ Window {
             TrackNum {
                 id: tracknum
                 anchors.top: lightbar.bottom
-                anchors.horizontalCenter: parent.horizontalCenter
-                anchors.margins: 5
+                anchors.topMargin: 5
+                anchors.horizontalCenter: lightbar.horizontalCenter
 
                 font.pixelSize: 24
 
@@ -954,7 +948,7 @@ Window {
             }
             Comp.ToolsSectionButtons {
                 id: sectionButtons
-                visible: Backend.isJobStarted ? true : false
+                visible: Backend.isJobStarted && mainWindow.activeRightView === ""
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: simBarRect.top
                 anchors.bottomMargin: 8
@@ -986,6 +980,7 @@ Window {
             }
 
             Tracks.TrackButtons{
+                mainWindowRef: mainWindow
                 id: trackButtons
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
@@ -999,33 +994,21 @@ Window {
                 visible: false
                 z: 100
             }
-            Comp.IconButtonTransparent{ //button on bottom left to show/hide the bottom and right buttons
-                id: toggleButtons
-                anchors.left: parent.left
-                anchors.bottom: parent.bottom
-                anchors.margins: 25
-                visible: Backend.isJobStarted
-                width: 45 * theme.scaleWidth
-                height: 25 * theme.scaleHeight
-                icon.source: prefix + "/images/MenuHideShow.png"
-                onClicked: if(leftColumn.visible){
-                               leftColumn.visible = false
-                           }else{
-                               leftColumn.visible = true
-                           }
-            }
             Compass{
                 id: compass
                 anchors.top: parent.top
+                anchors.topMargin: 10
                 anchors.right: zoomBtns.left
+                anchors.rightMargin: 10
                 heading: -Utils.radians_to_deg(VehicleInterface.fixHeading)
                 visible: SettingsManager.menu_isCompassOn
             }
             Column{
                 id: zoomBtns
-                anchors.right: parent.right
                 anchors.top: parent.top
-                anchors.margins: 10
+                anchors.topMargin: 10
+                anchors.right: parent.right
+                anchors.rightMargin: mainWindow.activeRightView !== "" ? rightDock.width + 10 : 10
                 spacing: 100
                 width: children.width
                 Comp.IconButton{
@@ -1225,11 +1208,11 @@ Window {
             height: 300  * theme.scaleHeight
             width: 400  * theme.scaleWidth
             xval1: ModuleComm.actualSteerAngleDegrees
-            xval2: VehicleInterface.driveFreeSteerAngle
+            xval2: VehicleInterface.guidanceSteerAngleDeg
             axismin: -10
             axismax: 10
             lineName1:"Actual " + Math.round(ModuleComm.actualSteerAngleDegrees *10) / 10
-            lineName2: "SetPoint " + Math.round(VehicleInterface.driveFreeSteerAngle *10) / 10
+            lineName2: "SetPoint " + Math.round(VehicleInterface.guidanceSteerAngleDeg *10) / 10
             chartName: qsTr("Steer Chart")
             visible: false
             function show(){
@@ -1362,6 +1345,7 @@ Window {
                 icon.source: prefix + "/images/ExitAOG.png"
                 onClicked: {
                     Backend.applicationClosing = true  // Save vehicle when exiting app (Qt 6.8 binding)
+                    console.log(qmlLog, "[EXIT] closeDialog confirmed - calling Qt.quit()")
                     Qt.quit()
                 }
             }

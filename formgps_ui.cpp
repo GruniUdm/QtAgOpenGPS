@@ -503,7 +503,7 @@ void FormGPS::resetDirection(){
     //isFirstHeadingSet = false;
 
     CVehicle::instance()->setIsReverse(false);
-    TimedMessageBox(2000, "Reset Direction", "Drive Forward > 1.5 kmh");
+    TimedMessageBox(2000, tr("Reset Direction"), tr("Drive Forward > 1.5 kmh"));
 }
 
 void FormGPS::contourPriority(bool isRight) {
@@ -550,7 +550,10 @@ void FormGPS::on_language_changed() {
     QDEBUG << "Changing language to:" << lang;
 
 #ifdef Q_OS_ANDROID
-    // Для Android - упрощенный подход
+    // Android: translation files live in APK assets
+    // (the ":/qt/qml/AOG/i18n/..." resource is not embedded in Android builds,
+    //  and a failed QTranslator::load() CLEARS the loaded contents. So this branch
+    //  must be fully self-contained, never falling through to the resource path.)
     QStringList paths;
     paths << QString("assets:/i18n/qml_%1.qm").arg(lang);
     paths << QString(":/i18n/qml_%1.qm").arg(lang);
@@ -579,12 +582,9 @@ void FormGPS::on_language_changed() {
     if (translationLoaded) {
         QCoreApplication::installTranslator(m_translator);
         this->retranslate();
-        //qDebug() << "Language switched to:" << lang;
     }
-
-#endif
-
-    // Load translation file (note: CMake generates resources with i18n/ prefix)
+#else
+    // Desktop: translation files compiled into the QML module resources
     if (m_translator->load(QString(":/qt/qml/AOG/i18n/i18n/qml_%1.qm").arg(lang))) {
         QCoreApplication::installTranslator(m_translator);
         QDEBUG << "Translation loaded and installed successfully";
@@ -595,6 +595,7 @@ void FormGPS::on_language_changed() {
     } else {
         QDEBUG << "Failed to load translation for language:" << lang;
     }
+#endif
 }
 
 void FormGPS::headland_save() {
@@ -675,24 +676,11 @@ void FormGPS::initializeQMLInterfaces()
 
 
     auto setup_gl_callbacks = [this]() {
+        // aogRenderer is the FieldViewItem from MainWindow.qml.  It renders
+        // itself through the scene graph, so the old AOGRenderer paint/init
+        // callbacks are not installed any more.  clicked/dragged are QML
+        // signals declared on that item.
         openGLControl = qobject_cast<QQuickItem *>(Backend::instance()->aogRenderer);
-        QDEBUG << "🎯 Setting up OpenGL callbacks - InterfaceProperty verified safe";
-        openGLControl->setProperty("callbackObject",QVariant::fromValue((void *) this));
-        openGLControl->setProperty("initCallback",QVariant::fromValue<std::function<void (void)>>(std::bind(&FormGPS::openGLControl_Initialized, this)));
-#ifdef USE_INDIRECT_RENDERING
-        //do indirect rendering for now.
-        openGLControl->setProperty("paintCallback",QVariant::fromValue<std::function<void (void)>>(std::bind(&FormGPS::render_main_fbo,this)));
-#else
-        //direct rendering in the QML render thread.  Will need locking to be safe.
-        openGLControl->setProperty("paintCallback",QVariant::fromValue<std::function<void (void)>>(std::bind(&FormGPS::oglMain_Paint,this)));
-#endif
-#ifdef USE_QSGRENDERNODE
-        openGLControl->setProperty("cleanupCallback",QVariant::fromValue<std::function<void (void)>>(std::bind(&FormGPS::openGLControl_Shutdown,this)));
-#else
-
-        openGLControl->setProperty("samples",SettingsManager::instance()->display_antiAliasSamples());
-        static_cast<AOGRendererInSG *>(openGLControl)->setMirrorVertically(true);
-#endif
         connect(openGLControl,SIGNAL(clicked(QVariant)),this,SLOT(onGLControl_clicked(QVariant)));
         connect(openGLControl,SIGNAL(dragged(int,int,int,int)),this,SLOT(onGLControl_dragged(int,int,int,int)));
         QDEBUG << "✅ OpenGL callbacks configured - rendering can now safely access InterfaceProperty";

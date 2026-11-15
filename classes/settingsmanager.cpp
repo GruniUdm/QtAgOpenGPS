@@ -509,6 +509,18 @@ void SettingsManager::syncPropertiesFromQSettings()
         else if (key == "as/sideHillCompensation") m_as_sideHillCompensation.setValue(value.toDouble());
     }
 
+    // Emit group-changed signals so connected objects reload their settings
+    emit asGroupChanged();
+    emit vehicleGroupChanged();
+    emit toolGroupChanged();
+    emit sectionGroupChanged();
+    emit featureGroupChanged();
+    emit colorGroupChanged();
+    emit headlandGroupChanged();
+    emit menuGroupChanged();
+    emit displayGroupChanged();
+    emit camGroupChanged();
+
     qDebug() << "SettingsManager: syncPropertiesFromQSettings() completed";
 }
 

@@ -120,6 +120,12 @@ FieldViewItem::FieldViewItem(QQuickItem *parent)
     connect(m_camera, &CameraProperties::rotationChanged, this, &FieldViewItem::requestUpdate);
     connect(m_camera, &CameraProperties::pitchChanged, this, &FieldViewItem::requestUpdate);
     connect(m_camera, &CameraProperties::fovChanged, this, &FieldViewItem::requestUpdate);
+    // Pan offsets feed directly into buildViewMatrix(), so a pan must schedule a
+    // repaint just like any other camera change. Without these two the scene graph
+    // was never marked dirty during a drag and the map only caught up on the next
+    // GPS-driven repaint (i.e. after the mouse button was released).
+    connect(m_camera, &CameraProperties::panOffsetXChanged, this, &FieldViewItem::requestUpdate);
+    connect(m_camera, &CameraProperties::panOffsetYChanged, this, &FieldViewItem::requestUpdate);
 
     // Track geometry depends on the view matrix (near-plane clipping and subdivision
     // produce view-dependent vertices), so rebuild whenever zoom, pitch, or rotation

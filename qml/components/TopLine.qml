@@ -8,8 +8,10 @@ import QtQuick.Controls.Fusion
 
 Rectangle{
     property string titleText: ""
+    property bool maximize: false
     signal btnCloseClicked()
     signal btnHelpClicked()
+    signal btnMaximizeClicked()
     id: topLine
     anchors.top: parent.top
     anchors.left: parent.left
@@ -25,15 +27,41 @@ Rectangle{
     }
     Button{
         objectName: "lineHelp"
+        id: btnHelp
         height: parent.height
         width: parent.height * 2
         text: "?"
         font.pixelSize: 15
-        anchors.right: btnClose.left
+        anchors.right: btnMaximize.visible ? btnMaximize.left : btnClose.left
         anchors.rightMargin: 10
         anchors.verticalCenter: parent.verticalCenter
         onClicked: topLine.btnHelpClicked()
     }
+
+    Button {
+        id: btnMaximize
+        anchors.right: btnClose.left
+        anchors.rightMargin: 10
+        height: parent.height
+        width: parent.height * 2
+        anchors.verticalCenter: parent.verticalCenter
+        visible: maximize
+
+        // Рисуем квадрат (иконку maximize) с помощью Rectangle
+        contentItem: Item {
+            Rectangle {
+                anchors.centerIn: parent
+                width: 20 * theme.scaleWidth
+                height: 20 * theme.scaleHeight
+                color: "transparent"
+                border.color: "black" // Цвет иконки
+                border.width: 2
+            }
+        }
+
+        onClicked: topLine.btnMaximizeClicked()
+    }
+
     Button{
         id: btnClose
         height: parent.height

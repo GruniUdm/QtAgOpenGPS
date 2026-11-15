@@ -99,8 +99,8 @@ import "wizards" as Wiz
                 id: webcam
                 icon.source: prefix + "/images/Webcam.png"
                 text: qsTr("IP Camera")
-                visible: true
-                onClicked: { cam1.visible = !cam1.visible; toolsMenu.close() }
+                visible: SettingsManager.feature_isWebCamOn === true
+                onClicked: { mainWindow.toggleRightView("camera"); toolsMenu.close() }
             }
 
             Comp.IconButtonTextBeside {
@@ -109,6 +109,15 @@ import "wizards" as Wiz
                 text: qsTr("Offset Fix")
                 // Threading Phase 1: Offset fix feature visibility
                 visible: SettingsManager.feature_isOffsetFixOn
+                enabled: Backend.isJobStarted
+                onClicked: {
+                    if (!Backend.isJobStarted) {
+                        aogInterface.timedMessage(2000, qsTr("Field Not Open"), qsTr("Start a new field"))
+                    } else {
+                        offsetFixDialog.show()
+                        toolsMenu.visible = false
+                    }
+                }
             }
         }
 

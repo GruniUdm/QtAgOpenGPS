@@ -23,6 +23,7 @@
 #include <QIcon>
 #include <QPermissions>
 #include <QTimer>
+#include <QSurfaceFormat>
 #ifdef Q_OS_ANDROID
 #include <QJniObject>
 #include <QJniEnvironment>
@@ -231,13 +232,49 @@ int main(int argc, char *argv[])
         "formgps_saveopen.qtagopengps=false\n"
         "formgps_settings.qtagopengps=false\n"
         "formgps_opengl.qtagopengps=false\n"
-        "qt.scenegraph.general=true\n"
+        "qt.scenegraph.general=false\n"
         "*.warning=true\n"
         "*.critical=true\n"
         "*.fatal=true"
     ));
 
-    qSetMessagePattern("%{time hh:mm:ss.zzz} [%{type}] %{function}:%{line} - %{message}");
+    // Cheap pattern: dropping %{time} and %{function}:%{line} removes a
+    // clock read and a symbol lookup for every message that does get logged.
+    qSetMessagePattern("[%{type}] %{category}: %{message}");
+
+    // QtQuick emits "Both point size and pixel size set. Using pixel size."
+    // whenever an item's font.pixelSize binding resolves against an inherited
+    // pointSize-resolved font (many items on the startup screen). It is
+    // benign - pixelSize wins - so drop it to keep the log readable.
+    static QtMessageHandler sPrevMsgHandler = qInstallMessageHandler(nullptr);
+    qInstallMessageHandler([](QtMsgType t, const QMessageLogContext& c, const QString& m) {
+        if (t == QtWarningMsg && m.startsWith("Both point size and pixel size"))
+            return;
+        if (sPrevMsgHandler)
+            sPrevMsgHandler(t, c, m);
+    });
+
+    // Multisampling for the Qt Quick window. Without it the 1px grid lines
+    // shimmer and break up while the camera moves, which is very visible on
+    // low resolution panels (e.g. RK3568 / Mali at 1280x800). Override with
+    // AOG_MSAA_SAMPLES (0 disables).
+    {
+#ifdef Q_OS_ANDROID
+        int samples = 0;
+#else
+        int samples = 4;
+#endif
+        bool ok = false;
+        const int envSamples = qEnvironmentVariableIntValue("AOG_MSAA_SAMPLES", &ok);
+        if (ok)
+            samples = envSamples;
+        if (samples > 0) {
+            QSurfaceFormat fmt = QSurfaceFormat::defaultFormat();
+            fmt.setSamples(samples);
+            QSurfaceFormat::setDefaultFormat(fmt);
+        }
+    }
+
     QApplication a(argc, argv);
 
     QString iconPath = findIconPath();
@@ -326,17 +363,40 @@ int main(int argc, char *argv[])
                 "()Landroid/app/Activity;");
 
             if (activity.isValid()) {
-                QJniObject permissionString = QJniObject::fromString("android.permission.READ_EXTERNAL_STORAGE");
-                jint result = activity.callMethod<jint>("checkSelfPermission", "(Ljava/lang/String;)I",
-                                                        permissionString.object<jstring>());
+                auto checkPermission = [&](const char* perm) -> bool {
+                    QJniObject permStr = QJniObject::fromString(perm);
+                    jint res = activity.callMethod<jint>("checkSelfPermission", "(Ljava/lang/String;)I",
+                                                         permStr.object<jstring>());
+                    qDebug(mainLog) << perm << "check result:" << res << "(0 = granted)";
+                    return (res == 0);
+                };
 
-                qDebug(mainLog) << "READ_EXTERNAL_STORAGE permission check result:" << result << "(0 = granted)";
-                hasPermission = (result == 0);
+                hasPermission = checkPermission("android.permission.READ_EXTERNAL_STORAGE")
+                             && checkPermission("android.permission.WRITE_EXTERNAL_STORAGE");
 
                 if (!hasPermission) {
-                    qDebug(mainLog) << "Storage permissions not granted for Android <11";
-                    qDebug(mainLog) << "Note: Standard permission request may not work with Qt Activity";
-                    qDebug(mainLog) << "Consider granting permissions manually in Android Settings";
+                    qDebug(mainLog) << "Storage permissions not granted for Android <11, requesting...";
+
+                    QJniEnvironment env;
+                    const int permCount = 2;
+                    jobjectArray permArray = env->NewObjectArray(
+                        permCount,
+                        env->FindClass("java/lang/String"),
+                        nullptr);
+
+                    jstring readPerm = env->NewStringUTF("android.permission.READ_EXTERNAL_STORAGE");
+                    jstring writePerm = env->NewStringUTF("android.permission.WRITE_EXTERNAL_STORAGE");
+                    env->SetObjectArrayElement(permArray, 0, readPerm);
+                    env->SetObjectArrayElement(permArray, 1, writePerm);
+                    env->DeleteLocalRef(readPerm);
+                    env->DeleteLocalRef(writePerm);
+
+                    activity.callMethod<void>("requestPermissions",
+                        "([Ljava/lang/String;I)V",
+                        permArray,
+                        1001);
+
+                    env->DeleteLocalRef(permArray);
                 }
             }
         }
@@ -419,6 +479,30 @@ int main(int argc, char *argv[])
     }
 
     int result = a.exec();
+
+#ifdef Q_OS_ANDROID
+    // Android exit hardening: DO NOT destructively tear down the QML engine
+    // (FormGPS IS the QQmlApplicationEngine). clearComponentCache()/collectGarbage()
+    // destroy the QQuickWindow and scene graph while the Android activity is still
+    // finishing, which crashes and makes Android recreate the activity (splash).
+    // The OS reclaims the process memory, so leak-cleanup is unnecessary here.
+    qDebug(mainLog) << "Exec returned - skipping QML engine teardown on Android";
+
+    // After main() returns Qt posts activity.finish() asynchronously and then calls
+    // exit() right away. The process dies while the activity is still TOP and
+    // ActivityManager restarts it (splash). Finish the task synchronously first.
+    // Called directly from this thread: it is a synchronous binder call, and the
+    // Android UI thread is not available to run posted runnables at this point.
+    {
+        QJniObject activity = QNativeInterface::QAndroidApplication::context();
+        if (activity.isValid())
+            activity.callMethod<void>("finishAndRemoveTask");
+        QJniEnvironment env;
+        env.checkAndClearExceptions();
+    }
+    qDebug(mainLog) << "Android activity finished before process exit";
+#else
     delete w;
+#endif
     return result;
 }

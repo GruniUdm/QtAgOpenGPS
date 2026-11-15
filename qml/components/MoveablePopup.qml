@@ -21,6 +21,7 @@ Popup {
 		onMouseXChanged: rootPopup.x += (mouseX - lastMousePos.x)
 		onMouseYChanged: rootPopup.y += (mouseY - lastMousePos.y)
 	}
+    clip: true
 	background: Rectangle {
 		id: background
 		color: aogInterface.backgroundColor

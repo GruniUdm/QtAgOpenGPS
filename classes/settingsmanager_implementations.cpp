@@ -6,8 +6,10 @@
 #include "settingsmanager.h"
 
 // Generated implementations with Qt6 + QSettings persistence
+// Total implementations: 447
 
 
+// QString Implementations (62 properties)
 SETTINGS_PROPERTY_STRING_IMPL(menu_language, menu, "menu/language", "en", setMenu_language)
 SETTINGS_PROPERTY_STRING_IMPL(brand_HBrand, brand, "brand/HBrand", "AgOpenGPS", setBrand_HBrand)
 SETTINGS_PROPERTY_STRING_IMPL(brand_TBrand, brand, "brand/TBrand", "AGOpenGPS", setBrand_TBrand)
@@ -72,6 +74,7 @@ SETTINGS_PROPERTY_STRING_IMPL(transport_yield, transport, "transport/yield", "UD
 SETTINGS_PROPERTY_STRING_IMPL(transport_machine, transport, "transport/machine", "UDP", setTransport_machine)
 
 
+// bool Implementations (143 properties)
 SETTINGS_PROPERTY_IMPL(bool, feature_isOffsetFixOn, feature, "feature/isOffsetFixOn", false, setFeature_isOffsetFixOn)
 SETTINGS_PROPERTY_IMPL(bool, feature_isKeepOffsetFixOn, feature, "feature/isKeepOffsetFixOn", false, setFeature_isKeepOffsetFixOn)
 SETTINGS_PROPERTY_IMPL(bool, ardMac_isDanFoss, ardMac, "ardMac/isDanFoss", false, setArdMac_isDanFoss)
@@ -217,6 +220,7 @@ SETTINGS_PROPERTY_IMPL(bool, plough_isCalibrated, plough, "plough/isCalibrated",
 SETTINGS_PROPERTY_IMPL(bool, plough_autoWidthEnabled, plough, "plough/autoWidthEnabled", false, setPlough_autoWidthEnabled)
 
 
+// double Implementations (109 properties)
 SETTINGS_PROPERTY_IMPL(double, ab_lineLength, ab, "ab/lineLength", 1600, setAb_lineLength)
 SETTINGS_PROPERTY_IMPL(double, ardSteer_maxSpeed, ardSteer, "ardSteer/maxSpeed", 20, setArdSteer_maxSpeed)
 SETTINGS_PROPERTY_IMPL(double, ardSteer_minSpeed, ardSteer, "ardSteer/minSpeed", 0, setArdSteer_minSpeed)
@@ -328,6 +332,7 @@ SETTINGS_PROPERTY_IMPL(double, rate_calSpeed, rate, "rate/calSpeed", 8, setRate_
 SETTINGS_PROPERTY_IMPL(double, yield_binCapacity, yield, "yield/binCapacity", 6000.0, setYield_binCapacity)
 
 
+// int Implementations (81 properties)
 SETTINGS_PROPERTY_IMPL(int, ardMac_hydLowerTime, ardMac, "ardMac/hydLowerTime", 4, setArdMac_hydLowerTime)
 SETTINGS_PROPERTY_IMPL(int, ardMac_hydRaiseTime, ardMac, "ardMac/hydRaiseTime", 3, setArdMac_hydRaiseTime)
 SETTINGS_PROPERTY_IMPL(int, ardMac_setting0, ardMac, "ardMac/setting0", 0, setArdMac_setting0)
@@ -465,6 +470,7 @@ SETTINGS_PROPERTY_RECT_IMPL(window_bingMapSize, window, "window/bingMapSize", QR
 SETTINGS_PROPERTY_RECT_IMPL(window_formNudgeLocation, window, "window/formNudgeLocation", QRect(0, 0, 200, 200), setWindow_formNudgeLocation)
 
 
+// QVector<int> Implementations (10 properties)
 QVector<int> SettingsManager::relay_pinConfig() const {
     return m_relay_pinConfig.value();
 }

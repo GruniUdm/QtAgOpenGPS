@@ -52,8 +52,6 @@ signals:
 
     //on android permissions restrict what we can do
     //so import and export to zip files
-    void exportFieldZip(QString field_name, QString zipfilename);
-    void importFieldZip(QString zipfilename);
 
 private:
     Q_OBJECT_BINDABLE_PROPERTY(FieldInterface, QList<QVariant>, m_field_list, &FieldInterface::field_listChanged)

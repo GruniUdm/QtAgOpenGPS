@@ -86,6 +86,10 @@ void FormGPS::vehicle_load(QString vehicle_name) {
     qDebug() << "Vehicle load starting:" << filename;
     SettingsManager::instance()->loadJson(filename);
     qDebug() << "Vehicle JSON loaded successfully:" << filename;
+
+    // Sync CVehicle member variables from newly loaded SettingsManager values
+    CVehicle::instance()->loadSettings();
+    qDebug() << "CVehicle::loadSettings() completed after vehicle profile load";
 }
 
 void FormGPS::vehicle_delete(QString vehicle_name) {

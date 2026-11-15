@@ -119,6 +119,9 @@ CVehicle::CVehicle(QObject* parent)
     m_vehicleProperties->bindable_svennArrow().setBinding(
         settings->bindabledisplay_isSvennArrowOn().makeBinding()
     );
+    m_vehicleProperties->bindable_isVehicleImage().setBinding(
+        settings->bindabledisplay_isVehicleImage().makeBinding()
+    );
     m_vehicleProperties->bindable_steerAngle().setBinding(
         ModuleComm::instance()->bindable_actualSteerAngleDegrees().makeBinding()
         );
@@ -193,6 +196,7 @@ void CVehicle::loadSettings()
     goalPointLookAhead = SettingsManager::instance()->vehicle_goalPointLookAhead();
     goalPointLookAheadHold = SettingsManager::instance()->vehicle_goalPointLookAheadHold();
     goalPointLookAheadMult = SettingsManager::instance()->vehicle_goalPointLookAheadMult();
+    goalPointAcquireFactor = SettingsManager::instance()->vehicle_goalPointAcquireFactor();
 
     stanleyDistanceErrorGain = SettingsManager::instance()->vehicle_stanleyDistanceErrorGain();
     stanleyHeadingErrorGain = SettingsManager::instance()->vehicle_stanleyHeadingErrorGain();
@@ -272,28 +276,34 @@ double CVehicle::UpdateGoalPointDistance()
 
     double xTE = fabs(m_modeActualXTE);
 
-    //how far should goal point be away  - speed * seconds * kmph -> m/s then limit min value
-    double goalPointDistance = m_avgSpeed * goalPointLookAhead * 0.05 * goalPointLookAheadMult;
-    goalPointDistance += goalPointLookAhead;
+    // Match original C# (CVehicle.cs:105-139): smooth hold/acquire interpolation
+    double goalPointDistance = m_avgSpeed * 0.05 * goalPointLookAheadMult;
 
-    if (xTE < modeXTE)
+    double lookAheadHold = goalPointLookAheadHold;
+    double lookAheadAcquire = goalPointLookAheadHold * goalPointAcquireFactor;
+
+    if (xTE <= 0.1)
     {
-        if (modeTimeCounter > modeTime * 10)
-        {
-            goalPointDistance = m_avgSpeed * goalPointLookAheadHold * 0.05 * goalPointLookAheadMult;
-            goalPointDistance += goalPointLookAheadHold;
-        }
-        else
-        {
-            modeTimeCounter++;
-        }
+        goalPointDistance *= lookAheadHold;
+        goalPointDistance += lookAheadHold;
+    }
+    else if (xTE > 0.1 && xTE < 0.4)
+    {
+        xTE -= 0.1;
+
+        lookAheadHold = (1 - (xTE / 0.3)) * (lookAheadHold - lookAheadAcquire);
+        lookAheadHold += lookAheadAcquire;
+
+        goalPointDistance *= lookAheadHold;
+        goalPointDistance += lookAheadHold;
     }
     else
     {
-        modeTimeCounter = 0;
+        goalPointDistance *= lookAheadAcquire;
+        goalPointDistance += lookAheadAcquire;
     }
 
-    if (goalPointDistance < 1) goalPointDistance = 1;
+    if (goalPointDistance < 2) goalPointDistance = 2;
     goalDistance = goalPointDistance;
 
     return goalPointDistance;
