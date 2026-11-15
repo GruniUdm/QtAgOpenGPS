@@ -332,6 +332,7 @@ ntrip_url|ntrip/url|""|QString|
 ntrip_userName|ntrip/userName|""|QString|
 ntrip_mount|ntrip/mount|"LAB1"|QString|
 ntrip_port|ntrip/port|2101|int|
+ntrip_ggaInterval|ntrip/ggaInterval|10000|int|
 ethernet_autoSteerPort|ethernet/autoSteerPort|8880|int|
 ethernet_ipAddress|ethernet/ipAddress|"192.168.1.1"|QString|
 ethernet_ipOne|ethernet/ipOne|192|int|

@@ -1429,8 +1429,15 @@ Window {
     AgIOModule.PortMenu{
         id: serialNtripDialog
         visible: false
-        portBaud: SettingsManager.ntrip_BaudRate
-        portName: SettingsManager.ntrip_SerialPort
+        portBaud: SettingsManager.ntrip_BaudRate || ""
+        portName: (function() {
+            try {
+                return SettingsManager.ntrip_SerialPort || "";
+            } catch (e) {
+                console.warn("SM.ntrip_SerialPort read error:", e);
+                return "";
+            }
+        })()
         moduleType: "NTRIP"
     }
 }

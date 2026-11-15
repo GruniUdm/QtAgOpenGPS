@@ -850,19 +850,12 @@ void FormGPS::UpdateFixPosition()
     // Phase 6.3.1: Use PropertyWrapper for safe QObject access
     pn.ConvertLocalToWGS84(pn.fix.northing, pn.fix.easting, rollCorrectedLat, rollCorrectedLon);
 
-    QByteArray pgnRollCorrectedLatLon(22, 0);
-
-    pgnRollCorrectedLatLon[0] = 0x80;
-    pgnRollCorrectedLatLon[1] = 0x81;
-    pgnRollCorrectedLatLon[2] = 0x7F;
-    pgnRollCorrectedLatLon[3] = 0x64;
-    pgnRollCorrectedLatLon[4] = 16;
-
-    std::memcpy(pgnRollCorrectedLatLon.data() + 5, &rollCorrectedLon, 8);
-    std::memcpy(pgnRollCorrectedLatLon.data() + 13, &rollCorrectedLat, 8);
-
-    // SendPgnToLoop(pgnRollCorrectedLatLon); // ❌ REMOVED - Phase 4.6: AgIOService Workers handle PGN
-    // GPS position data now flows through: AgIOService → FormGPS → pn/vehicle → OpenGL
+    // Phase 6.0.??: Forward corrected position to NTRIP as GGA
+    if (m_agioService) {
+        m_agioService->updateGgaFromCorrectedPosition(
+            rollCorrectedLat, rollCorrectedLon, pn.altitude,
+            pn.fixQuality, pn.satellitesTracked);
+    }
 
     //#endregion
 

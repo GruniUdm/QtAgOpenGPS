@@ -17,7 +17,6 @@ Rectangle{
         id: column
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.margins: 15 * theme.scaleHeight
-        Comp.TextLine{ color: "white"; text: qsTr("Serial ")+ aog.satellitesTracked}
         Comp.TextLine{ color: "white"; text: qsTr("Lat ", "abbreviation for latitude")+(Number(Backend.fixFrame.latitude).toLocaleString(Qt.locale(), 'f', 9))}
         Comp.TextLine{ color: "white"; text: qsTr("Lon ", "abbreviation for longitude")+(Number(Backend.fixFrame.longitude).toLocaleString(Qt.locale(), 'f', 9))}
         Comp.TextLine{ color: "white"; text: qsTr("N ", "abbreviation for northing") + (Number(Backend.fixFrame.northing).toLocaleString(Qt.locale(), 'f', 3))}

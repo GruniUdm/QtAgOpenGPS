@@ -340,6 +340,7 @@ void SettingsManager::initializeFromSettings()
     m_ntrip_userName.setValue(m_qsettings->value("ntrip/userName", "").toString());
     m_ntrip_mount.setValue(m_qsettings->value("ntrip/mount", "LAB1").toString());
     m_ntrip_port.setValue(m_qsettings->value("ntrip/port", 2101).toInt());
+    m_ntrip_ggaInterval.setValue(m_qsettings->value("ntrip/ggaInterval", 10000).toInt());
     m_ethernet_autoSteerPort.setValue(m_qsettings->value("ethernet/autoSteerPort", 8880).toInt());
     m_ethernet_ipAddress.setValue(m_qsettings->value("ethernet/ipAddress", "192.168.1.1").toString());
     m_ethernet_ipOne.setValue(m_qsettings->value("ethernet/ipOne", 192).toInt());

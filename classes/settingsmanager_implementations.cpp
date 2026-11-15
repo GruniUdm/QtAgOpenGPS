@@ -355,6 +355,7 @@ SETTINGS_PROPERTY_IMPL(int, window_rateMapZoom, window, "window/rateMapZoom", 15
 SETTINGS_PROPERTY_IMPL(int, aduino_steerPort, arduino, "arduino/steerPort", 8880, setAduino_steerPort)
 SETTINGS_PROPERTY_IMPL(int, ntrip_baud, ntrip, "ntrip/baud", 115200, setNtrip_baud)
 SETTINGS_PROPERTY_IMPL(int, ntrip_port, ntrip, "ntrip/port", 2101, setNtrip_port)
+SETTINGS_PROPERTY_IMPL(int, ntrip_ggaInterval, ntrip, "ntrip/ggaInterval", 10000, setNtrip_ggaInterval)
 SETTINGS_PROPERTY_IMPL(int, ethernet_autoSteerPort, ethernet, "ethernet/autoSteerPort", 8880, setEthernet_autoSteerPort)
 SETTINGS_PROPERTY_IMPL(int, ethernet_ipOne, ethernet, "ethernet/ipOne", 192, setEthernet_ipOne)
 SETTINGS_PROPERTY_IMPL(int, ethernet_ipThree, ethernet, "ethernet/ipThree", 1, setEthernet_ipThree)

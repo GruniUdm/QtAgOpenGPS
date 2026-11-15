@@ -409,6 +409,7 @@ signals:
     void ntrip_userNameChanged();
     void ntrip_mountChanged();
     void ntrip_portChanged();
+    void ntrip_ggaIntervalChanged();
     void ethernet_autoSteerPortChanged();
     void ethernet_ipAddressChanged();
     void ethernet_ipOneChanged();

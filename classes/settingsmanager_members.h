@@ -336,6 +336,7 @@ Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, QString, m_ntrip_url, "", 
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, QString, m_ntrip_userName, "", &SettingsManager::ntrip_userNameChanged)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, QString, m_ntrip_mount, "LAB1", &SettingsManager::ntrip_mountChanged)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, int, m_ntrip_port, 2101, &SettingsManager::ntrip_portChanged)
+Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, int, m_ntrip_ggaInterval, 10000, &SettingsManager::ntrip_ggaIntervalChanged)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, int, m_ethernet_autoSteerPort, 8880, &SettingsManager::ethernet_autoSteerPortChanged)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, QString, m_ethernet_ipAddress, "192.168.1.1", &SettingsManager::ethernet_ipAddressChanged)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, int, m_ethernet_ipOne, 192, &SettingsManager::ethernet_ipOneChanged)

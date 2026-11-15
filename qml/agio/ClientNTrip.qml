@@ -29,6 +29,8 @@ Dialog {
         SettingsManager.ntrip_password = ntripPass.text
         SettingsManager.ntrip_mount = ntripMount.text
         SettingsManager.ntrip_port = ntripPort.value
+        SettingsManager.ntrip_sendGGA = ggaEnabled.checked
+        SettingsManager.ntrip_ggaInterval = ggaInterval.value
         SettingsManager.ntrip_isTCP = ntripEnabled
     }
 
@@ -131,6 +133,18 @@ Dialog {
                     //font.bold: true
                     font.pixelSize: 18
                 }
+
+                Comp.SpinBoxCustomized {
+                    id: ggaInterval
+                    Layout.alignment: Qt.AlignHCenter
+                    text: qsTr("GGA Interval (ms):")
+                    from: 1000
+                    to: 60000
+                    stepSize: 1000
+                    editable: true
+                    Component.onCompleted: value = SettingsManager.ntrip_ggaInterval
+                    onValueModified: notSaved = true
+                }
             }
             ColumnLayout {
                 id: rightColumn
@@ -142,7 +156,7 @@ Dialog {
                 anchors.topMargin: 15 * theme.scaleHeight
                 anchors.bottomMargin: 15 * theme.scaleHeight
 
-                TextField {
+                Comp.KeyboardTextField{
                     id: ntripURL
                     Component.onCompleted: text = SettingsManager.ntrip_url  // Initialize once, no binding
                     Layout.maximumWidth: 200 * theme.scaleWidth
@@ -162,7 +176,7 @@ Dialog {
                     }
                 }
 
-                TextField {
+                Comp.KeyboardTextField{
                     id: ntripUser
                     Component.onCompleted: text = SettingsManager.ntrip_userName  // Initialize once, no binding
                     Layout.maximumWidth: 200 * theme.scaleWidth
@@ -183,7 +197,7 @@ Dialog {
                 //Comp.Spacer{}
 
 
-                TextField {
+                Comp.KeyboardTextField{
                     id: ntripPass
                     Component.onCompleted: text = SettingsManager.ntrip_password  // Initialize once, no binding
                     Layout.maximumWidth: 200 * theme.scaleWidth
@@ -206,7 +220,7 @@ Dialog {
                 //              width: parent.width * .9
                 // }
 
-                TextField {
+                Comp.KeyboardTextField{
                     id: ntripMount
                     Component.onCompleted: text = SettingsManager.ntrip_mount  // Initialize once, no binding
                     Layout.maximumWidth: 200 * theme.scaleWidth
@@ -261,6 +275,19 @@ Dialog {
                 onClicked: {
                     ntripEnabled = !ntripEnabled
                     AgIOService.configureNTRIP()
+                }
+            }
+
+            Comp.ButtonColor {
+                id: ggaEnabled
+                text: qsTr("Send GGA")
+                checkable: true
+                checked: SettingsManager.ntrip_sendGGA
+                Layout.alignment: Qt.AlignLeft | Qt.AlignBottom
+                Layout.topMargin: 20 * theme.scaleHeight
+                Layout.bottomMargin: 5 * theme.scaleHeight
+                onClicked: {
+                    notSaved = true
                 }
             }
 

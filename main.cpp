@@ -211,12 +211,22 @@ int main(int argc, char *argv[])
 
     // PHASE 6.0.23.1: Disable debug logs to prevent performance issues (40Hz PGN spam)
     // Phase 6.0.24: Allow selective debug logging for AgIOService (change agioservice.debug=false to true)
+    // Maximally quiet by default: only warnings/criticals/fatals are shown.
+    // Debug/Info output is disabled app-wide, which also removes the
+    // per-fix/per-packet qDebug spam that costs CPU time on mobile.
+    // For troubleshooting during development, re-enable selectively, e.g.:
+    //   QT_LOGGING_RULES="*.debug=true;qt.scenegraph.general=false"
+    // (QT_LOGGING_RULES is applied on top of these rules at runtime.)
     QLoggingCategory::setFilterRules(QStringLiteral(
         "*.debug=false\n"
-        "agioservice.debug=false\n"  // Change to false to disable AgIOService debug logs
-        "satellite.debug=false\n"   // Change to false to disable SatelliteModel debug logs
-        "pgnparser.debug=false\n"  // Change to false to disable PGNParser debug logs
-        "*.qtagopengps.debug=true\n"
+        "*.info=false\n"
+        "*.qtagopengps.debug=false\n"
+        "*.qtagopengps.info=false\n"
+        "agioservice.debug=false\n"
+        "satellite.debug=false\n"
+        "pgnparser.debug=false\n"
+        "backend.yield.debug=false\n"
+        "ntripworker.debug=false\n"
         "formgps_position.qtagopengps=false\n"
         "formgps_saveopen.qtagopengps=false\n"
         "formgps_settings.qtagopengps=false\n"

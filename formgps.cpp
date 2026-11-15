@@ -837,41 +837,6 @@ void FormGPS::connectToAgIOFactoryInstance()
     }
 }
 
-void FormGPS::testAgIOConfiguration()
-{
-    qDebug() << "\n=================================";
-    qDebug() << "ðŸ“‹ AgIO Configuration Test";
-    qDebug() << "=================================";
-    
-    QSettings settings("QtAgOpenGPS", "QtAgOpenGPS");
-    qDebug() << "ðŸ“ Settings file:" << settings.fileName();
-    
-    // Display NTRIP settings
-    qDebug() << "\nðŸŒ NTRIP Configuration:";
-    qDebug() << "  URL:" << settings.value("comm/ntripURL", "").toString();
-    qDebug() << "  Mount:" << settings.value("comm/ntripMount", "").toString();
-    qDebug() << "  Port:" << settings.value("comm/ntripCasterPort", 2101).toInt();
-    qDebug() << "  Enabled:" << settings.value("comm/ntripIsOn", false).toBool();
-    qDebug() << "  User:" << (settings.value("comm/ntripUserName", "").toString().isEmpty() ? "none" : "configured");
-    
-    // Display UDP settings
-    qDebug() << "\nðŸ“¡ UDP Configuration:";
-    int ip1 = settings.value("comm/udpIP1", 192).toInt();
-    int ip2 = settings.value("comm/udpIP2", 168).toInt();
-    int ip3 = settings.value("comm/udpIP3", 5).toInt();
-    qDebug() << "  Subnet:" << QString("%1.%2.%3.xxx").arg(ip1).arg(ip2).arg(ip3);
-    qDebug() << "  Broadcast:" << QString("%1.%2.%3.255").arg(ip1).arg(ip2).arg(ip3);
-    qDebug() << "  Listen Port:" << settings.value("comm/udpListenPort", 9999).toInt();
-    qDebug() << "  Send Port:" << settings.value("comm/udpSendPort", 8888).toInt();
-    
-    qDebug() << "\nðŸ” Expected Data Sources:";
-    qDebug() << "  1. GPS via UDP on port 9999 (NMEA sentences)";
-    qDebug() << "  2. GPS via Serial port (if configured)";
-    qDebug() << "  3. NTRIP corrections from" << settings.value("comm/ntripURL", "").toString();
-    qDebug() << "  4. AgOpenGPS modules on" << QString("%1.%2.%3.255").arg(ip1).arg(ip2).arg(ip3);
-    qDebug() << "=================================\n";
-}
-
 void FormGPS::connectFormLoopToAgIOService()
 {
     qDebug() << "ðŸ”— Phase 4.2: Connecting AgIOService â†’ pn â†’ vehicle ...";

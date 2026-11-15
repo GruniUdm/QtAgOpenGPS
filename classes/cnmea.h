@@ -75,7 +75,6 @@ public:
     void SetLocalMetersPerDegree();
     void ConvertWGS84ToLocal(double Lat, double Lon, double &outNorthing, double &outEasting);
     void ConvertLocalToWGS84(double Northing, double Easting, double &outLat, double &outLon);
-    QString GetLocalToWSG84_KML(double Easting, double Northing);
 
     // GPS/NMEA Coordinates
     double latStart() const;
@@ -90,6 +89,11 @@ public:
     //used to offset the antenna position to compensate for drift
     SIMPLE_BINDABLE_PROPERTY(Vec2, fixOffset)
     SIMPLE_BINDABLE_PROPERTY(double, mPerDegreeLat)
+
+    // QML access helpers for fixOffset (Vec2 is not a QObject)
+    Q_INVOKABLE double fixOffsetNorthing() const { return fixOffset().northing; }
+    Q_INVOKABLE double fixOffsetEasting() const { return fixOffset().easting; }
+    Q_INVOKABLE void setFixOffset(double northing, double easting) { set_fixOffset(Vec2(easting, northing)); }
 
 signals:
     //void setAveSpeed(double);
