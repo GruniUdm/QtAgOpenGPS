@@ -339,6 +339,7 @@ SETTINGS_PROPERTY_IMPL(int, ardSteer_maxPulseCounts, ardSteer, "ardSteer/maxPuls
 SETTINGS_PROPERTY_IMPL(int, ardSteer_ting0, ardSteer, "ardSteer/ting0", 56, setArdSteer_ting0)
 SETTINGS_PROPERTY_IMPL(int, ardSteer_ting1, ardSteer, "ardSteer/ting1", 0, setArdSteer_ting1)
 SETTINGS_PROPERTY_IMPL(int, ardSteer_ting2, ardSteer, "ardSteer/ting2", 0, setArdSteer_ting2)
+SETTINGS_PROPERTY_IMPL(int, as_steerExp, as, "as/steerExp", 100, setAs_steerExp)
 SETTINGS_PROPERTY_IMPL(int, as_ackerman, as, "as/ackerman", 100, setAs_ackerman)
 SETTINGS_PROPERTY_IMPL(int, as_countsPerDegree, as, "as/countsPerDegree", 110, setAs_countsPerDegree)
 SETTINGS_PROPERTY_IMPL(int, as_deadZoneDelay, as, "as/deadZoneDelay", 5, setAs_deadZoneDelay)

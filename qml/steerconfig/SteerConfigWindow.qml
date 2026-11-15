@@ -21,7 +21,7 @@ Drawer {
 
     // Local computed properties for steering angle display
     readonly property double steerAngleActualRounded: Math.round(ModuleComm.actualSteerAngleDegrees*100)/100
-    readonly property double steerAngleSetRounded: Math.round(VehicleInterface.driveFreeSteerAngle*100)/100
+    readonly property double steerAngleSetRounded: Math.round(VehicleInterface.guidanceSteerAngleDeg*100)/100
 
     function show (){
         steerConfigWindow.visible = true
@@ -116,7 +116,7 @@ Drawer {
                 onClicked: {
                     let newOffset = SettingsManager.as_wasOffset - cpDegSlider.value * ModuleComm.actualSteerAngleDegrees;
                     if (Math.abs(newOffset) > 3900) {
-                        timedMessage.addMessage(2000, "Exceeded Range", "Excessive Steer Angle - Cannot Zero");
+                        timedMessage.addMessage(2000, qsTr("Exceeded Range"), qsTr("Excessive Steer Angle - Cannot Zero"));
                     } else {
                         SettingsManager.as_wasOffset = newOffset;
                         sendUdptimer.running = true;
@@ -150,17 +150,21 @@ Drawer {
                     //region WAStab
 
                     SteerConfigSliderCustomized {
-                        property int wasOffset: 0
                         id: wasZeroSlider
                         centerTopText: qsTr("WAS Zero")
                         from: -4000
-                        leftText: Utils.decimalRound(value / cpDegSlider.value, 2)
-                        //onValueChanged: Settings.as_wasOffset = value * cpDegSlider.value, ModuleComm.moduleSend252()
-                        onValueChanged: SettingsManager.as_wasOffset = value * cpDegSlider.value, sendUdptimer.running = true
+                        leftText: Utils.decimalRound(value / cpDegSlider.value, 2)   // подпись в градусах — как в оригинале
+                        onValueChanged: {
+                            // value — это raw counts (как hsbarWasOffset в AOG).
+                            // Пишем только при реальном расхождении, иначе биндинг        // value <- as_wasOffset перевходит сам в себя ("Binding loop detected")
+                            if (SettingsManager.as_wasOffset !== value) {
+                                SettingsManager.as_wasOffset = value
+                                sendUdptimer.running = true
+                            }
+                        }
                         to: 4000
-                        stepSize: 20
-                        value: SettingsManager.as_wasOffset / cpDegSlider.value
-                        visible: steerBtn.checked
+                        stepSize: 2                  // SmallChange = 2 из оригинала (было 20)
+                        value: SettingsManager.as_wasOffset   // counts, без деления    visible: steerBtn.checked
                         Layout.maximumWidth: 180 * theme.scaleWidth
                         Layout.alignment: Qt.AlignLeft
                     }
@@ -242,6 +246,20 @@ Drawer {
                         stepSize: 1
                         to: 100
                         value: Math.round(SettingsManager.as_minSteerPWM, 0)
+                        visible: gainBtn.checked
+                        Layout.maximumWidth: 180 * theme.scaleWidth
+                        Layout.alignment: Qt.AlignLeft
+                    }
+
+                    SteerConfigSliderCustomized {
+                        id: steerExpSlider
+                        centerTopText: qsTr("Exp Curve")
+                        from: 1
+                        leftText: value
+                        onValueChanged: SettingsManager.as_steerExp = value, sendUdptimer.running = true
+                        stepSize: 1
+                        to: 254
+                        value: Math.round(SettingsManager.as_steerExp, 0)
                         visible: gainBtn.checked
                         Layout.maximumWidth: 180 * theme.scaleWidth
                         Layout.alignment: Qt.AlignLeft

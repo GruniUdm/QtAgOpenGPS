@@ -26,12 +26,35 @@ MoveablePopup {
     property string lineName2
 
     property real axisXmin: 0
-    property real axisXmax: 50
+    property real axisXmax: axisRange
 
     property var timeData: []
     property var line1Data: []
     property var line2Data: []
     property int maxPoints: 100
+    property int axisRange: 50
+
+    property bool autoScaleActive: false
+
+    function autoScale() {
+        if (line1Data.length < 2) return;
+
+        var minVal = Infinity, maxVal = -Infinity;
+        for (var i = 0; i < line1Data.length; i++) {
+            if (line1Data[i] < minVal) minVal = line1Data[i];
+            if (line1Data[i] > maxVal) maxVal = line1Data[i];
+            if (line2Data[i] < minVal) minVal = line2Data[i];
+            if (line2Data[i] > maxVal) maxVal = line2Data[i];
+        }
+
+        var range = maxVal - minVal;
+        if (range === 0) range = 1;
+        var padding = Math.max(range * 0.1, 1);
+
+        axismin = minVal - padding;
+        axismax = maxVal + padding;
+        canvas.requestPaint();
+    }
 
     Timer {
         id: txt
@@ -50,12 +73,13 @@ MoveablePopup {
                 line2Data.shift();
             }
 
-            if (yval > 20) {
-                axisXmin = yval - 50;
+            if (yval > axisRange) {
+                axisXmin = yval - axisRange;
                 axisXmax = yval;
             }
 
-            canvas.requestPaint();
+            if (autoScaleActive) autoScale();
+            else canvas.requestPaint();
         }
     }
 
@@ -114,14 +138,11 @@ MoveablePopup {
                 horizontalAlignment: Text.AlignHCenter
                 anchors.fill: parent
                 text: qsTr("A")
-                color: "lightgray"
+                color: autoScaleActive ? "#00ff00" : "lightgray"
             }
             onClicked: {
-                var maxVal = Math.max(xval1, xval2);
-                var minVal = Math.min(xval1, xval2);
-                if (maxVal > axismax) axismax = maxVal + 2;
-                if (minVal < axismin) axismin = minVal - 2;
-                canvas.requestPaint();
+                autoScaleActive = !autoScaleActive;
+                if (autoScaleActive) autoScale();
             }
         }
 

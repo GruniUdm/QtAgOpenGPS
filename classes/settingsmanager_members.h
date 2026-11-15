@@ -28,6 +28,7 @@ Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, int, m_ardSteer_ting2, 0, 
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, double, m_ardSteer_setting0, 0.0, &SettingsManager::ardSteer_setting0Changed)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, double, m_ardSteer_setting1, 0.0, &SettingsManager::ardSteer_setting1Changed)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, double, m_ardSteer_setting2, 0.0, &SettingsManager::ardSteer_setting2Changed)
+Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, int, m_as_steerExp, 100, &SettingsManager::as_steerExpChanged)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, int, m_as_ackerman, 100, &SettingsManager::as_ackermanChanged)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, int, m_as_countsPerDegree, 110, &SettingsManager::as_countsPerDegreeChanged)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, int, m_as_deadZoneDelay, 5, &SettingsManager::as_deadZoneDelayChanged)

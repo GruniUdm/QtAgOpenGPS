@@ -50,12 +50,12 @@ MoveablePopup {
                 Layout.alignment: Qt.AlignCenter
             }
             Text {
-                text: qsTr("Samples: " + SteerConfig.sampleCount)
+                text: qsTr("Samples: ") + SteerConfig.sampleCount
                 font.bold: true
                 Layout.alignment: Qt.AlignCenter
             }
             Text {
-                text: qsTr("Confidence: " +  Math.round(SteerConfig.confidenceLevel * 100) / 100  + " %")
+                text: qsTr("Confidence: ") +  Math.round(SteerConfig.confidenceLevel * 100) / 100  + " %"
                 font.bold: true
                 color: (SteerConfig.hasValidRecommendation?"darkGreen":(SteerConfig.sampleCount>=200?"orange":"red"))
                 Layout.alignment: Qt.AlignCenter

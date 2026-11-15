@@ -89,64 +89,6 @@ void SteerConfig::stopSALeft(){
         m_isSALeft = false;
 }
 
-void SteerConfig::startAutoTune() {
-    qDebug(steerconfig_log) << "Starting Auto Tune";
-
-    auto *settings = SettingsManager::instance();
-
-    m_isAutoTuning = true;
-    set_currentTestKp(1);
-    set_kuValue(0);
-    set_oscillationDetected(false);
-    prevError = 0;
-    oscillationCount = 0;
-    accumulatedError = 0;
-    errorSampleCount = 0;
-
-    settings->setAs_Kp(1);
-}
-
-void SteerConfig::stopAutoTune() {
-    auto *settings = SettingsManager::instance();
-
-    m_isAutoTuning = false;
-    int finalKp = settings->as_Kp();
-    set_currentTestKp(finalKp);
-    qDebug(steerconfig_log) << "Auto Tune stopped, Kp set to:" << finalKp;
-}
-
-void SteerConfig::startPwmAutoTune() {
-    qDebug(steerconfig_log) << "Starting PWM Auto Tune";
-
-    m_isPwmAutoTuning = true;
-    set_pwmTestValue(0);
-    set_pwmDirection(1);
-    set_pwmTunePhase(1);
-    set_pwmMinAngle(0);
-    set_pwmMaxAngle(0);
-    set_foundMinPwmLeft(0);
-    set_foundMinPwmRight(0);
-    set_foundMaxPwmLeft(0);
-    set_foundMaxPwmRight(0);
-    set_maxAngleLeft(0);
-    set_maxAngleRight(0);
-
-    prevPwmAngle = 0;
-    prevPwmAcceleration = 0;
-    pwmSamplesTaken = 0;
-    minPwmFound = false;
-    maxPwmFound = false;
-    leftMaxAngle = 0;
-    rightMaxAngle = 0;
-    currentMaxAngle = 0;
-}
-
-void SteerConfig::stopPwmAutoTune() {
-    qDebug(steerconfig_log) << "PWM Auto Tune stopped";
-
-    m_isPwmAutoTuning = false;
-}
-
 void SteerConfig::on_timer() {
     auto *vehicle = CVehicle::instance();
     auto *settings = SettingsManager::instance();
@@ -450,6 +392,12 @@ void SteerConfig::AddSteerAngleSample(double guidanceSteerAngle, double currentS
     if (!isCollectingData || !ShouldCollectSample(guidanceSteerAngle, currentSpeed))
         return;
 
+    // Инвертируем семплы если WAS инвертирован (как в AgOpenGPS)
+    // Инверсия применяется при сборе, а не при коррекции, чтобы
+    // applyOffsetToCollectedData работал корректно
+    bool invertWAS = (static_cast<int>(SettingsManager::instance()->ardSteer_setting0()) & 1) != 0;
+    if (invertWAS) guidanceSteerAngle = -guidanceSteerAngle;
+
     steerAngleHistory.push_back(guidanceSteerAngle);
     lastCollectionTime = QDateTime::currentDateTime();
 
@@ -467,21 +415,13 @@ void SteerConfig::AddSteerAngleSample(double guidanceSteerAngle, double currentS
 
 }
 
-// Возвращаем поправочный коэффициент на основе текущих данных
-int SteerConfig::getRecommendedWASOffsetAdjustment(int currentCPD)
-{
-    if (!m_hasValidRecommendation) return 0;
-
-    return static_cast<int>(std::round(recommendedWASZero * currentCPD));
-}
-
 // Проверяем подходит ли данный образец для сбора
 bool SteerConfig::ShouldCollectSample(double steerAngle, double speed)
 {
     if (speed < MIN_SPEED_THRESHOLD) return false;
     if (std::abs(steerAngle) > MAX_ANGLE_THRESHOLD) return false;
     if (!MainWindowState::instance()->isBtnAutoSteerOn()) return false;
-    if (std::abs(CVehicle::instance()->guidanceLineDistanceOff()) > 15000) return false;
+    if (std::abs(CVehicle::instance()->guidanceLineDistanceOff()) > 500) return false;
 
     return true;
 }
@@ -505,7 +445,8 @@ void SteerConfig::PerformStatisticalAnalysis()
     CalculateConfidenceLevel(sortedData);
 
     m_hasValidRecommendation = m_confidenceLevel > 50.0 &&
-                             m_sampleCount >= MIN_SAMPLES_FOR_ANALYSIS;
+                             m_sampleCount >= MIN_SAMPLES_FOR_ANALYSIS &&
+                             std::abs(recommendedWASZero) < 10.0;
     //QDEBUG<<"m_hasValidRecommendation"<<m_hasValidRecommendation;
 }
 
@@ -614,23 +555,31 @@ void SteerConfig::zeroWAS()
         return;
     }
 
-    // Получаем рекомендацию по смещению
-    int recommendedOffsetAdjustment = getRecommendedWASOffsetAdjustment(SettingsManager::instance()->as_countsPerDegree());
+    int recommendedOffsetAdjustment = static_cast<int>(std::round(recommendedWASZero * SettingsManager::instance()->as_countsPerDegree()));
+
+    // Проверяем величину единичной коррекции (как в AgOpenGPS — не более ±50 counts за раз)
+    if (std::abs(recommendedOffsetAdjustment) > 50)
+    {
+        Backend::instance()->timedMessage(2000, tr("Recommended adjustment {0} exceeds safe range (±50). Please check WAS sensor alignment"), QString(tr("Exceeded Range")) + " " +
+                                                                                                                                   QString::number(recommendedOffsetAdjustment, 'f', 1));
+        QDEBUG << "Smart Zero превысил безопасную коррекцию:" << recommendedOffsetAdjustment;
+        return;
+    }
+
     int newOffset = SettingsManager::instance()->as_wasOffset() + recommendedOffsetAdjustment;
 
     // Проверяем новое значение смещения на допустимый диапазон
     if (std::abs(newOffset) > 3900)
     {
-        Backend::instance()->timedMessage(2000, tr("Recommended adjustment {0} exceeds safe range (±50). Please check WAS sensor alignment"), QString(tr("Exceeded Range")) + " " +
-                                                                                                                                  QString::number(newOffset, 'f', 1));
-        QDEBUG << "Smart Zero превысил диапазон:" << newOffset;
+        Backend::instance()->timedMessage(2000, tr("Total WAS offset would exceed safe range (±3900)"), QString(tr("Exceeded Range")));
+        QDEBUG << "Smart Zero новый оффсет превысил 3900:" << newOffset;
         return;
     }
 
     // Применяем смещение нуля WAS
     SettingsManager::instance()->setAs_wasOffset(newOffset);
 
-    // Критически важно: применяем смещение к ранее собранным данным
+    // Применяем смещение к ранее собранным данным (данные уже инвертированы если нужно)
     applyOffsetToCollectedData(recommendedWASZero);
 
     // Сообщаем об успешной настройке

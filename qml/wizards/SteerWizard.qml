@@ -20,10 +20,26 @@ Dialog {
     modal: true
 
     property int currentPage: 0
-    readonly property int totalPages: 14
+    readonly property int totalPages: 13
 
     function show() {
         steerWizardDialog.visible = true
+        steerWizardDialog.currentPage = 0
+    }
+
+    function closeWizard() {
+        VehicleInterface.isInFreeDriveMode = false
+        VehicleInterface.driveFreeSteerAngle = 0
+        steerWizardDialog.currentPage = 0
+        steerWizardDialog.visible = false
+    }
+
+    onVisibleChanged: {
+        if (!visible) {
+            VehicleInterface.isInFreeDriveMode = false
+            VehicleInterface.driveFreeSteerAngle = 0
+            currentPage = 0
+        }
     }
 
     function nextPage() {
@@ -45,7 +61,7 @@ Dialog {
 
         TopLine {
             id: steerWizardTopLine
-            onBtnCloseClicked: steerWizardDialog.visible = false
+            onBtnCloseClicked: steerWizardDialog.closeWizard()
             titleText: qsTr("Steering Wizard")
         }
 
@@ -102,18 +118,17 @@ Dialog {
                             onCurrentIndexChanged: {
                                 if (steerWizardDialog.currentPage === 0) steerWizardTopLine.titleText =  qsTr("Steering Wizard");
                                 if (steerWizardDialog.currentPage === 1) steerWizardTopLine.titleText =  qsTr("Wheelbases Dimensions");
-                                if (steerWizardDialog.currentPage === 2) steerWizardTopLine.titleText =  qsTr("Track Width");
-                                if (steerWizardDialog.currentPage === 3) steerWizardTopLine.titleText =  qsTr("Antenna Settings");
-                                if (steerWizardDialog.currentPage === 4) steerWizardTopLine.titleText =  qsTr("Hardware Configuration");
-                                if (steerWizardDialog.currentPage === 5) steerWizardTopLine.titleText =  qsTr("Sensor Type");
-                                if (steerWizardDialog.currentPage === 6) steerWizardTopLine.titleText =  qsTr("Wheel Angle Sensor");
-                                if (steerWizardDialog.currentPage === 7) steerWizardTopLine.titleText =  qsTr("Smart WAS");
-                                if (steerWizardDialog.currentPage === 8) steerWizardTopLine.titleText =  qsTr("CPD Settings");
-                                if (steerWizardDialog.currentPage === 9) steerWizardTopLine.titleText =  qsTr("Ackermann Settings");
-                                if (steerWizardDialog.currentPage === 10) steerWizardTopLine.titleText =  qsTr("PWM Settings");
-                                if (steerWizardDialog.currentPage === 11) steerWizardTopLine.titleText =  SettingsManager.vehicle_isStanleyUsed ? qsTr("Stanley Controller") : qsTr("Pure Pursuit Controller");
-                                if (steerWizardDialog.currentPage === 12) steerWizardTopLine.titleText =  qsTr("IMU / Roll Settings");
-                                if (steerWizardDialog.currentPage === 13) steerWizardTopLine.titleText =  qsTr("Test Steering");
+                                if (steerWizardDialog.currentPage === 2) steerWizardTopLine.titleText =  qsTr("Antenna Settings");
+                                if (steerWizardDialog.currentPage === 3) steerWizardTopLine.titleText =  qsTr("Hardware Configuration");
+                                if (steerWizardDialog.currentPage === 4) steerWizardTopLine.titleText =  qsTr("Sensor Type");
+                                if (steerWizardDialog.currentPage === 5) steerWizardTopLine.titleText =  qsTr("Wheel Angle Sensor");
+                                if (steerWizardDialog.currentPage === 6) steerWizardTopLine.titleText =  qsTr("Smart WAS");
+                                if (steerWizardDialog.currentPage === 7) steerWizardTopLine.titleText =  qsTr("CPD Settings");
+                                if (steerWizardDialog.currentPage === 8) steerWizardTopLine.titleText =  qsTr("Ackermann Settings");
+                                if (steerWizardDialog.currentPage === 9) steerWizardTopLine.titleText =  qsTr("PWM Settings");
+                                if (steerWizardDialog.currentPage === 10) steerWizardTopLine.titleText =  SettingsManager.vehicle_isStanleyUsed ? qsTr("Stanley Controller") : qsTr("Pure Pursuit Controller");
+                                if (steerWizardDialog.currentPage === 11) steerWizardTopLine.titleText =  qsTr("IMU / Roll Settings");
+                                if (steerWizardDialog.currentPage === 12) steerWizardTopLine.titleText =  qsTr("Test Steering");
                             }
 
                             // Page 0: Start
@@ -143,90 +158,100 @@ Dialog {
                                 }
                             }
 
-                            // Page 1: Wheelbase Dimensions
+                            // Page 1: Wheelbase + Track Width
                             Item {
                                 id: pageWheelbaseDimensions
-                                ColumnLayout {
+                                RowLayout {
                                     anchors.fill: parent
                                     anchors.margins: 10
-                                    spacing: 10 * theme.scaleHeight
+                                    spacing: 10 * theme.scaleWidth
 
-                                    Text { text: qsTr("Wheelbase (m)") }
-                                    SpinBoxOneDecimal {
-                                        id: wheelbaseSpin
-                                        from: 0.5
-                                        to: 20
-                                        boundValue: SettingsManager.vehicle_wheelbase
-                                        onValueModified: SettingsManager.vehicle_wheelbase = value
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 10 * theme.scaleHeight
+
+                                        Text { text: qsTr("Wheelbase (m)") }
+                                        SpinBoxOneDecimal {
+                                            id: wheelbaseSpin
+                                            from: 0.5
+                                            to: 20
+                                            boundValue: SettingsManager.vehicle_wheelbase
+                                            onValueModified: SettingsManager.vehicle_wheelbase = value
+                                        }
+
+                                        Text { text: qsTr("Track Width (m)") }
+                                        SpinBoxOneDecimal {
+                                            id: trackWidthSpin
+                                            from: 0.5
+                                            to: 20
+                                            boundValue: SettingsManager.vehicle_trackWidth
+                                            onValueModified: SettingsManager.vehicle_trackWidth = value
+                                        }
+
+                                        Item { Layout.fillHeight: true }
                                     }
 
-                                    Text { text: qsTr("Track Width (m)") }
-
-                                    Item { Layout.fillHeight: true }
+                                    Image {
+                                        source: prefix + "/images/RadiusWheelBase.png"
+                                        Layout.preferredWidth: 260 * theme.scaleWidth
+                                        Layout.fillHeight: true
+                                        fillMode: Image.PreserveAspectFit
+                                    }
                                 }
                             }
 
-                            // Page 2: Track Width
-                            Item {
-                                id: pageTrackWidthDimensions
-                                ColumnLayout {
-                                    anchors.fill: parent
-                                    anchors.margins: 10
-                                    spacing: 10 * theme.scaleHeight
-
-                                    Text { text: qsTr("Track Width (m)") }
-                                    SpinBoxOneDecimal {
-                                        id: trackWidthSpin
-                                        from: 0.5
-                                        to: 20
-                                        boundValue: SettingsManager.vehicle_trackWidth
-                                        onValueModified: SettingsManager.vehicle_trackWidth = value
-                                    }
-
-                                    Item { Layout.fillHeight: true }
-                                }
-                            }
-
-                            // Page 3: Antenna
+                            // Page 2: Antenna
                             Item {
                                 id: pageAntenna
-                                ColumnLayout {
+                                RowLayout {
                                     anchors.fill: parent
                                     anchors.margins: 10
-                                    spacing: 10 * theme.scaleHeight
+                                    spacing: 10 * theme.scaleWidth
 
-                                    Text { text: qsTr("Antenna Pivot (m)") }
-                                    SpinBoxOneDecimal {
-                                        id: antennaPivotSpin
-                                        from: 0
-                                        to: 5
-                                        boundValue: SettingsManager.vehicle_antennaPivot
-                                        onValueModified: SettingsManager.vehicle_antennaPivot = value
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 10 * theme.scaleHeight
+
+                                        Text { text: qsTr("Antenna Pivot (m)") }
+                                        SpinBoxOneDecimal {
+                                            id: antennaPivotSpin
+                                            from: 0
+                                            to: 5
+                                            boundValue: SettingsManager.vehicle_antennaPivot
+                                            onValueModified: SettingsManager.vehicle_antennaPivot = value
+                                        }
+
+                                        Text { text: qsTr("Antenna Height (m)") }
+                                        SpinBoxOneDecimal {
+                                            id: antennaHeightSpin
+                                            from: 0
+                                            to: 10
+                                            boundValue: SettingsManager.vehicle_antennaHeight
+                                            onValueModified: SettingsManager.vehicle_antennaHeight = value
+                                        }
+
+                                        Text { text: qsTr("Antenna Offset (m)") }
+                                        SpinBoxOneDecimal {
+                                            id: antennaOffsetSpin
+                                            from: -5
+                                            to: 5
+                                            boundValue: SettingsManager.vehicle_antennaOffset
+                                            onValueModified: SettingsManager.vehicle_antennaOffset = value
+                                        }
+
+                                        Item { Layout.fillHeight: true }
                                     }
 
-                                    Text { text: qsTr("Antenna Height (m)") }
-                                    SpinBoxOneDecimal {
-                                        id: antennaHeightSpin
-                                        from: 0
-                                        to: 10
-                                        boundValue: SettingsManager.vehicle_antennaHeight
-                                        onValueModified: SettingsManager.vehicle_antennaHeight = value
+                                    Image {
+                                        source: prefix + "/images/AntennaTractor.png"
+                                        Layout.preferredWidth: 260 * theme.scaleWidth
+                                        Layout.fillHeight: true
+                                        fillMode: Image.PreserveAspectFit
                                     }
-
-                                    Text { text: qsTr("Antenna Offset (m)") }
-                                    SpinBoxOneDecimal {
-                                        id: antennaOffsetSpin
-                                        from: -5
-                                        to: 5
-                                        boundValue: SettingsManager.vehicle_antennaOffset
-                                        onValueModified: SettingsManager.vehicle_antennaOffset = value
-                                    }
-
-                                    Item { Layout.fillHeight: true }
                                 }
                             }
 
-                            // Page 4: Hardware Config
+                            // Page 3: Hardware Config
                             Item {
                                 id: pageHardware
                                 RowLayout {
@@ -244,12 +269,28 @@ Dialog {
                                         ComboBox {
                                             id: motorDriverCombo
                                             model: ["IBT2", "Cytron"]
-                                            currentIndex: SettingsManager.setArdSteer_setting0 & 16 ? 1 : 0
+                                            currentIndex: (SettingsManager.ardSteer_setting0 & 16) ? 1 : 0
                                             onCurrentIndexChanged: {
-                                                var sett = SettingsManager.setArdSteer_setting0
+                                                var sett = SettingsManager.ardSteer_setting0
                                                 if (currentIndex === 1) sett |= 16
                                                 else sett &= ~16
-                                                SettingsManager.setArdSteer_setting0 = sett
+                                                SettingsManager.ardSteer_setting0 = sett
+                                                sendUdptimer.running = true
+                                            }
+                                            Layout.preferredWidth: 180 * theme.scaleWidth
+                                        }
+
+                                        Text { text: qsTr("A/D Converter") }
+                                        ComboBox {
+                                            id: adcConverterCombo
+                                            model: ["Differential", "Single"]
+                                            currentIndex: (SettingsManager.ardSteer_setting0 & 8) ? 1 : 0
+                                            onCurrentIndexChanged: {
+                                                var sett = SettingsManager.ardSteer_setting0
+                                                if (currentIndex === 1) sett |= 8
+                                                else sett &= ~8
+                                                SettingsManager.ardSteer_setting0 = sett
+                                                sendUdptimer.running = true
                                             }
                                             Layout.preferredWidth: 180 * theme.scaleWidth
                                         }
@@ -258,12 +299,14 @@ Dialog {
                                         ComboBox {
                                             id: steerEnableCombo
                                             model: ["None", "Switch", "Button"]
+                                            currentIndex: (SettingsManager.ardSteer_setting0 & 32) ? 1 : ((SettingsManager.ardSteer_setting0 & 64) ? 2 : 0)
                                             onCurrentIndexChanged: {
-                                                var sett = SettingsManager.setArdSteer_setting0
+                                                var sett = SettingsManager.ardSteer_setting0
                                                 sett &= ~(32 | 64)
                                                 if (currentIndex === 1) sett |= 32
                                                 else if (currentIndex === 2) sett |= 64
-                                                SettingsManager.setArdSteer_setting0 = sett
+                                                SettingsManager.ardSteer_setting0 = sett
+                                                sendUdptimer.running = true
                                             }
                                             Layout.preferredWidth: 180 * theme.scaleWidth
                                         }
@@ -277,34 +320,37 @@ Dialog {
 
                                         CheckBox {
                                             text: qsTr("Invert WAS")
-                                            checked: SettingsManager.setArdSteer_setting0 & 1
+                                            checked: SettingsManager.ardSteer_setting0 & 1
                                             onCheckedChanged: {
-                                                var sett = SettingsManager.setArdSteer_setting0
+                                                var sett = SettingsManager.ardSteer_setting0
                                                 if (checked) sett |= 1
                                                 else sett &= ~1
-                                                SettingsManager.setArdSteer_setting0 = sett
+                                                SettingsManager.ardSteer_setting0 = sett
+                                                sendUdptimer.running = true
                                             }
                                         }
 
                                         CheckBox {
                                             text: qsTr("Invert Steer")
-                                            checked: SettingsManager.setArdSteer_setting0 & 4
+                                            checked: SettingsManager.ardSteer_setting0 & 4
                                             onCheckedChanged: {
-                                                var sett = SettingsManager.setArdSteer_setting0
+                                                var sett = SettingsManager.ardSteer_setting0
                                                 if (checked) sett |= 4
                                                 else sett &= ~4
-                                                SettingsManager.setArdSteer_setting0 = sett
+                                                SettingsManager.ardSteer_setting0 = sett
+                                                sendUdptimer.running = true
                                             }
                                         }
 
                                         CheckBox {
                                             text: qsTr("Invert Relays")
-                                            checked: SettingsManager.setArdSteer_setting0 & 2
+                                            checked: SettingsManager.ardSteer_setting0 & 2
                                             onCheckedChanged: {
-                                                var sett = SettingsManager.setArdSteer_setting0
+                                                var sett = SettingsManager.ardSteer_setting0
                                                 if (checked) sett |= 2
                                                 else sett &= ~2
-                                                SettingsManager.setArdSteer_setting0 = sett
+                                                SettingsManager.ardSteer_setting0 = sett
+                                                sendUdptimer.running = true
                                             }
                                         }
 
@@ -313,7 +359,7 @@ Dialog {
                                 }
                             }
 
-                            // Page 5: Sensor Type
+                            // Page 4: Sensor Type
                             Item {
                                 id: pageSensor
                                 ColumnLayout {
@@ -322,46 +368,79 @@ Dialog {
                                     spacing: 10 * theme.scaleHeight
 
                                     CheckBox {
+                                        id: chkEncoder
                                         text: qsTr("Encoder")
-                                        checked: SettingsManager.setArdSteer_setting0 & 128
+                                        checked: SettingsManager.ardSteer_setting0 & 128
                                         onCheckedChanged: {
-                                            var sett = SettingsManager.setArdSteer_setting0
+                                            if (checked) {
+                                                chkPressure.checked = false
+                                                chkCurrent.checked = false
+                                            }
+                                            var sett = SettingsManager.ardSteer_setting0
                                             if (checked) sett |= 128
                                             else sett &= ~128
-                                            SettingsManager.setArdSteer_setting0 = sett
+                                            SettingsManager.ardSteer_setting0 = sett
+                                            sendUdptimer.running = true
                                         }
                                     }
 
                                     CheckBox {
+                                        id: chkPressure
                                         text: qsTr("Pressure Sensor")
-                                        checked: SettingsManager.setArdSteer_setting1 & 2
+                                        checked: SettingsManager.ardSteer_setting1 & 2
                                         onCheckedChanged: {
-                                            var sett = SettingsManager.setArdSteer_setting1
+                                            if (checked) {
+                                                chkEncoder.checked = false
+                                                chkCurrent.checked = false
+                                            }
+                                            var sett = SettingsManager.ardSteer_setting1
                                             if (checked) sett |= 2
                                             else sett &= ~2
-                                            SettingsManager.setArdSteer_setting1 = sett
+                                            SettingsManager.ardSteer_setting1 = sett
+                                            sendUdptimer.running = true
                                         }
                                     }
 
                                     CheckBox {
+                                        id: chkCurrent
                                         text: qsTr("Current Sensor")
-                                        checked: SettingsManager.setArdSteer_setting1 & 4
+                                        checked: SettingsManager.ardSteer_setting1 & 4
                                         onCheckedChanged: {
-                                            var sett = SettingsManager.setArdSteer_setting1
+                                            if (checked) {
+                                                chkEncoder.checked = false
+                                                chkPressure.checked = false
+                                            }
+                                            var sett = SettingsManager.ardSteer_setting1
                                             if (checked) sett |= 4
                                             else sett &= ~4
-                                            SettingsManager.setArdSteer_setting1 = sett
+                                            SettingsManager.ardSteer_setting1 = sett
+                                            sendUdptimer.running = true
                                         }
                                     }
 
                                     CheckBox {
                                         text: qsTr("Danfoss Valve")
-                                        checked: SettingsManager.setArdSteer_setting1 & 1
+                                        checked: SettingsManager.ardSteer_setting1 & 1
                                         onCheckedChanged: {
-                                            var sett = SettingsManager.setArdSteer_setting1
+                                            var sett = SettingsManager.ardSteer_setting1
                                             if (checked) sett |= 1
                                             else sett &= ~1
-                                            SettingsManager.setArdSteer_setting1 = sett
+                                            SettingsManager.ardSteer_setting1 = sett
+                                            sendUdptimer.running = true
+                                        }
+                                    }
+
+                                    RowLayout {
+                                        Text { text: qsTr("Turn Counts:") }
+                                        SpinBox {
+                                            id: maxPulseSpin
+                                            from: 1
+                                            to: 255
+                                            value: SettingsManager.ardSteer_maxPulseCounts
+                                            onValueModified: {
+                                                SettingsManager.ardSteer_maxPulseCounts = value
+                                                sendUdptimer.running = true
+                                            }
                                         }
                                     }
 
@@ -369,7 +448,7 @@ Dialog {
                                 }
                             }
 
-                            // Page 6: WAS Settings
+        // WAS Settings (right panel)
                             Item {
                                 id: pageWAS
                                 ColumnLayout {
@@ -398,6 +477,13 @@ Dialog {
                                         font.pixelSize: 12
                                     }
 
+                                    Text {
+                                        text: qsTr("Drive straight forward and Touch Zero")
+                                        wrapMode: Text.WordWrap
+                                        font.pixelSize: 12
+                                        font.bold: true
+                                    }
+
                                     RowLayout {
                                         IconButton {
                                             text: qsTr("Zero WAS")
@@ -405,23 +491,27 @@ Dialog {
                                             onClicked: {
                                                 let newOffset = SettingsManager.as_wasOffset - SettingsManager.as_countsPerDegree * ModuleComm.actualSteerAngleDegrees;
                                                 if (Math.abs(newOffset) > 3900) {
-                                                    timedMessage.addMessage(2000, "Exceeded Range", "Excessive Steer Angle - Cannot Zero");
+                                                    timedMessage.addMessage(2000, qsTr("Exceeded Range"), qsTr("Excessive Steer Angle - Cannot Zero"));
                                                 } else {
                                                     SettingsManager.as_wasOffset = newOffset;
+                                                    sendUdptimer.running = true;
                                                 }
                                             }
                                         }
                                         IconButton {
                                             text: qsTr("Reset")
                                             icon.source: prefix + "/images/Trash.png"
-                                            onClicked: SettingsManager.as_wasOffset = 0
+                                            onClicked: {
+                                                SettingsManager.as_wasOffset = 0
+                                                sendUdptimer.running = true
+                                            }
                                         }
                                     }
                                     Item { Layout.fillHeight: true }
                                 }
                             }
 
-                            // Page 7: smartWAS Settings
+                            // Page 6: smartWAS Settings
                             Item {
                                 id: smartWAS
 
@@ -479,7 +569,7 @@ Dialog {
                                 }
                             }
 
-                            // Page 8: CPD Settings
+                            // Page 7: CPD Settings
                             Item {
                                 id: pageCPD
                                 ColumnLayout {
@@ -490,6 +580,13 @@ Dialog {
                                     RowLayout {
                                         Text { text: qsTr("Counts Per Degree:") }
                                         Text { text: SettingsManager.as_countsPerDegree }
+                                    }
+
+                                    Text {
+                                        text: qsTr("Turn steering wheel to RIGHT about 20 degrees. While driving in a steady circle, Press Rec and wait.")
+                                        wrapMode: Text.WordWrap
+                                        font.pixelSize: 12
+                                        Layout.preferredWidth: 400 * theme.scaleWidth
                                     }
 
                                     // CPD measurement button
@@ -523,10 +620,24 @@ Dialog {
                                     }
 
                                     Item { Layout.fillHeight: true }
+
+                                    RowLayout {
+                                        IconButton {
+                                            text: qsTr("Skip CPD Setup")
+                                            icon.source: prefix + "/images/Cancel64.png"
+                                            onClicked: {
+                                                SettingsManager.as_countsPerDegree = 100
+                                                SettingsManager.as_ackerman = 100
+                                                sendUdptimer.running = true
+                                                steerWizardDialog.nextPage()
+                                            }
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                    }
                                 }
                             }
 
-                            // Page 9: Ackermann Settings
+                            // Page 8: Ackermann Settings
                             Item {
                                 id: pageAckerman
                                 ColumnLayout {
@@ -539,12 +650,19 @@ Dialog {
                                         Text { text: SettingsManager.as_ackerman }
                                     }
 
+                                    Text {
+                                        text: qsTr("Turn steering wheel to LEFT roughly the same degrees as right. While driving in a steady circle, Press Rec and wait.")
+                                        wrapMode: Text.WordWrap
+                                        font.pixelSize: 12
+                                        Layout.preferredWidth: 400 * theme.scaleWidth
+                                    }
+
                                     // CPD measurement button
                                     RowLayout {
                                         IconButton {
                                             text: qsTr("Start Ackermann")
                                             icon.source: SteerConfig.isSALeft ? prefix + "/images/Stop.png" : prefix + "/images/BoundaryRecord.png"
-                                            //enabled: SettingsManager.as_ackerman === 100
+                                            enabled: SettingsManager.as_ackerman === 100
                                             onClicked: {
                                                 if (SteerConfig.isSALeft) {
                                                     SteerConfig.stopSALeft();
@@ -577,7 +695,7 @@ Dialog {
                                 }
                             }
 
-                            // Page 10: PWM Settings
+                            // Page 9: PWM Settings
                             Item {
                                 id: pagePWM
 
@@ -629,80 +747,26 @@ Dialog {
                                             Layout.alignment: Qt.AlignLeft
                                         }
 
-                                    }
-
-
-                                    ColumnLayout {
-                                        RowLayout {
-                                            ColumnLayout {
-                                                Text {
-                                                    text: qsTr("Test Kp: %1").arg(SteerConfig.currentTestKp)
-
-                                                }
-                                                Text {
-                                                    text: qsTr("Error: %1").arg(SteerConfig.currentError.toFixed(2))
-
-                                                    color: SteerConfig.oscillationDetected ? "green" : "black"
-                                                }
-                                                Text {
-                                                    text: SteerConfig.isAutoTuning ? qsTr("Testing...") :
-                                                                                     SteerConfig.kuValue > 0 ? qsTr("Ku: %1, Kp: %2").arg(SteerConfig.kuValue).arg(SettingsManager.as_Kp) :
-                                                                                                               qsTr("Ready")
-
-                                                    font.bold: true
-                                                }
-                                            }
-                                            IconButton {
-                                                text: SteerConfig.isAutoTuning ? qsTr("Stop") : qsTr("Auto Tune")
-                                                icon.source: SteerConfig.isAutoTuning ? prefix + "/images/Stop.png" : prefix + "/images/BoundaryRecord.png"
-                                                onClicked: {
-                                                    if (SteerConfig.isAutoTuning) {
-                                                        SteerConfig.stopAutoTune();
-                                                    } else {
-                                                        SteerConfig.startAutoTune();
-                                                    }
-                                                }
-                                            }
+                                        SteerConfigSliderCustomized {
+                                            id: steerExpSlider
+                                            centerTopText: qsTr("Exp Curve")
+                                            from: 1
+                                            leftText: value
+                                            rightTopText: qsTr("γ = ") + (value * 0.01).toFixed(2)
+                                            onValueChanged: SettingsManager.as_steerExp = value, sendUdptimer.running = true
+                                            stepSize: 1
+                                            to: 254
+                                            value: Math.round(SettingsManager.as_steerExp, 0)
+                                            Layout.maximumWidth: 180 * theme.scaleWidth
+                                            Layout.alignment: Qt.AlignLeft
                                         }
 
-
-
-                                        RowLayout {
-                                            ColumnLayout {
-                                                Text {
-                                                    text: qsTr("Phase: %1").arg(SteerConfig.pwmTunePhase === 1 ? qsTr("Find Min") : qsTr("Find Max"))
-                                                }
-                                                Text {
-                                                    text: qsTr("PWM: %1").arg(SteerConfig.pwmTestValue)
-                                                }
-                                                Text {
-                                                    text: qsTr("Angle: %1°").arg(SteerConfig.pwmMinAngle.toFixed(1))
-                                                }
-                                                Text {
-                                                    text: SteerConfig.isPwmAutoTuning ? qsTr("Testing...") :
-                                                                                        (SteerConfig.foundMaxPwmRight > 0 ? qsTr("Done: Min %1, Max %2").arg(Math.max(SteerConfig.foundMinPwmLeft, SteerConfig.foundMinPwmRight)).arg(Math.min(SteerConfig.foundMaxPwmLeft, SteerConfig.foundMaxPwmRight)) :
-                                                                                                                            qsTr("Ready"))
-                                                    font.bold: true
-                                                    color: SteerConfig.foundMaxPwmRight > 0 ? "green" : "black"
-                                                }
-                                            }
-                                            IconButton {
-                                                text: SteerConfig.isPwmAutoTuning ? qsTr("Stop PWM") : qsTr("PWM Auto Tune")
-                                                icon.source: SteerConfig.isPwmAutoTuning ? prefix + "/images/Stop.png" : prefix + "/images/BoundaryRecord.png"
-                                                onClicked: {
-                                                    if (SteerConfig.isPwmAutoTuning) {
-                                                        SteerConfig.stopPwmAutoTune();
-                                                    } else {
-                                                        SteerConfig.startPwmAutoTune();
-                                                    }
-                                                }
-                                            }
-                                        }
                                     }
+
                                 }
                             }
 
-                            // Page 11: Controller Settings
+                            // Page 10: Controller Settings
                             Item {
                                 id: pageController
                                 ColumnLayout {
@@ -787,7 +851,7 @@ Dialog {
                                 }
                             }
 
-                            // Page 12: IMU/Roll Settings
+                            // Page 11: IMU/Roll Settings
                             Item {
                                 id: pageIMU
                                 ColumnLayout {
@@ -795,44 +859,84 @@ Dialog {
                                     anchors.margins: 10
                                     spacing: 10 * theme.scaleHeight
 
-                                    CheckBox {
-                                        text: qsTr("Invert Roll")
-                                        checked: SettingsManager.imu_invertRoll === true
-                                        onCheckedChanged: SettingsManager.imu_invertRoll = checked
+                                    RowLayout {
+                                        Image {
+                                            width: 32 * theme.scaleWidth
+                                            height: 32 * theme.scaleHeight
+                                            source: prefix + "/images/Config/ConDa_InvertRoll.png"
+                                            fillMode: Image.PreserveAspectFit
+                                        }
+                                        CheckBox {
+                                            text: qsTr("Invert Roll")
+                                            checked: SettingsManager.imu_invertRoll === true
+                                            onCheckedChanged: SettingsManager.imu_invertRoll = checked
+                                        }
+                                    }
+
+                                    Text {
+                                        text: qsTr("Put vehicle leaning strongly to the right. Roll to the right must be POSITIVE. If not, select Invert Roll.")
+                                        wrapMode: Text.WordWrap
+                                        font.pixelSize: 12
                                     }
 
                                     Text { text: qsTr("Roll Zero Offset: ") + (SettingsManager.imu_rollZero || 0) }
 
+                                    Text {
+                                        text: qsTr("Park on level surface and touch \"Zero Roll\"")
+                                        wrapMode: Text.WordWrap
+                                        font.pixelSize: 12
+                                        font.bold: true
+                                    }
+
                                     RowLayout {
                                         IconButton {
                                             text: qsTr("Zero Roll")
-                                            icon.source: prefix + "/images/SteerZeroSmall.png"
+                                            icon.source: prefix + "/images/Config/ConDa_RollSetZero.png"
                                             onClicked: {
                                                 var roll = Backend.fixFrame.imuRollDegrees
-                                                if (roll !== undefined && roll !== 99999) {
+                                                if (roll !== undefined && roll !== 88888) {
                                                     SettingsManager.imu_rollZero = roll
                                                 }
                                             }
                                         }
                                         IconButton {
-                                            text: qsTr("Reset")
-                                            icon.source: prefix + "/images/Trash.png"
+                                            text: qsTr("Remove Offset")
+                                            icon.source: prefix + "/images/Config/ConDa_RemoveOffset.png"
                                             onClicked: SettingsManager.imu_rollZero = 0
                                         }
                                     }
 
                                     Text {
-                                        text: qsTr("Current Roll: ") + ((Backend.fixFrame.imuRollDegrees !== undefined && Backend.fixFrame.imuRollDegrees !== 99999) ? Backend.fixFrame.imuRollDegrees.toFixed(1) : "---") + "°"
+                                        text: qsTr("Current Roll: ") + ((Backend.fixFrame.imuRollDegrees !== undefined && Backend.fixFrame.imuRollDegrees !== 88888) ? Backend.fixFrame.imuRollDegrees.toFixed(1) : "---") + "°"
                                         font.pixelSize: 16
+                                    }
+
+                                    Image {
+                                        source: prefix + "/images/Config/ConD_RollHelper.png"
+                                        Layout.alignment: Qt.AlignHCenter
+                                        Layout.preferredHeight: 90 * theme.scaleHeight
+                                        fillMode: Image.PreserveAspectFit
                                     }
 
                                     Item { Layout.fillHeight: true }
                                 }
                             }
 
-                            // Page 13: Free Drive / Test
+                            // Page 12: Free Drive / Test
                             Item {
                                 id: pageTest
+
+                                onVisibleChanged: {
+                                    if (visible) {
+                                        VehicleInterface.isInFreeDriveMode = true
+                                        VehicleInterface.driveFreeSteerAngle = 0
+                                        btnFreeDrive.checked = true
+                                    } else {
+                                        VehicleInterface.isInFreeDriveMode = false
+                                        VehicleInterface.driveFreeSteerAngle = 0
+                                    }
+                                }
+
                                 ColumnLayout {
                                     anchors.fill: parent
                                     anchors.margins: 10
@@ -843,6 +947,12 @@ Dialog {
                                         Text { text: VehicleInterface.driveFreeSteerAngle }
                                     }
 
+                                    Text {
+                                        text: qsTr("Drive slowly and test with the arrows. Invert Direction if the steer motor turns the wrong way.")
+                                        wrapMode: Text.WordWrap
+                                        font.pixelSize: 12
+                                    }
+
                                     RowLayout {
                                         Text { text: qsTr("Actual: ") }
                                         Text { text: ModuleComm.actualSteerAngleDegrees.toFixed(1) + "°" }
@@ -850,19 +960,31 @@ Dialog {
 
                                     RowLayout {
                                         IconButton {
-                                            icon.source: prefix + "/images/SnapLeft.png"
+                                            id: btnFreeDrive
+                                            checkable: true
+                                            icon.source: prefix + "/images/SteerDriveOff.png"
+                                            iconChecked: prefix + "/images/SteerDriveOn.png"
+                                            onClicked: {
+                                                VehicleInterface.isInFreeDriveMode = checked
+                                                VehicleInterface.driveFreeSteerAngle = 0
+                                            }
+                                        }
+                                        IconButton {
+                                            icon.source: prefix + "/images/SteerLeft.png"
+                                            enabled: btnFreeDrive.checked
                                             onClicked: {
                                                 if (--VehicleInterface.driveFreeSteerAngle < -40)
                                                     VehicleInterface.driveFreeSteerAngle = -40
                                             }
                                         }
                                         IconButton {
-                                            text: qsTr("Zero")
-                                            icon.source: prefix + "/images/SteerZeroSmall.png"
+                                            icon.source: prefix + "/images/SteerZero.png"
+                                            enabled: btnFreeDrive.checked
                                             onClicked: VehicleInterface.driveFreeSteerAngle = 0
                                         }
                                         IconButton {
-                                            icon.source: prefix + "/images/SnapRight.png"
+                                            icon.source: prefix + "/images/SteerRight.png"
+                                            enabled: btnFreeDrive.checked
                                             onClicked: {
                                                 if (++VehicleInterface.driveFreeSteerAngle > 40)
                                                     VehicleInterface.driveFreeSteerAngle = 40
@@ -876,7 +998,10 @@ Dialog {
                                         from: 10
                                         to: 80
                                         value: SettingsManager.vehicle_maxSteerAngle
-                                        onValueChanged: SettingsManager.vehicle_maxSteerAngle = value
+                                        onValueModified: {
+                                            SettingsManager.vehicle_maxSteerAngle = value
+                                            sendUdptimer.running = true
+                                        }
                                     }
 
                                     Item { Layout.fillHeight: true }
@@ -910,20 +1035,17 @@ Dialog {
                                 text: qsTr("Next")
                                 icon.source: prefix + "/images/Next.png"
                                 visible: {steerWizardDialog.currentPage < steerWizardDialog.totalPages - 1 && steerWizardDialog.currentPage >= 1}
-                                onClicked: {
-                                    if (steerWizardDialog.currentPage === steerWizardDialog.totalPages - 1) {
-                                        ModuleComm.modulesSend252()
-                                        ModuleComm.modulesSend251()
-                                        timedMessage.addMessage(2000, "Settings Saved", "Steering configuration saved")
-                                    }
-                                    steerWizardDialog.nextPage()
-                                }
+                                onClicked: steerWizardDialog.nextPage()
                             }
 
                             IconButton {
                                 icon.source: prefix + "/images/OK64.png"
-                                onClicked: {steerWizardDialog.visible = false
-                                    steerWizardDialog.currentPage = 0}
+                                onClicked: {
+                                    ModuleComm.modulesSend252()
+                                    ModuleComm.modulesSend251()
+                                    timedMessage.addMessage(2000, qsTr("Settings Saved"), qsTr("Steering configuration saved"))
+                                    steerWizardDialog.closeWizard()
+                                }
                                 visible: steerWizardDialog.currentPage === steerWizardDialog.totalPages -1
                             }
                         }
@@ -1075,8 +1197,7 @@ Dialog {
             id: stopBtn
             icon.source: prefix + "/images/Stop.png"
             icon.color: "white"
-            onClicked: {steerWizardDialog.visible = false
-                steerWizardDialog.currentPage = 0}
+            onClicked: steerWizardDialog.closeWizard()
             anchors.right: parent.right
             anchors.bottom: parent.bottom
         }

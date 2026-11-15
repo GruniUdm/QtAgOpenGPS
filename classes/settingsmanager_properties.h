@@ -336,6 +336,7 @@ SETTINGS_PROPERTY_DECLARATIONS(int, ardSteer_maxPulseCounts, setArdSteer_maxPuls
 SETTINGS_PROPERTY_DECLARATIONS(int, ardSteer_ting0, setArdSteer_ting0)
 SETTINGS_PROPERTY_DECLARATIONS(int, ardSteer_ting1, setArdSteer_ting1)
 SETTINGS_PROPERTY_DECLARATIONS(int, ardSteer_ting2, setArdSteer_ting2)
+SETTINGS_PROPERTY_DECLARATIONS(int, as_steerExp, setAs_steerExp)
 SETTINGS_PROPERTY_DECLARATIONS(int, as_ackerman, setAs_ackerman)
 SETTINGS_PROPERTY_DECLARATIONS(int, as_countsPerDegree, setAs_countsPerDegree)
 SETTINGS_PROPERTY_DECLARATIONS(int, as_deadZoneDelay, setAs_deadZoneDelay)

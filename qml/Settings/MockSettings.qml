@@ -48,6 +48,7 @@ QtObject {
 	property bool as_isConstantContourOn: false
 	property bool as_isSteerInReverse: false
 	property int as_Kp: 50
+	property int as_steerExp: 100
 	property int as_lowSteerPWM: 30
 	property double as_maxSteerSpeed: 15
 	property int as_minSteerPWM: 25

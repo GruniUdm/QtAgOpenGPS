@@ -32,6 +32,7 @@ void SettingsManager::initializeFromSettings()
     m_ardSteer_setting0.setValue(m_qsettings->value("ardSteer/setting0", 0.0).toDouble());
     m_ardSteer_setting1.setValue(m_qsettings->value("ardSteer/setting1", 0.0).toDouble());
     m_ardSteer_setting2.setValue(m_qsettings->value("ardSteer/setting2", 0.0).toDouble());
+    m_as_steerExp.setValue(m_qsettings->value("as/steerExp", 100).toInt());
     m_as_ackerman.setValue(m_qsettings->value("as/ackerman", 100).toInt());
     m_as_countsPerDegree.setValue(m_qsettings->value("as/countsPerDegree", 110).toInt());
     m_as_deadZoneDelay.setValue(m_qsettings->value("as/deadZoneDelay", 5).toInt());

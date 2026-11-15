@@ -187,19 +187,19 @@ Dialog {
             set <<= 1;
             reset <<= 1;
             reset += 1;
-            if (cboxConv.currentText === "Single") sett |= set;
+            if (cboxConv.currentIndex === 0) sett |= set;
             else sett &= reset;
 
             set <<= 1;
             reset <<= 1;
             reset += 1;
-            if (cboxMotorDrive.currentText === "Cytron") sett |= set;
+            if (cboxMotorDrive.currentIndex === 0) sett |= set;
             else sett &= reset;
 
             set <<= 1;
             reset <<= 1;
             reset += 1;
-            if (cboxSteerEnable.currentText === "Switch") sett |= set;
+            if (cboxSteerEnable.currentIndex === 1) sett |= set;
             else sett &= reset;
 
             set <<= 1;
@@ -275,7 +275,7 @@ Dialog {
             notSaved = false;
         }
         function reset_all() {
-            timedMessage.addMessage(2000, "Reset To Default", "Values Set to Inital Default");
+            timedMessage.addMessage(2000, qsTr("Reset To Default"), qsTr("Values Set to Inital Default"));
             //Settings.vehicle_maxSteerAngle = mf.vehicle_maxSteerAngle = 45; TODO
             SettingsManager.vehicle_maxSteerAngle = 45;
             SettingsManager.as_countsPerDegree = 110;
@@ -287,6 +287,7 @@ Dialog {
             SettingsManager.as_highSteerPWM = 180;
             SettingsManager.as_Kp = 50;
             SettingsManager.as_minSteerPWM = 25;
+            SettingsManager.as_steerExp = 100;
 
             SettingsManager.ardSteer_setting0 = 56;
             SettingsManager.ardSteer_setting1 = 0;

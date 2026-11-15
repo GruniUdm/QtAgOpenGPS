@@ -26,6 +26,7 @@ ardSteer_ting2|ardSteer/ting2|0|int|
 ardSteer_setting0|ardSteer/setting0|0.0|double|
 ardSteer_setting1|ardSteer/setting1|0.0|double|
 ardSteer_setting2|ardSteer/setting2|0.0|double|
+as_steerExp|as/steerExp|100|int|
 as_ackerman|as/ackerman|100|int|
 as_countsPerDegree|as/countsPerDegree|110|int|
 as_deadZoneDelay|as/deadZoneDelay|5|int|

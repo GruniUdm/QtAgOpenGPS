@@ -101,6 +101,7 @@ signals:
     void ardSteer_setting0Changed();
     void ardSteer_setting1Changed();
     void ardSteer_setting2Changed();
+    void as_steerExpChanged();
     void as_ackermanChanged();
     void as_countsPerDegreeChanged();
     void as_deadZoneDelayChanged();

@@ -70,13 +70,8 @@ public:
     Q_INVOKABLE void stopSA();
     Q_INVOKABLE void startSALeft();
     Q_INVOKABLE void stopSALeft();
-    Q_INVOKABLE void startAutoTune();
-    Q_INVOKABLE void stopAutoTune();
-    Q_INVOKABLE void startPwmAutoTune();
-    Q_INVOKABLE void stopPwmAutoTune();
 
      // Методы для работы с данными
-    Q_INVOKABLE int getRecommendedWASOffsetAdjustment(int currentCPD);
     Q_INVOKABLE void startDataCollection();
     Q_INVOKABLE void stopDataCollection();
     Q_INVOKABLE void resetData();
@@ -134,7 +129,7 @@ private:
     static constexpr int MAX_SAMPLES = 2000;          // Максимальное число хранимых образцов
     static constexpr int MIN_SAMPLES_FOR_ANALYSIS = 200; // Минимальное число образцов для анализа
     static constexpr double MIN_SPEED_THRESHOLD = 2.0;  // км/ч — минимальная скорость для начала записи
-    static constexpr double MAX_ANGLE_THRESHOLD = 25.0; // Градусы — максимальный угол для включения записи
+    static constexpr double MAX_ANGLE_THRESHOLD = 15.0; // Градусы — максимальный угол для включения записи
 
     // Личные вспомогательные методы
     bool ShouldCollectSample(double steerAngle, double speed);

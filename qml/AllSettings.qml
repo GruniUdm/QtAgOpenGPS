@@ -48,6 +48,7 @@ Dialog {
                 Comp.SettingRow { name: qsTr("Low PWM"); value: SettingsManager.as_lowSteerPWM }
                 Comp.SettingRow { name: qsTr("Min PWM"); value: SettingsManager.as_minSteerPWM }
                 Comp.SettingRow { name: qsTr("Kp"); value: SettingsManager.as_Kp }
+                Comp.SettingRow { name: qsTr("Exp γ"); value: (SettingsManager.as_steerExp * 0.01).toFixed(2) }
                 Comp.SettingRow { name: qsTr("Side Hill"); value: SettingsManager.as_sideHillCompensation }
                 Comp.SettingRow { name: qsTr("Snap Dist"); value: SettingsManager.as_snapDistance }
                 Comp.SettingRow { name: qsTr("Snap Ref"); value: SettingsManager.as_snapDistanceRef }
