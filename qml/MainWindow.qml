@@ -26,20 +26,11 @@ Window {
     //We draw native opengl to this root object
     id: mainWindow
     objectName: "mainWindow"
-    visibility: SettingsManager.display_isStartFullscreen ? Window.FullScreen : Window.Automatic
+    // Fullscreen handled in Component.onCompleted via Qt.callLater: a
+    // visibility binding conflicts with the host-set 'visible' property
+    // (and the Window.* enum values do not resolve at runtime).
     // ⚡ Qt 6.8 Modern Pattern: Simple initialization notification
     // No complex property bindings or signal handlers needed
-
-    // Function to toggle the FieldView test window
-    function toggleFieldViewTest() {
-        fieldViewTestWindow.visible = !fieldViewTestWindow.visible
-    }
-
-    // Keyboard shortcut to toggle FieldView test window (Ctrl+Shift+F)
-    Shortcut {
-        sequence: "Ctrl+Shift+F"
-        onActivated: toggleFieldViewTest()
-    }
 
     signal keyPressed(int val)
     signal hotKeyPressed(int index)
@@ -69,6 +60,16 @@ Window {
         id: aogInterface  // Renamed to avoid conflict with global aog
         objectName: "aogInterface"
     }
+
+    // The custom on screen keyboard.  It is a Popup on Overlay.overlay, so it
+    // stacks itself above every page and dialog without any z juggling, and it
+    // only appears when a field is focused with SettingsManager.menu_isKeyboardOn
+    // on.  With the setting off it stays out of the way and the platform IME is
+    // used instead.
+    Comp.Keyboard {
+        id: keyboard
+    }
+
     //property string prefix: "../.." //make image show in QtDS
 
     height: theme.defaultHeight
