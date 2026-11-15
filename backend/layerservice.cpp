@@ -86,21 +86,6 @@ int LayerService::createLayer(const QString &name)
     return layerId;
 }
 
-void LayerService::deleteLayer(int layerId)
-{
-    // Don't delete the default layer
-    if (layerId == m_defaultLayerId) {
-        clearLayer(layerId);
-        return;
-    }
-
-    if (m_layersProperties->hasLayer(layerId)) {
-        m_layersProperties->removeLayer(layerId);
-        emit layerDeleted(layerId);
-        emit layerCountChanged();
-    }
-}
-
 void LayerService::clearLayer(int layerId)
 {
     if (!m_layersProperties->hasLayer(layerId)) {
@@ -161,12 +146,6 @@ void LayerService::addTriangle(int layerId,
     addTriangle(layerId, triangle);
 }
 
-void LayerService::addTriangleToDefault(const CoverageTriangle &triangle)
-{
-    ensureDefaultLayer();
-    addTriangle(m_defaultLayerId, triangle);
-}
-
 void LayerService::addTrianglesToDefault(const QVector<CoverageTriangle> &triangles)
 {
     ensureDefaultLayer();
@@ -176,15 +155,6 @@ void LayerService::addTrianglesToDefault(const QVector<CoverageTriangle> &triang
 int LayerService::triangleCount(int layerId) const
 {
     return m_layersProperties->triangleCount(layerId);
-}
-
-int LayerService::totalTriangleCount() const
-{
-    int total = 0;
-    for (int layerId : m_layersProperties->layerIds()) {
-        total += m_layersProperties->triangleCount(layerId);
-    }
-    return total;
 }
 
 void LayerService::setLayerVisible(int layerId, bool visible)
@@ -223,11 +193,21 @@ float LayerService::layerAlpha(int layerId) const
     return m_layersProperties->layerAlpha(layerId);
 }
 
-void LayerService::setLayerName(int layerId, const QString &name)
+void LayerService::setLayerZOrder(int layerId, int zOrder)
 {
-    // LayersProperties doesn't store name separately, so we just emit signal
-    // In a full implementation, we'd add name storage to LayersProperties
-    emit layerNameChanged(layerId, name);
+    if (!m_layersProperties->hasLayer(layerId)) {
+        return;
+    }
+
+    if (m_layersProperties->layerZOrder(layerId) != zOrder) {
+        m_layersProperties->setLayerZOrder(layerId, zOrder);
+        emit layerZOrderChanged(layerId, zOrder);
+    }
+}
+
+int LayerService::layerZOrder(int layerId) const
+{
+    return m_layersProperties->layerZOrder(layerId);
 }
 
 QString LayerService::layerName(int layerId) const
@@ -273,6 +253,40 @@ int LayerService::addZoneVertices(int zoneIndex, int startSection, int endSectio
         layerId = m_defaultLayerId;
     }
     return m_layersProperties->addZoneVertices(layerId, zoneIndex, startSection, endSection, left, right, color);
+}
+
+void LayerService::clearLiveVertices(int layerId)
+{
+    if (layerId < 0) {
+        layerId = m_defaultLayerId;
+    }
+    m_layersProperties->clearLiveTriangles(layerId);
+}
+
+void LayerService::addLiveZoneVertices(int zoneIndex, const QVector3D &left, const QVector3D &right,
+                                       const QColor &color, int layerId)
+{
+    if (layerId < 0) {
+        layerId = m_defaultLayerId;
+    }
+    m_layersProperties->addLiveZoneVertices(layerId, zoneIndex, left, right, color);
+}
+
+void LayerService::addLiveSectionVertices(int sectionIndex, const QVector3D &left, const QVector3D &right,
+                                          const QColor &color, int layerId)
+{
+    if (layerId < 0) {
+        layerId = m_defaultLayerId;
+    }
+    m_layersProperties->addLiveSectionVertices(layerId, sectionIndex, left, right, color);
+}
+
+void LayerService::commitLiveVertices(int layerId)
+{
+    if (layerId < 0) {
+        layerId = m_defaultLayerId;
+    }
+    m_layersProperties->commitLiveTriangles(layerId);
 }
 
 void LayerService::flushPendingSection(int sectionIndex, int layerId)

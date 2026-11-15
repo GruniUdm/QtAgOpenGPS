@@ -64,7 +64,6 @@ public:
     Q_INVOKABLE int createLayer(const QString &name = QString());
 
     // Delete a layer by ID
-    Q_INVOKABLE void deleteLayer(int layerId);
 
     // Clear all triangles from a layer (keep the layer)
     Q_INVOKABLE void clearLayer(int layerId);
@@ -97,14 +96,12 @@ public:
                                   const QColor &color);
 
     // Convenience: Add to default layer
-    void addTriangleToDefault(const CoverageTriangle &triangle);
     void addTrianglesToDefault(const QVector<CoverageTriangle> &triangles);
 
     // Get triangle count for a layer
     Q_INVOKABLE int triangleCount(int layerId) const;
 
     // Get total triangle count across all layers
-    Q_INVOKABLE int totalTriangleCount() const;
 
     // ===== Layer Properties =====
 
@@ -116,8 +113,11 @@ public:
     Q_INVOKABLE void setLayerAlpha(int layerId, float alpha);
     Q_INVOKABLE float layerAlpha(int layerId) const;
 
+    // Set layer stacking order (higher zOrder drawn on top)
+    Q_INVOKABLE void setLayerZOrder(int layerId, int zOrder);
+    Q_INVOKABLE int layerZOrder(int layerId) const;
+
     // Set layer name
-    Q_INVOKABLE void setLayerName(int layerId, const QString &name);
     Q_INVOKABLE QString layerName(int layerId) const;
 
     // ===== Section Management =====
@@ -140,6 +140,16 @@ public:
                          const QVector3D &left, const QVector3D &right,
                          const QColor &color, int layerId = -1);
 
+    // Display-only follow-up quads from the last committed edge to the tool
+    // (screen only: not saved, not counted in the worked area).
+    // Call clear, then add for each drawing zone/section, then commit.
+    void clearLiveVertices(int layerId = -1);
+    void addLiveZoneVertices(int zoneIndex, const QVector3D &left, const QVector3D &right,
+                             const QColor &color, int layerId = -1);
+    void addLiveSectionVertices(int sectionIndex, const QVector3D &left, const QVector3D &right,
+                                const QColor &color, int layerId = -1);
+    void commitLiveVertices(int layerId = -1);
+
     // Flush a single pending section for a layer (when one section turns off)
     // layerId defaults to the default layer (-1 means use default)
     void flushPendingSection(int sectionIndex, int layerId = -1);
@@ -151,13 +161,12 @@ public:
 signals:
     void layerCountChanged();
     void layerCreated(int layerId, const QString &name);
-    void layerDeleted(int layerId);
     void layerCleared(int layerId);
     void allLayersCleared();
     void trianglesAdded(int layerId, int count);
     void layerVisibilityChanged(int layerId, bool visible);
     void layerAlphaChanged(int layerId, float alpha);
-    void layerNameChanged(int layerId, const QString &name);
+    void layerZOrderChanged(int layerId, int zOrder);
 
 private:
     // Private constructor for singleton pattern

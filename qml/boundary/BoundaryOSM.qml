@@ -33,11 +33,19 @@ Popup{
 
     function show(){
         boundaryOSM.visible = true
+        BoundaryInterface.updateFenceLinesWgs()
 
         if (!isInitialized) {
             initializeMap()
             isInitialized = true
         }
+    }
+
+    // refresh the existing fences when one is added or deleted
+    Connections {
+        target: BoundaryInterface
+        enabled: boundaryOSM.visible
+        function onCountChanged() { BoundaryInterface.updateFenceLinesWgs() }
     }
 
     function initializeMap() {
@@ -93,7 +101,7 @@ Popup{
 
         for (var i in mapItem.children) {
             var child = mapItem.children[i];
-            if (child.hasOwnProperty("line") && child.hasOwnProperty("path")) {
+            if (child.objectName === "osmRouteLine") {
                 child.path = buildPath();
                 break;
             }
@@ -172,8 +180,8 @@ Popup{
                 id: osmMap
                 anchors.fill: parent
                 plugin: osmSatellitePlugin
-                center:  QtPositioning.coordinate(Backend.fixFrame.latitude, Backend.fixFrame.longitude)
                 zoomLevel: 15
+                Component.onCompleted: center = QtPositioning.coordinate(Backend.fixFrame.latitude, Backend.fixFrame.longitude)
                 copyrightsVisible: true
                 activeMapType: supportedMapTypes[supportedMapTypes.length - 1]
 
@@ -190,8 +198,19 @@ Popup{
                     }
                 }
 
+                // boundaries already in the field: outer yellow, inner orange
+                MapItemView {
+                    model: BoundaryInterface.fenceLinesWgs
+                    delegate: MapPolyline {
+                        line.width: 3
+                        line.color: modelData.outer ? "yellow" : "orange"
+                        path: modelData.path
+                    }
+                }
+
                 MapPolyline {
                     id: osmRouteLine
+                    objectName: "osmRouteLine"
                     line.width: 3
                     line.color: "blue"
                     opacity: 0.8
@@ -214,16 +233,29 @@ Popup{
 
                 MouseArea {
                     anchors.fill: parent
-                    enabled: addBoundary.checked
-                    onClicked: (mouse) => {
-                                   handleMapClick(mouse.x, mouse.y, osmMap);
-                               }
-                }
+                    property point pressPos
+                    property bool wasDragged: false
 
-                DragHandler {
-                    id: drag
-                    target: null
-                    onTranslationChanged: (delta) => osmMap.pan(-delta.x, -delta.y)
+                    onPressed: (mouse) => {
+                        pressPos = Qt.point(mouse.x, mouse.y);
+                        wasDragged = false;
+                    }
+
+                    onPositionChanged: (mouse) => {
+                        if (pressed) {
+                            var dx = mouse.x - pressPos.x;
+                            var dy = mouse.y - pressPos.y;
+                            if (Math.abs(dx) > 3 || Math.abs(dy) > 3)
+                                wasDragged = true;
+                            osmMap.pan(-dx, -dy);
+                            pressPos = Qt.point(mouse.x, mouse.y);
+                        }
+                    }
+
+                    onClicked: (mouse) => {
+                        if (!wasDragged && addBoundary.checked)
+                            handleMapClick(mouse.x, mouse.y, osmMap);
+                    }
                 }
 
                 PinchHandler {

@@ -84,8 +84,14 @@ struct CoverageLayer {
     QVector<CoverageTriangle> triangles; // Committed triangle data
     QVector<SectionPending> pendingSections; // Per-section pending vertices
     QVector<ZonePending> pendingZones;  // Per-zone pending vertices
+    // Display-only quads from the last committed edge to the tool's current
+    // edge, so coverage follows the tool smoothly between mapping points
+    // (AOG: "the follow up to sections patches"). Rebuilt every fix, never
+    // committed, saved or counted in the worked area.
+    QVector<CoverageTriangle> liveTriangles;
     float alpha = 1.0f;               // Layer-level alpha (AOG default)
     bool visible = true;                // Layer visibility
+    int zOrder = 0;                     // Layer stacking order (higher drawn on top)
     QRectF boundingBox;                 // Cached bounding box for spatial queries
 
     // Default constructor
@@ -113,6 +119,7 @@ struct CoverageLayer {
 
     // Flush all pending sections (reset hasPrevious flags)
     void flushPendingSections() {
+        liveTriangles.clear();
         for (SectionPending &section : pendingSections) {
             section.reset();
         }
@@ -123,6 +130,7 @@ struct CoverageLayer {
 
     // Flush a single pending section (when one section turns off)
     void flushPendingSection(int sectionIndex) {
+        liveTriangles.clear(); // rebuilt on the next fix from the remaining pending edges
         if (sectionIndex >= 0 && sectionIndex < pendingSections.size()) {
             pendingSections[sectionIndex].reset();
         }
@@ -215,6 +223,26 @@ struct CoverageLayer {
         section.color = color;
 
         return 2;
+    }
+
+    // Live quad from a zone's last committed edge to the tool's current edge
+    void addLiveZoneVertices(int zoneIndex, const QVector3D &left,
+                             const QVector3D &right, const QColor &color) {
+        if (zoneIndex < 0 || zoneIndex >= pendingZones.size() || !pendingZones[zoneIndex].hasPrevious)
+            return;
+        const ZonePending &zone = pendingZones[zoneIndex];
+        liveTriangles.append(CoverageTriangle(zone.prevLeft, zone.prevRight, left, color));
+        liveTriangles.append(CoverageTriangle(left, zone.prevRight, right, color));
+    }
+
+    // Live quad from a section's last committed edge to the tool's current edge
+    void addLiveSectionVertices(int sectionIndex, const QVector3D &left,
+                                const QVector3D &right, const QColor &color) {
+        if (sectionIndex < 0 || sectionIndex >= pendingSections.size() || !pendingSections[sectionIndex].hasPrevious)
+            return;
+        const SectionPending &section = pendingSections[sectionIndex];
+        liveTriangles.append(CoverageTriangle(section.prevLeft, section.prevRight, left, color));
+        liveTriangles.append(CoverageTriangle(left, section.prevRight, right, color));
     }
 
     // Update bounding box from all triangles

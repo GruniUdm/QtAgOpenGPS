@@ -12,6 +12,7 @@
 #include <QMatrix4x4>
 #include <QHash>
 #include <QVector>
+#include <QList>
 #include <QSize>
 
 #include "layertypes.h"
@@ -65,16 +66,33 @@ private:
         int currentPatchTriangleCount = 0;         // Triangles in current patch
         int totalBuiltTriangles = 0;               // Total triangles across all patches
         bool isPolygonsMode = false;               // Current rendering mode for this layer
+        QSGGeometryNode* liveNode = nullptr;       // Display-only follow-up quads, rebuilt every update
     };
 
     QHash<int, LayerPatches> m_layerPatches;
 
-    // Create a new patch geometry node
-    QSGGeometryNode* createPatchNode(bool isPolygons);
+    // Per-layer group nodes. Patches live inside their layer's group; the
+    // order of the groups (not the patches) determines the layer stacking,
+    // so incremental patch appends can never interleave layers.
+    QHash<int, QSGNode*> m_layerGroups;
+
+    // Create a new patch geometry node (appended to the layer's group)
+    QSGGeometryNode* createPatchNode(int layerId, bool isPolygons);
+
+    // Get or create the group node for a layer
+    QSGNode* layerGroup(int layerId);
+
+    // Remove and delete all patches of a layer (children of its group)
+    void clearLayerPatches(LayerPatches &lp, QSGNode *group);
+
+    // Reorder the group children so they follow the given layer order
+    // (by zOrder, then layerId)
+    void orderLayerGroups(const QList<int> &sortedLayerIds);
 
     // Process new triangles for a layer, creating patches as needed
     // Returns true if any geometry was modified
-    bool processNewTriangles(LayerPatches &lp, const CoverageLayer &layer, bool isPolygons);
+    bool processNewTriangles(LayerPatches &lp, const CoverageLayer &layer,
+                             bool isPolygons, int layerId);
 
     // Fill vertex data for triangles into a patch
     void fillPatchData(QSGGeometryNode *patch, const QVector<CoverageTriangle> &triangles,

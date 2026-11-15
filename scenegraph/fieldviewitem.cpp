@@ -403,6 +403,7 @@ void FieldViewItem::setLayers(LayersProperties *layers)
         connect(m_layers, &LayersProperties::layerRemoved, this, &FieldViewItem::markLayersDirty);
         connect(m_layers, &LayersProperties::layerVisibilityChanged, this, &FieldViewItem::requestUpdate);
         connect(m_layers, &LayersProperties::layerAlphaChanged, this, &FieldViewItem::markLayersDirty);
+        connect(m_layers, &LayersProperties::layerZOrderChanged, this, &FieldViewItem::requestUpdate);
     }
 
     m_layersDirty = true;

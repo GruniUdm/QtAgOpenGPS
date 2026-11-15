@@ -1166,6 +1166,10 @@ void CTool::ProcessLookAhead(int gpsHz,
                                                    section[triStrip[j].currentStartSectionNum].leftPoint,
                                                    section[triStrip[j].currentEndSectionNum].rightPoint,
                                                    patchSaveList);
+                        // forget the last edge on screen too, or turning back on
+                        // draws a strip from where the section went off
+                        LayerService::instance()->flushPendingSection(j);
+                    }
                 }
                 else
                 {

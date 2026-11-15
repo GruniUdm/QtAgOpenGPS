@@ -1896,6 +1896,48 @@ void FormGPS::AddSectionOrPathPoints()
     }
 }
 
+
+// Screen only: fill the gap between the last mapping point and the tool's
+// current position, every fix, as AOG does in "the follow up to sections
+// patches". Nothing here is saved or counted in the worked area; the real
+// points are still added by AddSectionOrPathPoints at the trigger distance.
+void FormGPS::UpdateLiveCoverage()
+{
+    int alpha = SettingsManager::instance()->display_isDayMode() ? 152 : 76;
+    bool isMultiColoredSections = SettingsManager::instance()->color_isMultiColorSections();
+
+    LayerService::instance()->clearLiveVertices();
+
+    for (int j = 0; j < tool.triStrip.count(); j++)
+    {
+        if (!tool.triStrip[j].isDrawing)
+            continue;
+
+        int startSection = tool.triStrip[j].currentStartSectionNum;
+        int endSection = tool.triStrip[j].currentEndSectionNum;
+
+        QColor zoneColor = isMultiColoredSections ? QColorWithAlpha(tool.secColors[j], alpha)
+                                                  : QColorWithAlpha(SettingsManager::instance()->display_colorSectionsDay(), alpha);
+
+        // Same zone/section choice as AddSectionOrPathPoints
+        if (endSection > startSection && !isMultiColoredSections) {
+            LayerService::instance()->addLiveZoneVertices(
+                j,
+                tool.section[startSection].leftPoint,
+                tool.section[endSection].rightPoint,
+                zoneColor);
+        } else {
+            LayerService::instance()->addLiveSectionVertices(
+                startSection,
+                tool.section[startSection].leftPoint,
+                tool.section[startSection].rightPoint,
+                zoneColor);
+        }
+    }
+
+    LayerService::instance()->commitLiveVertices();
+}
+
 //the start of first few frames to initialize entire program
 void FormGPS::InitializeFirstFewGPSPositions()
 {

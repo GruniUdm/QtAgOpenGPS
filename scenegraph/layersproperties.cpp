@@ -34,13 +34,6 @@ void LayersProperties::addLayer(int layerId, const QString &name)
     emit layerAdded(layerId);
 }
 
-void LayersProperties::removeLayer(int layerId)
-{
-    if (m_layers.remove(layerId) > 0) {
-        emit layerRemoved(layerId);
-    }
-}
-
 void LayersProperties::clearAllLayers()
 {
     QList<int> ids = m_layers.keys();
@@ -87,6 +80,7 @@ void LayersProperties::clearTriangles(int layerId)
     }
 
     it->triangles.clear();
+    it->liveTriangles.clear();
     it->boundingBox = QRectF();
     emit trianglesInvalidated(layerId);
 }
@@ -126,15 +120,6 @@ QVector<CoverageTriangle> LayersProperties::getTrianglesInArea(int layerId, cons
 QVector<CoverageTriangle> LayersProperties::getTrianglesInArea(int layerId, qreal x, qreal y, qreal width, qreal height) const
 {
     return getTrianglesInArea(layerId, QRectF(x, y, width, height));
-}
-
-QRectF LayersProperties::layerBoundingBox(int layerId) const
-{
-    auto it = m_layers.constFind(layerId);
-    if (it != m_layers.constEnd()) {
-        return it->boundingBox;
-    }
-    return QRectF();
 }
 
 void LayersProperties::setLayerVisible(int layerId, bool visible)
@@ -205,6 +190,28 @@ void LayersProperties::setTrianglesAlpha(int layerId, float alpha)
     emit trianglesInvalidated(layerId);
 }
 
+void LayersProperties::setLayerZOrder(int layerId, int zOrder)
+{
+    auto it = m_layers.find(layerId);
+    if (it == m_layers.end()) {
+        return;
+    }
+
+    if (it->zOrder != zOrder) {
+        it->zOrder = zOrder;
+        emit layerZOrderChanged(layerId, zOrder);
+    }
+}
+
+int LayersProperties::layerZOrder(int layerId) const
+{
+    auto it = m_layers.constFind(layerId);
+    if (it != m_layers.constEnd()) {
+        return it->zOrder;
+    }
+    return 0;
+}
+
 void LayersProperties::setSectionCount(int count)
 {
     if (m_sectionCount == count) {
@@ -258,6 +265,37 @@ int LayersProperties::addZoneVertices(int layerId, int zoneIndex, int startSecti
     }
 
     return added;
+}
+
+void LayersProperties::clearLiveTriangles(int layerId)
+{
+    auto it = m_layers.find(layerId);
+    if (it != m_layers.end())
+        it->liveTriangles.clear();
+}
+
+void LayersProperties::addLiveZoneVertices(int layerId, int zoneIndex,
+                                           const QVector3D &left, const QVector3D &right,
+                                           const QColor &color)
+{
+    auto it = m_layers.find(layerId);
+    if (it != m_layers.end())
+        it->addLiveZoneVertices(zoneIndex, left, right, color);
+}
+
+void LayersProperties::addLiveSectionVertices(int layerId, int sectionIndex,
+                                              const QVector3D &left, const QVector3D &right,
+                                              const QColor &color)
+{
+    auto it = m_layers.find(layerId);
+    if (it != m_layers.end())
+        it->addLiveSectionVertices(sectionIndex, left, right, color);
+}
+
+void LayersProperties::commitLiveTriangles(int layerId)
+{
+    if (m_layers.contains(layerId))
+        emit trianglesChanged(layerId);
 }
 
 bool LayersProperties::isSectionPending(int layerId, int sectionIndex) const

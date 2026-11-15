@@ -9,6 +9,7 @@
 #include "aoggeometry.h"
 
 #include <QSGGeometry>
+#include <algorithm>
 
 LayersNode::LayersNode()
 {
@@ -21,7 +22,7 @@ LayersNode::~LayersNode()
 
 void LayersNode::clearChildren()
 {
-    // Remove and delete all child nodes
+    // Remove and delete all child nodes (each group owns its patches)
     while (childCount() > 0) {
         QSGNode *child = firstChild();
         removeChildNode(child);
@@ -29,6 +30,7 @@ void LayersNode::clearChildren()
     }
 
     m_layerPatches.clear();
+    m_layerGroups.clear();
 }
 
 void LayersNode::update(const QMatrix4x4 &mv,
@@ -49,10 +51,22 @@ void LayersNode::update(const QMatrix4x4 &mv,
 
     QMatrix4x4 mvp = ndc * p * mv;
 
-    // Process each layer
+    // Process layers in stacking order (zOrder asc, ties broken by layerId)
+    QList<int> sortedIds;
     for (auto it = layers.constBegin(); it != layers.constEnd(); ++it) {
-        int layerId = it.key();
-        const CoverageLayer &layer = it.value();
+        sortedIds.append(it.key());
+    }
+    std::sort(sortedIds.begin(), sortedIds.end(), [&layers](int a, int b) {
+        const CoverageLayer &la = layers.value(a);
+        const CoverageLayer &lb = layers.value(b);
+        if (la.zOrder != lb.zOrder) {
+            return la.zOrder < lb.zOrder;
+        }
+        return a < b;
+    });
+
+    for (int layerId : sortedIds) {
+        const CoverageLayer &layer = layers.value(layerId);
 
         // Skip invisible layers
         if (!layer.visible) {
@@ -64,24 +78,12 @@ void LayersNode::update(const QMatrix4x4 &mv,
 
         // Check if polygon mode changed - need to rebuild all patches
         if (lp.isPolygonsMode != isPolygons) {
-            // Clear all existing patches
-            for (QSGGeometryNode *patch : std::as_const(lp.filledPatches)) {
-                removeChildNode(patch);
-                delete patch;
-            }
-            if (lp.currentPatch) {
-                removeChildNode(lp.currentPatch);
-                delete lp.currentPatch;
-            }
-            lp.filledPatches.clear();
-            lp.currentPatch = nullptr;
-            lp.currentPatchTriangleCount = 0;
-            lp.totalBuiltTriangles = 0;
+            clearLayerPatches(lp, layerGroup(layerId));
             lp.isPolygonsMode = isPolygons;
         }
 
         // Process any new triangles
-        bool geometryChanged = processNewTriangles(lp, layer, isPolygons);
+        bool geometryChanged = processNewTriangles(lp, layer, isPolygons, layerId);
 
         // Update MVP matrix on all patches (filled + current)
         updateLayerMvp(lp, mvp, viewportSize);
@@ -90,10 +92,38 @@ void LayersNode::update(const QMatrix4x4 &mv,
         if (geometryChanged && lp.currentPatch) {
             lp.currentPatch->markDirty(QSGNode::DirtyGeometry);
         }
+
+        // Follow-up quads from the last committed edge to the tool
+        if (!lp.liveNode) {
+            lp.liveNode = createPatchNode(layerId, isPolygons);
+        }
+        if (layer.liveTriangles.isEmpty()) {
+            lp.liveNode->geometry()->allocate(0);
+        } else {
+            fillPatchData(lp.liveNode, layer.liveTriangles, 0, layer.liveTriangles.count(),
+                          layer.alpha, isPolygons);
+        }
+        lp.liveNode->markDirty(QSGNode::DirtyGeometry);
+        updateNodeMvp(lp.liveNode, mvp, viewportSize);
     }
+
+    // Enforce layer stacking order of the group nodes
+    orderLayerGroups(sortedIds);
 }
 
-QSGGeometryNode* LayersNode::createPatchNode(bool isPolygons)
+QSGNode* LayersNode::layerGroup(int layerId)
+{
+    QSGNode *group = m_layerGroups.value(layerId, nullptr);
+    if (!group) {
+        group = new QSGNode();
+        m_layerGroups.insert(layerId, group);
+        // Position will be fixed by orderLayerGroups() at the end of update()
+        appendChildNode(group);
+    }
+    return group;
+}
+
+QSGGeometryNode* LayersNode::createPatchNode(int layerId, bool isPolygons)
 {
     QSGGeometry *geometry = new QSGGeometry(AOGGeometry::colorVertexAttributes(), 0);
     geometry->setDrawingMode(isPolygons ? QSGGeometry::DrawLines : QSGGeometry::DrawTriangles);
@@ -107,10 +137,33 @@ QSGGeometryNode* LayersNode::createPatchNode(bool isPolygons)
     node->setMaterial(material);
     node->setFlag(QSGNode::OwnsMaterial);
 
+    layerGroup(layerId)->appendChildNode(node);
+
     return node;
 }
 
-bool LayersNode::processNewTriangles(LayerPatches &lp, const CoverageLayer &layer, bool isPolygons)
+void LayersNode::clearLayerPatches(LayerPatches &lp, QSGNode *group)
+{
+    for (QSGGeometryNode *patch : std::as_const(lp.filledPatches)) {
+        group->removeChildNode(patch);
+        delete patch;
+    }
+    if (lp.currentPatch) {
+        group->removeChildNode(lp.currentPatch);
+        delete lp.currentPatch;
+    }
+    if (lp.liveNode) {
+        group->removeChildNode(lp.liveNode);
+        delete lp.liveNode;
+    }
+    lp.filledPatches.clear();
+    lp.currentPatch = nullptr;
+    lp.liveNode = nullptr;
+    lp.currentPatchTriangleCount = 0;
+    lp.totalBuiltTriangles = 0;
+}
+
+bool LayersNode::processNewTriangles(LayerPatches &lp, const CoverageLayer &layer, bool isPolygons, int layerId)
 {
     int totalTriangles = layer.triangles.count();
     int builtTriangles = lp.totalBuiltTriangles;
@@ -129,9 +182,8 @@ bool LayersNode::processNewTriangles(LayerPatches &lp, const CoverageLayer &laye
     while (lp.totalBuiltTriangles < totalTriangles) {
         // Ensure we have a current patch
         if (!lp.currentPatch) {
-            lp.currentPatch = createPatchNode(isPolygons);
+            lp.currentPatch = createPatchNode(layerId, isPolygons);
             lp.currentPatchTriangleCount = 0;
-            appendChildNode(lp.currentPatch);
         }
 
         // Calculate how many triangles should be in current patch
@@ -157,6 +209,33 @@ bool LayersNode::processNewTriangles(LayerPatches &lp, const CoverageLayer &laye
     }
 
     return geometryChanged;
+}
+
+void LayersNode::orderLayerGroups(const QList<int> &sortedLayerIds)
+{
+    // Current order of the group children
+    QList<QSGNode*> current;
+    for (int i = 0; i < childCount(); ++i) {
+        current.append(childAtIndex(i));
+    }
+
+    // Desired order by layer
+    QList<QSGNode*> desired;
+    for (int layerId : sortedLayerIds) {
+        auto it = m_layerGroups.constFind(layerId);
+        if (it != m_layerGroups.constEnd()) {
+            desired.append(it.value());
+        }
+    }
+
+    if (current == desired) {
+        return;
+    }
+
+    for (QSGNode *node : std::as_const(desired)) {
+        removeChildNode(node);
+        appendChildNode(node);
+    }
 }
 
 void LayersNode::fillPatchData(QSGGeometryNode *patch, const QVector<CoverageTriangle> &triangles,
@@ -256,16 +335,14 @@ void LayersNode::removeOrphanedLayers(const QHash<int, CoverageLayer> &activeLay
 
     // Remove orphaned layers
     for (int layerId : toRemove) {
-        LayerPatches lp = m_layerPatches.take(layerId);
+        m_layerPatches.take(layerId);
 
-        // Remove and delete all patch nodes for this layer
-        for (QSGGeometryNode *patch : std::as_const(lp.filledPatches)) {
-            removeChildNode(patch);
-            delete patch;
-        }
-        if (lp.currentPatch) {
-            removeChildNode(lp.currentPatch);
-            delete lp.currentPatch;
+        auto git = m_layerGroups.find(layerId);
+        if (git != m_layerGroups.end()) {
+            // The group owns all patch nodes; deleting it removes the whole subtree
+            removeChildNode(git.value());
+            delete git.value();
+            m_layerGroups.erase(git);
         }
     }
 }

@@ -70,8 +70,6 @@ public:
     //CFence.cs
     bool IsPointInsideFenceArea(Vec3 testPoint) const ;
     bool IsPointInsideFenceArea(Vec2 testPoint) const;
-    void DrawFenceLines(Vec3 pivot, QOpenGLFunctions *g, const QMatrix4x4 &mvp);
-
     //CTurn.sh
     int IsPointInsideTurnArea(Vec3 pt) const;
     void FindClosestTurnPoint(const CABLine &abline, Vec3 fromPt);
@@ -90,7 +88,6 @@ public:
     void AddCurrentPoint(double min_dist);
     void UpdateFieldBoundaryGUIAreas();
     bool CalculateMinMax();
-    bool loadBoundary(const QString &field_path);
     static double getSavedFieldArea(const QString &boundarytxt_path);
 
     void updateInterface();
@@ -113,6 +110,7 @@ public slots:
 
     void loadBoundaryFromKML(QString filename);
     void addBoundaryOSMPoint(double latitude, double longitude);
+    void updateFenceLinesWgs();
 
 
 signals:

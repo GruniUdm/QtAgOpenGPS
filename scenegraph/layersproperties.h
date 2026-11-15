@@ -64,7 +64,6 @@ public:
     Q_INVOKABLE void addLayer(int layerId, const QString &name = QString());
 
     // Remove a layer
-    Q_INVOKABLE void removeLayer(int layerId);
 
     // Clear all layers
     Q_INVOKABLE void clearAllLayers();
@@ -98,7 +97,6 @@ public:
     QVector<CoverageTriangle> getTrianglesInArea(int layerId, qreal x, qreal y, qreal width, qreal height) const;
 
     // Get layer's bounding box
-    Q_INVOKABLE QRectF layerBoundingBox(int layerId) const;
 
     // ===== Layer Properties =====
 
@@ -109,6 +107,10 @@ public:
     // Set layer alpha (multiplied with triangle alpha during rendering)
     void setLayerAlpha(int layerId, float alpha);
     float layerAlpha(int layerId) const;
+
+    // Set layer stacking order (higher zOrder drawn on top)
+    void setLayerZOrder(int layerId, int zOrder);
+    int layerZOrder(int layerId) const;
 
     // Set alpha on all triangles in a layer (e.g., for day/night mode switch)
     void setTrianglesAlpha(int layerId, float alpha);
@@ -128,6 +130,17 @@ public:
     int addZoneVertices(int layerId, int zoneIndex, int startSection, int endSection,
                         const QVector3D &left, const QVector3D &right,
                         const QColor &color);
+
+    // Display-only follow-up quads (see CoverageLayer::liveTriangles):
+    // clear, add one per drawing zone/section, then commit to repaint
+    void clearLiveTriangles(int layerId);
+    void addLiveZoneVertices(int layerId, int zoneIndex,
+                             const QVector3D &left, const QVector3D &right,
+                             const QColor &color);
+    void addLiveSectionVertices(int layerId, int sectionIndex,
+                                const QVector3D &left, const QVector3D &right,
+                                const QColor &color);
+    void commitLiveTriangles(int layerId);
 
     // Check if a section has pending vertices (is currently drawing)
     bool isSectionPending(int layerId, int sectionIndex) const;
@@ -154,6 +167,7 @@ signals:
     void trianglesInvalidated(int layerId);   // Triangles cleared/modified (full rebuild needed)
     void layerVisibilityChanged(int layerId, bool visible);
     void layerAlphaChanged(int layerId, float alpha);
+    void layerZOrderChanged(int layerId, int zOrder);
 
 private:
     Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(LayersProperties, bool, m_visible, true, &LayersProperties::visibleChanged)
