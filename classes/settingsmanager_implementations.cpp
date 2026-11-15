@@ -208,6 +208,10 @@ SETTINGS_PROPERTY_IMPL(bool, menu_isKeyboardOn, menu, "menu/isKeyboardOn", false
 SETTINGS_PROPERTY_IMPL(bool, display_isPolygons, display, "display/isPolygons", false, setDisplay_isPolygons)
 SETTINGS_PROPERTY_IMPL(bool, serverImport_autoLogin, serverImport, "serverImport/autoLogin", false, setServerImport_autoLogin)
 SETTINGS_PROPERTY_IMPL(bool, yield_isOn, yield, "yield/isOn", false, setYield_isOn)
+SETTINGS_PROPERTY_IMPL(bool, plough_invertRelays, plough, "plough/invertRelays", false, setPlough_invertRelays)
+SETTINGS_PROPERTY_IMPL(bool, plough_plowControlOn, plough, "plough/plowControlOn", false, setPlough_plowControlOn)
+SETTINGS_PROPERTY_IMPL(bool, plough_isCalibrated, plough, "plough/isCalibrated", false, setPlough_isCalibrated)
+SETTINGS_PROPERTY_IMPL(bool, plough_autoWidthEnabled, plough, "plough/autoWidthEnabled", false, setPlough_autoWidthEnabled)
 
 
 SETTINGS_PROPERTY_IMPL(double, ab_lineLength, ab, "ab/lineLength", 1600, setAb_lineLength)
@@ -388,6 +392,12 @@ SETTINGS_PROPERTY_IMPL(int, rate_speedSource, rate, "rate/speedSource", 0, setRa
 SETTINGS_PROPERTY_IMPL(int, yield_currentCrop, yield, "yield/currentCrop", 0, setYield_currentCrop)
 SETTINGS_PROPERTY_IMPL(int, yield_delayTime, yield, "yield/delayTime", 8, setYield_delayTime)
 SETTINGS_PROPERTY_IMPL(int, yield_sensorPGN, yield, "yield/sensorPGN", 243, setYield_sensorPGN)
+SETTINGS_PROPERTY_IMPL(int, plough_setting0, plough, "plough/setting0", 0, setPlough_setting0)
+SETTINGS_PROPERTY_IMPL(int, plough_desiredWidth, plough, "plough/desiredWidth", 200, setPlough_desiredWidth)
+SETTINGS_PROPERTY_IMPL(int, plough_deadzonePlough, plough, "plough/deadzonePlough", 20, setPlough_deadzonePlough)
+SETTINGS_PROPERTY_IMPL(int, plough_measuredDiff, plough, "plough/measuredDiff", 0, setPlough_measuredDiff)
+SETTINGS_PROPERTY_IMPL(int, plough_minWidth, plough, "plough/minWidth", 0, setPlough_minWidth)
+SETTINGS_PROPERTY_IMPL(int, plough_maxWidth, plough, "plough/maxWidth", 10, setPlough_maxWidth)
 
 
 // QColor Implementations (29 properties)

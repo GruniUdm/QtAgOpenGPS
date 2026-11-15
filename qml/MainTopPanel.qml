@@ -206,11 +206,80 @@ import "components" as Comp
                 implicitWidth: theme.buttonSize
                 height:parent.height
                 visible: AgIOService.rateControlConnected
+                //checked: mainWindow.activeRightView === "rate"
+                // защита от двойного срабатывания: после долгого нажатия onClicked не должен срабатывать
+                property bool _longPressHandled: false
+
+                onPressed: _longPressHandled = false
+
+                onPressAndHold: {
+                    _longPressHandled = true
+                    mainWindow.toggleRightView("rate")
+                }
+
                 onClicked: {
+                    if (_longPressHandled) {
+                        _longPressHandled = false
+                        return
+                    }
+                    gpsData.visible = false
+                    fieldData.visible = false
                     rateData.visible = !rateData.visible
-                    //gpsData.visible = false
-                    //fieldData.visible = false
-                    //blockageData.visible = false
+                }
+            }
+            Comp.IconButton {
+                id: btnPloughInfo
+                icon.source: prefix + "/images/plow1.png"
+                Layout.alignment: Qt.AlignCenter
+                implicitWidth: theme.buttonSize
+                height:parent.height
+                visible: AgIOService.ploughConnected && SettingsManager.plough_plowControlOn
+                checked: mainWindow.activeRightView === "plough"
+                // защита от двойного срабатывания: после долгого нажатия onClicked не должен срабатывать
+                property bool _longPressHandled: false
+
+                onPressed: _longPressHandled = false
+
+                onPressAndHold: {
+                    _longPressHandled = true
+                    mainWindow.toggleRightView("plough")
+                }
+
+                onClicked: {
+                    if (_longPressHandled) {
+                        _longPressHandled = false
+                        return
+                    }
+                    gpsData.visible = false
+                    fieldData.visible = false
+                    ploughData.visible = !ploughData.visible
+                }
+            }
+            Comp.IconButton {
+                id: btnYieldInfo
+                icon.source: prefix + "/images/yield.png"
+                Layout.alignment: Qt.AlignCenter
+                implicitWidth: theme.buttonSize
+                height: parent.height
+                visible: SettingsManager.yield_isOn //&& AgIOService.yieldConnected
+
+                // защита от двойного срабатывания: после долгого нажатия onClicked не должен срабатывать
+                property bool _longPressHandled: false
+
+                onPressed: _longPressHandled = false
+
+                onPressAndHold: {
+                    _longPressHandled = true
+                    mainWindow.toggleRightView("yield")
+                }
+
+                onClicked: {
+                    if (_longPressHandled) {
+                        _longPressHandled = false
+                        return
+                    }
+                    gpsData.visible = false
+                    yieldData.visible = !yieldData.visible
                 }
             }
 

@@ -887,6 +887,10 @@ Window {
                 id: rateData
                 visible: false
             }
+            PloughData{ //window that displays Plough data
+                id: ploughData
+                visible: false
+            }
 
             SimController{
                 id: simBarRect

@@ -419,6 +419,7 @@ qt_add_qml_module(QtAgOpenGPS
     SOURCES backend/modulecomm.h backend/modulecomm.cpp
     SOURCES backend/blockage.h backend/blockage.cpp backend/blockageworker.h backend/blockageworker.cpp
     SOURCES backend/ratecontrol.h backend/ratecontrol.cpp
+    SOURCES backend/ploughcontrol.h backend/ploughcontrol.cpp
     SOURCES backend/yield.h backend/yield.cpp
     SOURCES backend/steerconfig.h backend/steerconfig.cpp
     SOURCES backend/camera.h backend/camera.cpp
@@ -439,6 +440,7 @@ qt_add_qml_module(QtAgOpenGPS
     SOURCES models/fencelinemodel.h models/fencelinemodel.cpp
     SOURCES models/flagmodel.h models/flagmodel.cpp
     SOURCES models/blockagemodel.h models/blockagemodel.cpp
+    SOURCES models/ploughmodel.h models/ploughmodel.cpp
     SOURCES models/sectionbuttonsmodel.h models/sectionbuttonsmodel.cpp
     SOURCES models/toolswithsectionsmodel.h models/toolswithsectionsmodel.cpp
     SOURCES models/rcmodel.h models/rcmodel.cpp

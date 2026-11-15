@@ -499,6 +499,16 @@ signals:
     void yield_delayTimeChanged();
     void yield_colorStopsChanged();
     void yield_sensorPGNChanged();
+    void plough_setting0Changed();
+    void plough_desiredWidthChanged();
+    void plough_deadzonePloughChanged();
+    void plough_measuredDiffChanged();
+    void plough_invertRelaysChanged();
+    void plough_plowControlOnChanged();
+    void plough_isCalibratedChanged();
+    void plough_autoWidthEnabledChanged();
+    void plough_minWidthChanged();
+    void plough_maxWidthChanged();
     void can_interfaceChanged();
     void transport_blockageChanged();
     void transport_rateControlChanged();
@@ -544,6 +554,9 @@ signals:
     void rateGroupChanged();
     void serverImportGroupChanged();
     void yieldGroupChanged();
+    void ploughGroupChanged();
+    void canGroupChanged();
+    void transportGroupChanged();
 
 
 private:

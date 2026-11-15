@@ -524,6 +524,16 @@ void SettingsManager::initializeFromSettings()
     m_yield_delayTime.setValue(m_qsettings->value("yield/delayTime", 8).toInt());
     m_yield_colorStops.setValue(m_qsettings->value("yield/colorStops", "0:-16776961,50:-256,100:-65536").toString());
     m_yield_sensorPGN.setValue(m_qsettings->value("yield/sensorPGN", 243).toInt());
+    m_plough_setting0.setValue(m_qsettings->value("plough/setting0", 0).toInt());
+    m_plough_desiredWidth.setValue(m_qsettings->value("plough/desiredWidth", 200).toInt());
+    m_plough_deadzonePlough.setValue(m_qsettings->value("plough/deadzonePlough", 20).toInt());
+    m_plough_measuredDiff.setValue(m_qsettings->value("plough/measuredDiff", 0).toInt());
+    m_plough_invertRelays.setValue(m_qsettings->value("plough/invertRelays", false).toBool());
+    m_plough_plowControlOn.setValue(m_qsettings->value("plough/plowControlOn", false).toBool());
+    m_plough_isCalibrated.setValue(m_qsettings->value("plough/isCalibrated", false).toBool());
+    m_plough_autoWidthEnabled.setValue(m_qsettings->value("plough/autoWidthEnabled", false).toBool());
+    m_plough_minWidth.setValue(m_qsettings->value("plough/minWidth", 0).toInt());
+    m_plough_maxWidth.setValue(m_qsettings->value("plough/maxWidth", 10).toInt());
     m_can_interface.setValue(m_qsettings->value("can/interface", "can1").toString());
     m_transport_blockage.setValue(m_qsettings->value("transport/blockage", "UDP").toString());
     m_transport_rateControl.setValue(m_qsettings->value("transport/rateControl", "UDP").toString());
