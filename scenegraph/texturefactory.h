@@ -9,6 +9,8 @@
 #include <QSGTexture>
 #include <QHash>
 #include <QSize>
+#include <QImage>
+#include <QString>
 
 class QQuickWindow;
 
@@ -43,7 +45,6 @@ public:
     QSize textureSize(TextureId id);
 
     // Check if a texture is already loaded
-    bool isLoaded(TextureId id) const;
 
     // Preload all vehicle textures (call after construction to avoid runtime delays)
     void preload();
@@ -52,14 +53,19 @@ public:
     void clear();
 
     // Set the window (needed if window changes)
-    void setWindow(QQuickWindow *window);
+
+    // Invalidate vehicle/brand-dependent textures (call when brand changes)
+    void invalidateVehicleTextures();
 
 private:
     // Load a texture from the resource path
     QSGTexture *loadTexture(TextureId id);
 
     // Get the resource path for a texture
-    static QString texturePath(TextureId id);
+    QString texturePath(TextureId id) const;
+
+    // Generate the font glyph atlas (ASCII + Cyrillic) at runtime with QPainter
+    QImage buildFontTexture() const;
 
     QQuickWindow *m_window = nullptr;
     QHash<TextureId, QSGTexture *> m_textures;

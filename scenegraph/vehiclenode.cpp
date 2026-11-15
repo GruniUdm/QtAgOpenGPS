@@ -9,7 +9,6 @@
 #include "materials.h"
 #include "thicklinematerial.h"
 #include "roundpointsizematerial.h"
-#include "roundpointmaterial.h"
 #include "glm.h"
 
 #include <QVector3D>
@@ -113,7 +112,7 @@ void VehicleNode::update(const QMatrix4x4 &mv,
             }
         }
 
-        if (textureFactory && properties->type() < 3) {
+        if (textureFactory && properties->isVehicleImage() && properties->type() < 3) {
             //draw Question mark
 
             if (!properties->firstHeadingSet()) {
@@ -364,14 +363,16 @@ void VehicleNode::update(const QMatrix4x4 &mv,
 
         } else {
             //just draw a triangle
-            auto *geometry = new QSGGeometry(AOGGeometry::colorVertexAttributes(), 4);
+            // Same fan and colours as CVehicle.DrawVehicle in AgOpenGPS
+            auto *geometry = new QSGGeometry(AOGGeometry::colorVertexAttributes(), 5);
             geometry->setDrawingMode(QSGGeometry::DrawTriangleFan);
             // Fill vertex data
             ColorVertex *v = static_cast<ColorVertex*>(geometry->vertexData());
-            v[0] = { 0.0f, properties->antennaForward(), 0.0f,  0.0f, 1.20f, 1.22f, properties->opacity() };
-            v[2] = { 0.0f, properties->wheelBase(), 0.0f,       1.22f, 0.0f, 1.2f,  properties->opacity() };
-            v[1] = { -1.0f, 0.0f, 0.0f,                         1.22f, 0.0f, 1.2f,  properties->opacity() };
-            v[3] = {  1.0f, 0.0f, 0.0f,                         1.22f, 0.0f, 1.2f,  properties->opacity() };
+            v[0] = { 0.0f, properties->antennaForward(), 0.0f,  1.2f, 1.2f, 0.0f,   properties->opacity() };
+            v[1] = {  1.0f, 0.0f, 0.0f,                         1.2f, 1.2f, 0.0f,   properties->opacity() };
+            v[2] = { 0.0f, properties->wheelBase(), 0.0f,       0.0f, 1.2f, 1.22f,  properties->opacity() };
+            v[3] = { -1.0f, 0.0f, 0.0f,                         1.22f, 0.0f, 1.2f,  properties->opacity() };
+            v[4] = {  1.0f, 0.0f, 0.0f,                         1.22f, 0.0f, 1.2f,  properties->opacity() };
 
             // Create geometry node
             auto *geomNode = new QSGGeometryNode();
@@ -543,7 +544,7 @@ void VehicleNode::update(const QMatrix4x4 &mv,
     if (m_nodes.value(VehicleNodeType::Body, nullptr)) {
         tempMvp = vehicleMv;
 
-        if (properties->type() == 2) { //4WD
+        if (properties->type() == 2 && properties->isVehicleImage()) { //4WD
                  //4wd tractor needs special matrices
                 tempMvp.translate(0, -properties->wheelBase() * 0.5);
                 tempMvp.rotate(0.5 * properties->steerAngle(), 0, 0, 1);

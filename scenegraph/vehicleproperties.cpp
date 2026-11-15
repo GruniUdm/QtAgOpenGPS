@@ -19,6 +19,7 @@ VehicleProperties::VehicleProperties(QObject *parent)
     connect (this, &VehicleProperties::antennaOffsetChanged, this, &VehicleProperties::vehicleChanged);
     connect (this, &VehicleProperties::markBoundaryChanged, this, &VehicleProperties::vehicleChanged);
     connect (this, &VehicleProperties::svennArrowChanged, this, &VehicleProperties::vehicleChanged);
+    connect (this, &VehicleProperties::isVehicleImageChanged, this, &VehicleProperties::vehicleChanged);
     connect (this, &VehicleProperties::opacityChanged, this, &VehicleProperties::vehicleChanged);
 
 }

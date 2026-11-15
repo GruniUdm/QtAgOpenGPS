@@ -37,6 +37,7 @@ public:
     SIMPLE_BINDABLE_PROPERTY(float, antennaOffset)
     SIMPLE_BINDABLE_PROPERTY(float, antennaForward)
     SIMPLE_BINDABLE_PROPERTY(bool, svennArrow)
+    SIMPLE_BINDABLE_PROPERTY(bool, isVehicleImage) // false: draw a triangle instead of the vehicle image
     SIMPLE_BINDABLE_PROPERTY(float, opacity)
 
 signals:
@@ -58,6 +59,7 @@ private:
     Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(VehicleProperties, float, m_antennaOffset, 0, &VehicleProperties::antennaOffsetChanged)
     Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(VehicleProperties, float, m_antennaForward, 0, &VehicleProperties::antennaForwardChanged)
     Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(VehicleProperties, bool, m_svennArrow, false, &VehicleProperties::svennArrowChanged)
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(VehicleProperties, bool, m_isVehicleImage, true, &VehicleProperties::isVehicleImageChanged)
     Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(VehicleProperties, float, m_opacity, 0.75, &VehicleProperties::opacityChanged)
 };
 

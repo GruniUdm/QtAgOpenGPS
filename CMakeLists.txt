@@ -157,6 +157,7 @@ qt_add_executable(QtAgOpenGPS
     classes/settingsmanager_properties.h
     classes/settingsmanager_members.h
     # NOTE: settingsmanager_implementations.cpp is INCLUDED in settingsmanager.cpp, not compiled separately
+    classes/vehiclebrands.h classes/vehiclebrands.cpp
     btnenum.h
     common.h
     formgps.h formgps.cpp
@@ -375,6 +376,8 @@ qt_add_qml_module(QtAgOpenGPS
     classes/settingsmanager_properties.h
     classes/settingsmanager_members.h
     # NOTE: settingsmanager_implementations.cpp is INCLUDED, not compiled separately
+    classes/vehiclebrands.cpp
+    classes/vehiclebrands.h
     classes/ctrack.cpp
     classes/ctrack.h
     classes/ctrackdrawer.cpp

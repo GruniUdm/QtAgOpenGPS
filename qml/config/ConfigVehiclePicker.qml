@@ -21,10 +21,8 @@ import "../components"
 Item {
     anchors.fill: parent
 
-    onVisibleChanged: {
-        if(visible)
-            //ask backend to refresh our list of vehicles - Phase 1 Thread-Safe
-            VehicleInterface.requestVehicleUpdateList()
+    Component.onCompleted: {
+        VehicleInterface.requestVehicleUpdateList()
     }
 
     Rectangle{
@@ -64,9 +62,8 @@ Item {
             function refresh_model() {
                 vehicleList.clear()
                 for (var i=0; i < VehicleInterface.vehicleList.length ; i++) {
-                    //console.debug(VehicleInterface.vehicleList[i])
-                    vehicleList.append( { index: VehicleInterface.vehicleList[i].index,
-                                           name: VehicleInterface.vehicleList[i].name })
+                    var v = VehicleInterface.vehicleList[i]
+                    vehicleList.append( { index: v.index, name: v.name })
                 }
             }
 
@@ -167,7 +164,7 @@ Item {
                 text: qsTr("Save As")
             }
 
-            TextField{
+            KeyboardTextField{
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.left: saveAs.right
                 anchors.right: vehFileSaveAs.left

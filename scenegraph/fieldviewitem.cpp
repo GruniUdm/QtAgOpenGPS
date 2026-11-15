@@ -178,6 +178,23 @@ FieldViewItem::FieldViewItem(QQuickItem *parent)
     });
     m_renderData.lineWidth = SettingsManager::instance()->display_lineWidth();
 
+    connect(SettingsManager::instance(), &SettingsManager::brand_TBrandChanged, [this]() {
+        m_vehicleTexturesDirty = true;
+        updateVehicle();
+    });
+    connect(SettingsManager::instance(), &SettingsManager::brand_HBrandChanged, [this]() {
+        m_vehicleTexturesDirty = true;
+        updateVehicle();
+    });
+    connect(SettingsManager::instance(), &SettingsManager::brand_WDBrandChanged, [this]() {
+        m_vehicleTexturesDirty = true;
+        updateVehicle();
+    });
+    connect(SettingsManager::instance(), &SettingsManager::vehicle_vehicleTypeChanged, [this]() {
+        m_vehicleTexturesDirty = true;
+        updateVehicle();
+    });
+
     connect(BoundaryInterface::instance(), &BoundaryInterface::isOutOfBoundsChanged, [this]() {
         m_renderData.isOutOfBounds = BoundaryInterface::instance()->isOutOfBounds();
         requestUpdate();
@@ -1021,6 +1038,12 @@ QSGNode *FieldViewItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
         //regenerate geometry
         m_vehicleDirty = false;
         rootNode->vehicleNode->clearChildren();
+    }
+    // Textures are owned by the render thread; drop the old vehicle textures
+    // only here, during sync, after the nodes that used them are gone.
+    if (m_vehicleTexturesDirty && m_textureFactory) {
+        m_vehicleTexturesDirty = false;
+        m_textureFactory->invalidateVehicleTextures();
     }
     if (m_vehicle->visible()) {
         rootNode->vehicleNode->update(

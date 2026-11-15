@@ -210,9 +210,24 @@ private:
     QMatrix4x4 buildProjectionMatrix() const;
     QMatrix4x4 buildViewMatrix() const;
 
+    // Unprojects an item-local pixel (y down) onto the field plane (z = 0) using
+    // the exact matrices the renderer uses, so panning stays correct under
+    // camera yaw (heading follow) and pitch (3D tilt). Returns false when the ray
+    // misses the plane (e.g. above the horizon) so callers can fall back.
+    bool screenPointToField(double px, double py, QVector3D *out) const;
+
+    // ===== Pan Drag State =====
+    bool m_panActive = false;
+    bool m_panDragged = false;
+    double m_panFromX = 0.0;
+    double m_panFromY = 0.0;
+    double m_panPressX = 0.0;
+    double m_panPressY = 0.0;
+
     // ===== Dirty Tracking =====
     bool m_fieldSurfaceDirty = true;
     bool m_vehicleDirty = true;
+    bool m_vehicleTexturesDirty = false; // brand/type changed: reload textures in sync
     bool m_toolsDirty = true;
     bool m_boundaryDirty = true;
     bool m_coverageDirty = true;

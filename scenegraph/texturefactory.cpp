@@ -4,8 +4,15 @@
 // Texture factory implementation
 
 #include "texturefactory.h"
+#include "textnode.h"
+#include "settingsmanager.h"
+#include "vehiclebrands.h"
 #include <QQuickWindow>
 #include <QImage>
+#include <QPainter>
+#include <QFont>
+#include <QFontMetricsF>
+#include <QtMath>
 
 // Resource paths must use URL format:
 // - LOCAL_QML: "local:/path" for filesystem access during development
@@ -40,11 +47,6 @@ QSGTexture *TextureFactory::texture(TextureId id)
         m_textures.insert(id, tex);
     }
     return tex;
-}
-
-bool TextureFactory::isLoaded(TextureId id) const
-{
-    return m_textures.contains(id);
 }
 
 void TextureFactory::preload()
@@ -91,12 +93,21 @@ void TextureFactory::clear()
     m_textureSizes.clear();
 }
 
-void TextureFactory::setWindow(QQuickWindow *window)
+void TextureFactory::invalidateVehicleTextures()
 {
-    if (m_window != window) {
-        // Clear textures when window changes - they're tied to the old context
-        clear();
-        m_window = window;
+    const TextureId vehicleIds[] = {
+        TextureId::Tractor,
+        TextureId::Harvester,
+        TextureId::Tractor4WDFront,
+        TextureId::Tractor4WDRear
+    };
+
+    for (TextureId id : vehicleIds) {
+        if (auto it = m_textures.find(id); it != m_textures.end()) {
+            delete it.value();
+            m_textures.erase(it);
+        }
+        m_textureSizes.remove(id);
     }
 }
 
@@ -106,11 +117,16 @@ QSGTexture *TextureFactory::loadTexture(TextureId id)
         return nullptr;
     }
 
-    QString path = texturePath(id);
-    QImage image(path);
+    // The font glyph atlas is generated at runtime with QPainter so it can
+    // include Cyrillic (the shipped Font.png only holds the ASCII range).
+    QImage image;
+    if (id == TextureId::Font)
+        image = buildFontTexture();
+    else
+        image = QImage(texturePath(id));
 
     if (image.isNull()) {
-        qWarning() << "TextureFactory: Failed to load texture:" << path;
+        qWarning() << "TextureFactory: Failed to load texture:" << texturePath(id);
         return nullptr;
     }
 
@@ -123,7 +139,12 @@ QSGTexture *TextureFactory::loadTexture(TextureId id)
     // Store the image size before creating texture
     m_textureSizes.insert(id, image.size());
 
-    QSGTexture *tex = m_window->createTextureFromImage(image);
+    // The floor texture is tiled across the whole field and seen at grazing
+    // angles; without mipmaps the distant part turns into sparkling noise.
+    const QQuickWindow::CreateTextureOptions options =
+        (id == TextureId::Floor) ? QQuickWindow::TextureHasMipmaps
+                                 : QQuickWindow::CreateTextureOptions();
+    QSGTexture *tex = m_window->createTextureFromImage(image, options);
     if (tex) {
         // Default texture settings - can be customized per texture if needed
         tex->setHorizontalWrapMode(QSGTexture::ClampToEdge);
@@ -131,18 +152,95 @@ QSGTexture *TextureFactory::loadTexture(TextureId id)
         tex->setFiltering(QSGTexture::Linear);
         tex->setMipmapFiltering(QSGTexture::None);
 
-        // Special case: Floor texture needs repeat wrapping
+        // Special case: Floor texture needs repeat wrapping and mipmapping
         if (id == TextureId::Floor) {
             tex->setHorizontalWrapMode(QSGTexture::Repeat);
             tex->setVerticalWrapMode(QSGTexture::Repeat);
+            tex->setMipmapFiltering(QSGTexture::Linear);
         }
     }
 
     return tex;
 }
 
-QString TextureFactory::texturePath(TextureId id)
+QImage TextureFactory::buildFontTexture() const
 {
+    const int glyphW = FontMetrics::GlyphWidth;
+    const int glyphH = FontMetrics::GlyphHeight;
+    const int glyphsPerLine = FontMetrics::GlyphsPerLine;
+
+    // Max atlas index used by TextNode::glyphIndex() is 0x80+65 (ё) = 193,
+    // requiring 13 rows of 16 glyphs.
+    const int rows = 13;
+    const int width = glyphsPerLine * glyphW;
+    const int height = rows * glyphH;
+
+    QImage atlas(width, height, QImage::Format_ARGB32);
+    atlas.fill(Qt::transparent);
+
+    QFont font;
+    font.setPixelSize(glyphH - 2);
+    QFontMetricsF fm(font);
+
+    // Every character the atlas must contain
+    QVector<QChar> chars;
+    for (int c = 0x20; c <= 0x7E; ++c) chars.append(QChar(c));
+    for (int c = 0x410; c <= 0x44F; ++c) chars.append(QChar(c));
+    chars.append(QChar(0x401)); // Ё
+    chars.append(QChar(0x451)); // ё
+
+    for (const QChar &ch : chars) {
+        int idx = TextNode::glyphIndex(ch);
+        if (idx < 0 || idx >= glyphsPerLine * rows)
+            continue;
+
+        const int col = idx % glyphsPerLine;
+        const int row = idx / glyphsPerLine;
+        const double cellX = col * glyphW;
+        const double cellY = row * glyphH;
+
+        const QString str(ch);
+        QRectF br = fm.boundingRect(str);
+        const int gw = qCeil(br.width()) + 6;
+        const int gh = qCeil(br.height()) + 6;
+
+        // Render the glyph into its own tight image first
+        QImage glyphImg(qMax(1, gw), qMax(1, gh), QImage::Format_ARGB32);
+        glyphImg.fill(Qt::transparent);
+        QPainter cp(&glyphImg);
+        cp.setRenderHint(QPainter::TextAntialiasing);
+        cp.setFont(font);
+        cp.setPen(QColor(255, 255, 255, 255));
+        cp.drawText(QPointF(3.0 - br.left(), 3.0 - br.top()), str);
+        cp.end();
+
+        // Scale to fit inside the 16x32 cell (keeping aspect, no bleed into neighbours)
+        const double contentW = gw - 6;
+        const double contentH = gh - 6;
+        double s = qMin(15.0 / contentW, 30.0 / contentH);
+        s = qMin(s, 1.0);
+        const QSize scaledSize(gw * s >= 1 ? qRound(gw * s) : 1,
+                               gh * s >= 1 ? qRound(gh * s) : 1);
+        QImage scaled = glyphImg.scaled(scaledSize,
+                                        Qt::IgnoreAspectRatio,
+                                        Qt::SmoothTransformation);
+
+        QPainter atlasPainter(&atlas);
+        atlasPainter.setRenderHint(QPainter::SmoothPixmapTransform);
+        atlasPainter.drawImage(QPointF(cellX + (glyphW - scaled.width()) / 2.0,
+                                       cellY + (glyphH - scaled.height()) / 2.0),
+                               scaled);
+        atlasPainter.end();
+    }
+
+    return atlas;
+}
+
+QString TextureFactory::texturePath(TextureId id) const
+{
+    SettingsManager *settings = SettingsManager::instance();
+    int vehicleType = settings->vehicle_vehicleType();
+
     switch (id) {
     case TextureId::Floor:
         return QStringLiteral(TEXTURE_PREFIX "floor.png");
@@ -150,22 +248,26 @@ QString TextureFactory::texturePath(TextureId id)
         return QStringLiteral(TEXTURE_PREFIX "Font.png");
     case TextureId::HydLift:
         return QStringLiteral(TEXTURE_PREFIX "Lift.png");
-    case TextureId::Tractor:
-        return QStringLiteral(TEXTURE_PREFIX "z_Tractor.png");
     case TextureId::QuestionMark:
         return QStringLiteral(TEXTURE_PREFIX "z_QuestionMark.png");
     case TextureId::FrontWheels:
         return QStringLiteral(TEXTURE_PREFIX "FrontWheels.png");
-    case TextureId::Tractor4WDFront:
-        return QStringLiteral(TEXTURE_PREFIX "Tractor4WDFront.png");
-    case TextureId::Tractor4WDRear:
-        return QStringLiteral(TEXTURE_PREFIX "Tractor4WDRear.png");
-    case TextureId::Harvester:
-        return QStringLiteral(TEXTURE_PREFIX "Harvester.png");
     case TextureId::ToolWheels:
         return QStringLiteral(TEXTURE_PREFIX "z_Tool.png");
     case TextureId::Tire:
         return QStringLiteral(TEXTURE_PREFIX "z_Tire.png");
+    case TextureId::Tractor:
+        if (vehicleType == 1)
+            return VehicleBrands::imageResourcePath(VehicleBrands::instance()->textureRelativePath(VehicleBrands::Harvester, settings->brand_HBrand()));
+        if (vehicleType == 2)
+            return VehicleBrands::imageResourcePath(VehicleBrands::instance()->textureRelativePath(VehicleBrands::Articulated, settings->brand_WDBrand()));
+        return VehicleBrands::imageResourcePath(VehicleBrands::instance()->textureRelativePath(VehicleBrands::Tractor, settings->brand_TBrand()));
+    case TextureId::Harvester:
+        return VehicleBrands::imageResourcePath(VehicleBrands::instance()->textureRelativePath(VehicleBrands::Harvester, settings->brand_HBrand()));
+    case TextureId::Tractor4WDFront:
+        return VehicleBrands::articulatedFrontResourcePath(settings->brand_WDBrand());
+    case TextureId::Tractor4WDRear:
+        return VehicleBrands::articulatedRearResourcePath(settings->brand_WDBrand());
     }
 
     return QString();
