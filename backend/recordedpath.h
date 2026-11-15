@@ -136,19 +136,13 @@ public:
     void PurePursuitRecPath(CVehicle &vehicle, int ptCount);
     void PurePursuitDubins(CVehicle &vehicle, const CYouTurn &yt, bool isAutoSteerButtonOn, int ptCount);
 
-    void DrawRecordedLine(QOpenGLFunctions *gl, const QMatrix4x4 &mvp);
-    void DrawDubins(QOpenGLFunctions *gl, const QMatrix4x4 &mvp);
-
 signals:
     // Signals for actions that C++ code can connect to
     void updateLines();
     void open(QString name);
     void remove(QString name);
-    void startDriving();
-    void stopDriving();
     void clear();
 
-    void setSimStepDistance(double speed);
     void stoppedDriving();
 
 private:

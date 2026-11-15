@@ -320,6 +320,14 @@ QtObject {
 	property double youturn_style: 0
 	property double youturn_toolWidths: 2
 	property double youturn_youMoveDistance: 0.25
+	property int coverage_headlandPasses: 2
+	property int coverage_headlandMode: 2
+	property int coverage_angleMode: 0
+	property double coverage_angle: 0
+	property int coverage_order: 2
+	property double coverage_workSpeed: 10
+	property double coverage_turnSpeed: 6
+	property bool coverage_smoothLaps: true
 	property string serverImport_serverUrl: ""
 	property string serverImport_password: ""
 	property bool serverImport_autoLogin: false

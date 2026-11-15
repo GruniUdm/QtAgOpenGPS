@@ -421,6 +421,7 @@ public:
     void CalculatePositionHeading(); // compute all headings and fixes
     void AddContourPoints();
     void AddSectionOrPathPoints();
+    void UpdateLiveCoverage();
     void CalculateSectionLookAhead(double northing, double easting, double cosHeading, double sinHeading);
     void InitializeFirstFewGPSPositions();
     void ResetGPSState(bool toSimMode);  // PHASE 6.0.40: Reset GPS state on sim/real switch

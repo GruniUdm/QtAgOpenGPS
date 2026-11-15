@@ -306,6 +306,14 @@ youturn_skipWidth|youturn/skipWidth|1|double|
 youturn_style|youturn/style|0|double|
 youturn_toolWidths|youturn/toolWidths|2|double|
 youturn_youMoveDistance|youturn/youMoveDistance|0.25|double|
+coverage_headlandPasses|coverage/headlandPasses|2|int|
+coverage_headlandMode|coverage/headlandMode|2|int|
+coverage_angleMode|coverage/angleMode|0|int|
+coverage_angle|coverage/angle|0|double|
+coverage_order|coverage/order|2|int|
+coverage_workSpeed|coverage/workSpeed|10|double|
+coverage_turnSpeed|coverage/turnSpeed|6|double|
+coverage_smoothLaps|coverage/smoothLaps|true|bool|
 aduino_Ethernet|arduino/ethernet|"192.168.1.50"|QString|
 aduino_EthernetMac|arduino/ethernetMac|"MAC"|QString|
 aduino_SerialMacPort|arduino/serialMacPort|"Auto"|QString|

@@ -175,6 +175,7 @@ qt_add_executable(QtAgOpenGPS
     formheadache.h formheadache.cpp
     formheadland.h formheadland.cpp
     formtramline.h formtramline.cpp
+    formcoveragepath.h formcoveragepath.cpp
     glutils.h glutils.cpp
     qmlutil.h
     setter.h
@@ -188,6 +189,7 @@ qt_add_executable(QtAgOpenGPS
     classes/cboundarylist.h classes/cboundarylist.cpp
     classes/ccontour.h classes/ccontour.cpp
     classes/cdubins.h classes/cdubins.cpp
+    classes/coverageplanner.h classes/coverageplanner.cpp
     classes/cfence.cpp
     classes/cfielddata.h classes/cfielddata.cpp
     classes/chead.cpp
@@ -410,6 +412,7 @@ qt_add_qml_module(QtAgOpenGPS
     SOURCES backend/headlandinterface.h backend/headlandinterface.cpp
     SOURCES backend/headacheinterface.h backend/headacheinterface.cpp
     SOURCES backend/traminterface.h backend/traminterface.cpp
+    SOURCES backend/coveragepathinterface.h backend/coveragepathinterface.cpp
     SOURCES backend/flagsinterface.h backend/flagsinterface.cpp
     SOURCES backend/recordedpath.h backend/recordedpath.cpp
     SOURCES backend/recordedpathinterface.h backend/recordedpathinterface.cpp
@@ -560,6 +563,28 @@ target_include_directories(QtAgOpenGPS PRIVATE
     scenegraph
 )
 
+# Clipper2 polygon offsetting for the coverage path planner (vendored, BSL-1.0)
+add_library(clipper2 STATIC
+    thirdparty/clipper2/src/clipper.engine.cpp
+    thirdparty/clipper2/src/clipper.offset.cpp
+    thirdparty/clipper2/src/clipper.rectclip.cpp
+)
+target_include_directories(clipper2 PUBLIC thirdparty/clipper2/include)
+set_target_properties(clipper2 PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# Regression test for the coverage path planner (desktop only)
+option(AOG_BUILD_TESTS "Build the coverage planner regression test" OFF)
+if(AOG_BUILD_TESTS AND NOT ANDROID)
+    enable_testing()
+    add_executable(coverageplanner_test
+        tests/coverageplanner_test.cpp
+        classes/coverageplanner.cpp
+    )
+    target_include_directories(coverageplanner_test PRIVATE classes)
+    target_link_libraries(coverageplanner_test PRIVATE clipper2 Qt6::Core)
+    add_test(NAME coverageplanner COMMAND coverageplanner_test)
+endif()
+
 # Low-latency RTSP player (FFmpeg)
 set(AOG_FFMPEG_LIBRARY_DIR "" CACHE PATH "Directory containing FFmpeg libraries")
 set(_aog_ffmpeg_vendored "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/ffmpeg/include")
@@ -616,6 +641,7 @@ target_include_directories(QtAgOpenGPS PRIVATE "${AOG_FFMPEG_INCLUDE_DIR}")
 # add_subdirectory(QtAgIO)
 # Libraries to link
 target_link_libraries(QtAgOpenGPS PRIVATE
+    clipper2
     ${AOG_AVFORMAT_LIBRARY}
     ${AOG_AVCODEC_LIBRARY}
     ${AOG_AVUTIL_LIBRARY}

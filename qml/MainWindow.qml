@@ -211,6 +211,10 @@ Window {
             console.log(qmlLog, "tramLinesEditor visible")
             return true
         }
+        else if (coveragePathDesigner.visible === true) {
+            console.log(qmlLog, "coveragePathDesigner visible")
+            return true
+        }
         else if (lineEditor.visible === true) {
             console.log(qmlLog, "lineEditor visible")
             return true
@@ -1133,10 +1137,15 @@ Window {
         }
         TramLinesEditor{
             id: tramLinesEditor
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.rightMargin: 150
-            anchors.topMargin: 50
+            visible: false
+        }
+        TramLineDesigner{
+            id: tramLineDesigner
+            visible: false
+        }
+        CoveragePathDesigner{
+            id: coveragePathDesigner
+            objectName: "coveragePathDesigner"
             visible: false
         }
         LineEditor{

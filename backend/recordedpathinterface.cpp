@@ -121,13 +121,13 @@ void RecordedPathInterface::recPathResumeStyle()
     // Show timed message matching C# original
     switch (RecordedPath::instance()->resumeState) {
     case 1:
-        Backend::instance()->timedMessage(1500, "Resume Style", "Last Stopped Position");
+        Backend::instance()->timedMessage(1500, tr("Resume Style"), tr("Last Stopped Position"));
         break;
     case 2:
-        Backend::instance()->timedMessage(1500, "Resume Style", "Closest Point");
+        Backend::instance()->timedMessage(1500, tr("Resume Style"), tr("Closest Point"));
         break;
     default:
-        Backend::instance()->timedMessage(1500, "Resume Style", "Start At Beginning");
+        Backend::instance()->timedMessage(1500, tr("Resume Style"), tr("Start At Beginning"));
         break;
     }
 }
@@ -148,13 +148,6 @@ void RecordedPathInterface::recPathSwapAB()
     RecordedPath::instance()->recList.clear();
     RecordedPath::instance()->recList = _recList;
     RecordedPath::instance()->updateInterface();
-}
-
-void RecordedPathInterface::recPathPick()
-{
-    RecordedPath::instance()->resumeState = 0;
-    RecordedPath::instance()->currentPositonIndex = 0;
-    emit RecordedPath::instance()->open("");
 }
 
 void RecordedPathInterface::pathOpen(const QString &pathName)

@@ -161,11 +161,14 @@ public:
     Q_INVOKABLE void updateTools();
     Q_INVOKABLE void updateGrid();
     Q_INVOKABLE void updateBoundary();
-    Q_INVOKABLE void markCoverageDirty();
-    Q_INVOKABLE void markGuidanceDirty();
     Q_INVOKABLE void markLayersDirty();
     Q_INVOKABLE void markRecordedPathDirty();
-    Q_INVOKABLE void markAllDirty();
+
+    // ===== Map Panning (called from the QML mouse area, item-local pixels) =====
+    Q_INVOKABLE void panBegin(double px, double py);
+    Q_INVOKABLE void panMove(double px, double py);
+    Q_INVOKABLE void panEnd();
+    Q_INVOKABLE void resetPan();
 
 signals:
     // Property group signals

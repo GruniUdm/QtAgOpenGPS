@@ -1361,6 +1361,10 @@ void FormGPS::TheRest()
         AddSectionOrPathPoints();
     }
 
+    //coverage between mapping points follows the tool on screen
+    if (Backend::instance()->isJobStarted())
+        UpdateLiveCoverage();
+
     //test if travelled far enough for new boundary point
     if (bnd.isOkToAddPoints)
     {

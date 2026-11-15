@@ -314,6 +314,14 @@ void SettingsManager::initializeFromSettings()
     m_youturn_style.setValue(m_qsettings->value("youturn/style", 0).toDouble());
     m_youturn_toolWidths.setValue(m_qsettings->value("youturn/toolWidths", 2).toDouble());
     m_youturn_youMoveDistance.setValue(m_qsettings->value("youturn/youMoveDistance", 0.25).toDouble());
+    m_coverage_headlandPasses.setValue(m_qsettings->value("coverage/headlandPasses", 2).toInt());
+    m_coverage_headlandMode.setValue(m_qsettings->value("coverage/headlandMode", 2).toInt());
+    m_coverage_angleMode.setValue(m_qsettings->value("coverage/angleMode", 0).toInt());
+    m_coverage_angle.setValue(m_qsettings->value("coverage/angle", 0).toDouble());
+    m_coverage_order.setValue(m_qsettings->value("coverage/order", 2).toInt());
+    m_coverage_workSpeed.setValue(m_qsettings->value("coverage/workSpeed", 10).toDouble());
+    m_coverage_turnSpeed.setValue(m_qsettings->value("coverage/turnSpeed", 6).toDouble());
+    m_coverage_smoothLaps.setValue(m_qsettings->value("coverage/smoothLaps", true).toBool());
     m_aduino_Ethernet.setValue(m_qsettings->value("arduino/ethernet", "192.168.1.50").toString());
     m_aduino_EthernetMac.setValue(m_qsettings->value("arduino/ethernetMac", "MAC").toString());
     m_aduino_SerialMacPort.setValue(m_qsettings->value("arduino/serialMacPort", "Auto").toString());

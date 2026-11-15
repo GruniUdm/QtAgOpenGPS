@@ -22,8 +22,6 @@ public:
     explicit RecordedPathModel(QObject *parent = nullptr);
 
     // Model interface
-    Q_INVOKABLE void addPath(int index, const QString &name);
-    Q_INVOKABLE void removePath(int row);
     Q_INVOKABLE void clear();
     Q_INVOKABLE int count() const { return m_paths.count(); }
 

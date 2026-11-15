@@ -3,6 +3,7 @@
 #include "cvehicle.h"
 #include "cdubins.h"
 #include "cyouturn.h"
+#include "modulecomm.h"
 #include "btnenum.h"
 #include "glm.h"
 #include "qmlutil.h"
@@ -76,7 +77,7 @@ bool RecordedPath::StartDrivingRecordedPath(CVehicle &vehicle,
     A = B = C = 0;
 
     if (recList.count() < 5) {
-        Backend::instance()->timedMessage(1500, "Not enough points", "< 5)");
+        Backend::instance()->timedMessage(1500, tr("Not enough points"), "< 5)");
         return false;
     }
 
@@ -199,11 +200,19 @@ void RecordedPath::UpdatePosition(const CYouTurn &yt, bool isBtnAutoSteerOn)
 
             pathCount = recList.size() - C;
 
-            //Turn off automatic sections is on
-            MainWindowState::instance()->set_autoBtnState(SectionState::Off);
+            //section control as recorded: master Auto where the point says
+            //so, off elsewhere (CRecordedPath.cs clicks the master button)
+            bool autoOn = MainWindowState::instance()->autoBtnState() == SectionState::Auto;
+            if (autoOn != recList[C].autoBtnState)
+            {
+                if (recList[C].autoBtnState) ModuleComm::instance()->setSectionsOn(false);
+                else ModuleComm::instance()->setSectionsOff();
+            }
         }
         else
         {
+            //the path is done, so is the work
+            ModuleComm::instance()->setSectionsOff();
             StopDrivingRecordedPath();
             return;
         }
@@ -599,42 +608,6 @@ void RecordedPath::PurePursuitDubins(CVehicle &vehicle, const CYouTurn &yt, bool
     CVehicle::instance()->set_guidanceLineDistanceOff ((short)glm::roundMidAwayFromZero(distanceFromCurrentLinePivot * 1000.0));
     CVehicle::instance()->guidanceLineSteerAngle = (short)(steerAngleRP * 100);
 
-}
-
-void RecordedPath::DrawRecordedLine(QOpenGLFunctions *gl, const QMatrix4x4 &mvp)
-{
-    int ptCount = recList.size();
-    if (ptCount < 1) return;
-
-    GLHelperOneColor gldraw;
-    QColor color;
-    GLHelperColors gldraw1;
-
-    color.setRgbF(0.98f, 0.92f, 0.460f);
-    for (int h = 0; h < ptCount; h++)
-        gldraw.append(QVector3D(recList[h].easting, recList[h].northing, 0));
-    gldraw.draw(gl,mvp,color,GL_LINE_STRIP,1.0f);
-
-    if (!isRecordOn)
-    {
-        //Draw lookahead Point
-        gldraw1.append( { QVector3D(recList[currentPositonIndex].easting, recList[currentPositonIndex].northing, 0),
-                        QVector4D(1.0f, 0.5f, 0.95f, 1.0f) } );
-        gldraw1.draw(gl,mvp,GL_POINTS,16.0f);
-    }
-   }
-
-void RecordedPath::DrawDubins(QOpenGLFunctions *gl, const QMatrix4x4 &mvp)
-{
-    if (shuttleDubinsList.size() > 1)
-    {
-        GLHelperOneColor gldraw;
-        for (int h = 0; h < shuttleDubinsList.size(); h++)
-            gldraw.append(QVector3D(shuttleDubinsList[h].easting, shuttleDubinsList[h].northing, 0));
-
-        gldraw.draw(gl, mvp, QColor::fromRgbF(0.298f, 0.96f, 0.2960f),
-                    GL_POINTS, 2.0f);
-    }
 }
 
 void RecordedPath::updateInterface()

@@ -19,8 +19,7 @@ Dialog {
     modal: false
     background: Rectangle {
         color: aogInterface.backgroundColor
-        radius: 10
-     }
+    }
     function show(){
         pathTable.update_model()
     }
@@ -36,6 +35,7 @@ Dialog {
     TopLine{
         id: topLine
         titleText: qsTr("Open Path")
+        onBtnCloseClicked: pathOpen.close()
     }
 
     PathTable {

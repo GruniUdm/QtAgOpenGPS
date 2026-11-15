@@ -480,18 +480,6 @@ void FieldViewItem::updateBoundary()
     update();
 }
 
-void FieldViewItem::markCoverageDirty()
-{
-    m_coverageDirty = true;
-    update();
-}
-
-void FieldViewItem::markGuidanceDirty()
-{
-    m_guidanceDirty = true;
-    update();
-}
-
 void FieldViewItem::markLayersDirty()
 {
     m_layersDirty = true;
@@ -500,19 +488,6 @@ void FieldViewItem::markLayersDirty()
 
 void FieldViewItem::markRecordedPathDirty()
 {
-    m_recordedPathDirty = true;
-    update();
-}
-
-void FieldViewItem::markAllDirty()
-{
-    m_boundaryDirty = true;
-    m_coverageDirty = true;
-    m_guidanceDirty = true;
-    m_gridDirty = true;
-    m_tracksDirty = true;
-    m_recordedPathDirty = true;
-    m_layersDirty = true;
     m_recordedPathDirty = true;
     update();
 }

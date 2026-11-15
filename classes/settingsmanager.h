@@ -383,6 +383,14 @@ signals:
     void youturn_styleChanged();
     void youturn_toolWidthsChanged();
     void youturn_youMoveDistanceChanged();
+    void coverage_headlandPassesChanged();
+    void coverage_headlandModeChanged();
+    void coverage_angleModeChanged();
+    void coverage_angleChanged();
+    void coverage_orderChanged();
+    void coverage_workSpeedChanged();
+    void coverage_turnSpeedChanged();
+    void coverage_smoothLapsChanged();
     void aduino_EthernetChanged();
     void aduino_EthernetMacChanged();
     void aduino_SerialMacPortChanged();
@@ -539,6 +547,7 @@ signals:
     void vehicleGroupChanged();
     void windowGroupChanged();
     void youturnGroupChanged();
+    void coverageGroupChanged();
     void arduinoGroupChanged();
     void ntripGroupChanged();
     void ethernetGroupChanged();

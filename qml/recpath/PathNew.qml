@@ -19,7 +19,6 @@ Dialog {
     visible: false
     background: Rectangle {
         color: aogInterface.backgroundColor
-        radius: 10
     }
     function show(){
         parent.visible = true
@@ -54,7 +53,7 @@ Dialog {
             font.pixelSize: 15
             text: qsTr("Enter Path Name")
         }
-        TextField{
+        KeyboardTextField{
             id: newPath
             anchors.left: parent.left
             anchors.right: parent.right

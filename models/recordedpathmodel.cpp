@@ -5,23 +5,6 @@ RecordedPathModel::RecordedPathModel(QObject *parent)
 {
 }
 
-void RecordedPathModel::addPath(int index, const QString &name)
-{
-    beginInsertRows(QModelIndex(), m_paths.count(), m_paths.count());
-    m_paths.append({index, name});
-    endInsertRows();
-}
-
-void RecordedPathModel::removePath(int row)
-{
-    if (row < 0 || row >= m_paths.count())
-        return;
-
-    beginRemoveRows(QModelIndex(), row, row);
-    m_paths.removeAt(row);
-    endRemoveRows();
-}
-
 void RecordedPathModel::clear()
 {
     if (m_paths.isEmpty())

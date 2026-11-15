@@ -43,7 +43,6 @@ public:
     Q_INVOKABLE void recPathRecordStop();
     Q_INVOKABLE void recPathResumeStyle();
     Q_INVOKABLE void recPathSwapAB();
-    Q_INVOKABLE void recPathPick();
     Q_INVOKABLE void pathOpen(const QString &pathName);
     Q_INVOKABLE void pathDelete(const QString &pathName);
     Q_INVOKABLE QStringList scanPathFiles();

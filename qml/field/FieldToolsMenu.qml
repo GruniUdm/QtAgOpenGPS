@@ -121,7 +121,7 @@ Drawer {
                 icon.source: prefix + "/images/RecPath.png"
                 //width: 300
                 // Threading Phase 1: Headland feature visibility
-                visible: featureIsHeadlandOn
+                visible: SettingsManager.feature_isRecPathOn === true
                 onClicked:{
                     fieldToolsMenu.visible = false
                     recPath.show()
