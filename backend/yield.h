@@ -1,0 +1,227 @@
+#ifndef YIELD_H
+#define YIELD_H
+
+#include <QObject>
+#include <QVariant>
+#include <QVariantList>
+#include <QColor>
+#include <QVector>
+#include <QElapsedTimer>
+#include <QMutex>
+#include <QQmlEngine>
+#include <QDateTime>
+#include <QSet>
+#include <QVector3D>
+#include <climits>
+#include "simpleproperty.h"
+#include "pgnparser.h"
+
+struct YieldColorStop {
+    double value;
+    QColor color;
+};
+
+struct YieldDrawCmd {
+    int type; // 0=section, 1=zone
+    int index; // sectionIndex for type=0, zoneIndex for type=1
+    int startSection, endSection; // for zones
+    QVector3D left, right;
+    QColor color;
+};
+
+// One 4 Hz geometry/speed snapshot taken while a PGN 223 packet arrives.
+// Used both to integrate the covered area over the grain-cut window and to
+// fetch the exact section geometry at the moment of cutting.
+struct WindowSample {
+    qint64 ts = 0;
+    double speedKph = 0.0;
+    double activeWidthM = 0.0;
+    QVector<YieldDrawCmd> cmds;
+};
+
+struct YieldRecord {
+    int pulseCount;
+    double periodMs;
+    double lowTimeMs;
+    double speedKph;
+    qint64 captureMs;
+    double yieldCenHa;
+    double patchAreaM2;
+    QVector<YieldDrawCmd> cmds;
+};
+
+class Yield : public QObject
+{
+    Q_OBJECT
+    QML_ELEMENT
+    QML_SINGLETON
+    QMutex mutex;
+
+protected:
+    explicit Yield(QObject *parent = nullptr);
+    ~Yield() override;
+
+    Yield(const Yield &) = delete;
+    Yield &operator=(const Yield &) = delete;
+
+    static Yield *s_instance;
+    static QMutex s_mutex;
+    static bool s_cpp_created;
+
+public:
+    static Yield *instance();
+    static Yield *create(QQmlEngine *qmlEngine, QJSEngine *jsEngine);
+
+    SIMPLE_BINDABLE_PROPERTY(double, massFlow)
+    SIMPLE_BINDABLE_PROPERTY(double, yieldCenHa)
+    SIMPLE_BINDABLE_PROPERTY(double, totalYield)
+    SIMPLE_BINDABLE_PROPERTY(double, totalAreaHa)
+    SIMPLE_BINDABLE_PROPERTY(double, moisture)
+    SIMPLE_BINDABLE_PROPERTY(double, patchLowTimeMs)
+    SIMPLE_BINDABLE_PROPERTY(int, loadDirty)
+    SIMPLE_BINDABLE_PROPERTY(int, calStatus)
+
+    Q_PROPERTY(bool calibrationActive READ calibrationActive NOTIFY calibrationActiveChanged)
+    Q_PROPERTY(bool calibrationPaused READ calibrationPaused NOTIFY calibrationPausedChanged)
+    Q_PROPERTY(double calibrationAccumLowTime READ calibrationAccumLowTime NOTIFY calibrationAccumLowTimeChanged)
+
+    bool calibrationActive() const { return m_calibrationActive; }
+    bool calibrationPaused() const { return m_calibrationPaused; }
+    double calibrationAccumLowTime() const { return m_calibrationAccumLowTime; }
+
+    // PGN 224 command constants (command byte bitfields)
+    enum CalCmd {
+        CMD_DIRTY = 0x00,
+        CMD_CLEAN = 0x01,
+        CMD_BOTH = 0x02,
+        CMD_MANUAL = 0x04,
+        CMD_START = 0x08,
+        CMD_SAVE = 0x10,
+        CMD_CANCEL = 0x18,
+        CMD_RESET = 0x20,
+        CMD_SET = 0x28     // set manual baseline with value bytes 6-7
+    };
+    Q_ENUM(CalCmd)
+
+    // calStatus nibble values
+    enum CalStat {
+        CAL_IDLE = 0,
+        CAL_AUTO = 1,
+        CAL_MANUAL = 2,
+        CAL_DONE = 3,
+        CAL_CANCELLED = 4
+    };
+    Q_ENUM(CalStat)
+
+    Q_INVOKABLE QColor colorForYield(double yieldCenHa) const;
+    Q_INVOKABLE void startCalibration();
+    Q_INVOKABLE void cancelCalibration();
+    Q_INVOKABLE void pauseCalibration();
+    Q_INVOKABLE void resumeCalibration();
+    Q_INVOKABLE void finishCalibration(double actualHarvestedKg);
+    Q_INVOKABLE void sendYieldCalCmd(int cmd, int manualValue = 0);
+    int yieldLayerId() const { return m_yieldLayerId; }
+
+    // Active crop: index 0..3 into the per-crop settings arrays (confCropN /
+    // cropNameN). Persisted via yield_currentCrop. Sensor factor and test weight
+    // are read from the active crop's array slot.
+    Q_PROPERTY(int currentCropIndex READ currentCropIndex WRITE setCurrentCropIndex
+               NOTIFY currentCropIndexChanged)
+    int currentCropIndex() const { return m_currentCropIndex; }
+    Q_INVOKABLE void setCurrentCropIndex(int index);
+
+    Q_INVOKABLE int activeSensorFactor() const;
+    Q_INVOKABLE int activeTestWeight() const;
+
+    // Below this speed (km/h) the machine is effectively stopped: GPS speed is
+    // unreliable noise and no meaningful area is covered. Yield/flow are treated
+    // as 0 and no records are created/persisted. Applied to the average speed of
+    // the grain-cut window, not to the instantaneous fix speed.
+    static constexpr double MIN_YIELD_SPEED_KPH = 1.0;
+
+    // Persistence
+    void saveYieldData(const QString &fieldDir);
+    void loadYieldData(const QString &fieldDir);
+    void recalculateAll();
+    void clearRecords();
+    void deleteYieldData(const QString &fieldDir);
+
+    int currentPulseCount() const { return m_currentPulseCount; }
+    int lastRecordedPulseCount() const { return m_lastRecordedPulseCount; }
+
+    // Autosave support: true when new records were added since the last save to disk
+    bool yieldDataDirty() const { return m_savedRecordCount != m_records.size(); }
+
+    // Diagnostics for gap / CAN-UDP packet-loss investigation
+    void writeDiagnostics(const QString &msg);
+    int yieldFrames() const { return m_yieldFrames; }
+
+signals:
+    void calibrationActiveChanged();
+    void calibrationPausedChanged();
+    void calibrationAccumLowTimeChanged();
+    void currentCropIndexChanged();
+
+public slots:
+    void onYieldDataReady(const PGNParser::ParsedData &data);
+    Q_INVOKABLE QVariantList getYieldPolygonsGeo();
+
+private:
+    void processCount(int pulseCount, double periodMs, double lowTimeMs, qint64 nowMs);
+    void pushWindowSample(qint64 ts, double speedKph, double activeWidthM,
+                          const QVector<YieldDrawCmd> &cmds);
+    bool windowStateForCut(qint64 cutTimeMs, double periodMs,
+                           double &avgSpeedKph, double &patchAreaM2, int &cutSampleIndex) const;
+    void drawPatch(const QVector<YieldDrawCmd> &cmds, double yieldCenHa);
+    void loadColorStops();
+    QVector<int> confCrop(int index) const;
+    void setActiveConfCrop(const QVector<int> &cfg);
+
+    QVector<YieldColorStop> m_colorStops;
+    double m_effectiveWidth = 0.0;
+    int m_yieldLayerId = -1;
+    int m_lastProcessedPulseCount = -1;
+    int m_currentPulseCount = -1;
+    int m_lastRecordedPulseCount = -1;
+    double m_currentPeriodMs = 0.0;
+    double m_currentLowTimeMs = 0.0;
+    double m_currentSpeedKph = 0.0;
+
+    // Calibration state
+    bool m_calibrationActive = false;
+    bool m_calibrationPaused = false;
+    double m_calibrationAccumLowTime = 0.0;
+
+    // Active crop index (0..3), initialized from persisted setting
+    int m_currentCropIndex = 0;
+
+    // Persistence
+    QVector<YieldRecord> m_records;
+    int m_savedRecordCount = -1;
+
+    // Diagnostics
+    int m_yieldFrames = 0;              // total PGN 223 packets received (incl. repeats)
+    int m_zeroSpeedCounts = 0;          // consecutive counts skipped because speed<=0
+
+    // Ring buffer of 4 Hz geometry/speed snapshots for delay-corrected area math.
+    // 512 entries at 4 Hz covers 128 s, far beyond the max 60 s yield delay.
+    static constexpr int WINDOW_BUFFER_CAPACITY = 512;
+    WindowSample m_window[WINDOW_BUFFER_CAPACITY];
+    int m_windowHead = 0;
+    int m_windowCount = 0;
+
+    // Set of sections drawn at the last patch, to flush pending layer strips
+    // when the covered section set changes (avoid connecting quads across gaps).
+    QSet<int> m_lastDrawnSections;
+
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(Yield, double, m_massFlow, 0.0, &Yield::massFlowChanged)
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(Yield, double, m_yieldCenHa, 0.0, &Yield::yieldCenHaChanged)
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(Yield, double, m_totalYield, 0.0, &Yield::totalYieldChanged)
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(Yield, double, m_totalAreaHa, 0.0, &Yield::totalAreaHaChanged)
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(Yield, double, m_moisture, 0.0, &Yield::moistureChanged)
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(Yield, double, m_patchLowTimeMs, 0.0, &Yield::patchLowTimeMsChanged)
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(Yield, int, m_loadDirty, 0, &Yield::loadDirtyChanged)
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(Yield, int, m_calStatus, 0, &Yield::calStatusChanged)
+};
+
+#endif // YIELD_H

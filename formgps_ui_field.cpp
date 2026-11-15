@@ -963,6 +963,80 @@ static QJsonObject readSections(const QString &dir)
     return obj;
 }
 
+static QJsonObject readYieldData(const QString &dir)
+{
+    QJsonObject obj;
+    QDir d(dir);
+    d.setNameFilters(QStringList() << "YieldData.txt");
+    QString path = dir + "/" + (d.count() > 0 ? d[0] : "YieldData.txt");
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return obj;
+    QTextStream r(&f);
+    r.setLocale(QLocale::C);
+
+    QString header = r.readLine();
+    if (header != "$YieldData") {
+        f.close();
+        return obj;
+    }
+
+    bool ok = false;
+    int count = r.readLine().toInt(&ok);
+    if (!ok || count <= 0) {
+        f.close();
+        return obj;
+    }
+
+    QJsonArray records;
+    for (int i = 0; i < count && !r.atEnd(); ++i) {
+        QString line = r.readLine();
+        const QStringList parts = line.split(',');
+        if (parts.size() < 7) continue;
+
+        QJsonObject rec;
+        rec["pulseCount"] = parts[0].toInt();
+        rec["periodMs"] = parts[1].toDouble();
+        rec["lowTimeMs"] = parts[2].toDouble();
+        rec["speedKph"] = parts[3].toDouble();
+        rec["captureMs"] = parts[4].toLongLong();
+        rec["yieldCenHa"] = parts[5].toDouble();
+
+        // New format has patchAreaM2 before the command count; old format (7
+        // fields) has only the command count at index 6.
+        if (parts.size() >= 8) {
+            rec["patchAreaM2"] = parts[6].toDouble();
+        }
+        int cmdCount = parts.size() >= 8 ? parts[7].toInt() : parts[6].toInt();
+
+        QJsonArray cmds;
+        for (int j = 0; j < cmdCount && !r.atEnd(); ++j) {
+            QString cmdLine = r.readLine();
+            const QStringList cmdParts = cmdLine.split(',');
+            if (cmdParts.size() < 11) continue;
+            QJsonArray cmd;
+            cmd.append(cmdParts[0].toInt());
+            cmd.append(cmdParts[1].toInt());
+            cmd.append(cmdParts[2].toInt());
+            cmd.append(cmdParts[3].toInt());
+            cmd.append(cmdParts[4].toDouble());
+            cmd.append(cmdParts[5].toDouble());
+            cmd.append(cmdParts[6].toDouble());
+            cmd.append(cmdParts[7].toDouble());
+            cmd.append(cmdParts[8].toDouble());
+            cmd.append(cmdParts[9].toDouble());
+            cmd.append(static_cast<qint64>(cmdParts[10].toUInt()));
+            cmds.append(cmd);
+        }
+        rec["cmds"] = cmds;
+        records.append(rec);
+    }
+    f.close();
+
+    if (!records.isEmpty())
+        obj["records"] = records;
+    return obj;
+}
+
 static QJsonArray readContour(const QString &dir)
 {
     QJsonArray arr;
@@ -1282,6 +1356,11 @@ QString FormGPS::getFieldFullJson(const QString &fieldName)
     QJsonObject sections = readSections(dir);
     if (!sections.isEmpty())
         root["sections"] = sections;
+
+    // Yield data (no coordinate conversion needed - local coords)
+    QJsonObject yieldData = readYieldData(dir);
+    if (!yieldData.isEmpty())
+        root["yieldData"] = yieldData;
 
     // Contour
     QJsonArray contour = readContour(dir);
@@ -1691,6 +1770,48 @@ bool FormGPS::importFieldFromJson(const QString &fieldName, const QString &jsonD
                 }
             }
             seFile.close();
+        }
+    }
+
+    // ===== YieldData.txt =====
+    QJsonObject yieldData = root["yieldData"].toObject();
+    QJsonArray yRecords = yieldData["records"].toArray();
+    if (!yRecords.isEmpty()) {
+        QFile ydFile(dir + "/YieldData.txt");
+        if (ydFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
+            QTextStream w(&ydFile);
+            w.setLocale(QLocale::C);
+            w.setRealNumberNotation(QTextStream::FixedNotation);
+            w << "$YieldData" << Qt::endl;
+            w << yRecords.size() << Qt::endl;
+            for (const auto &rv : yRecords) {
+                QJsonObject rec = rv.toObject();
+                QJsonArray cmds = rec["cmds"].toArray();
+                w << rec["pulseCount"].toInt() << ","
+                  << qSetRealNumberPrecision(6) << rec["periodMs"].toDouble() << ","
+                  << qSetRealNumberPrecision(6) << rec["lowTimeMs"].toDouble() << ","
+                  << qSetRealNumberPrecision(6) << rec["speedKph"].toDouble() << ","
+                  << rec["captureMs"].toVariant().toLongLong() << ","
+                  << qSetRealNumberPrecision(6) << rec["yieldCenHa"].toDouble() << ","
+                  << qSetRealNumberPrecision(6) << rec["patchAreaM2"].toDouble() << ","
+                  << cmds.size() << Qt::endl;
+                for (const auto &cv : cmds) {
+                    QJsonArray cmd = cv.toArray();
+                    if (cmd.size() < 11) continue;
+                    w << cmd[0].toInt() << ","
+                      << cmd[1].toInt() << ","
+                      << cmd[2].toInt() << ","
+                      << cmd[3].toInt() << ","
+                      << qSetRealNumberPrecision(6) << cmd[4].toDouble() << ","
+                      << qSetRealNumberPrecision(6) << cmd[5].toDouble() << ","
+                      << qSetRealNumberPrecision(6) << cmd[6].toDouble() << ","
+                      << qSetRealNumberPrecision(6) << cmd[7].toDouble() << ","
+                      << qSetRealNumberPrecision(6) << cmd[8].toDouble() << ","
+                      << qSetRealNumberPrecision(6) << cmd[9].toDouble() << ","
+                      << cmd[10].toVariant().toUInt() << Qt::endl;
+                }
+            }
+            ydFile.close();
         }
     }
 

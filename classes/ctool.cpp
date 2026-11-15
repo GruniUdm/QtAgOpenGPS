@@ -11,6 +11,7 @@
 #include "modulecomm.h"
 #include "tools.h"
 #include "layerservice.h"
+#include "yield.h"
 
 #include <QOpenGLShaderProgram>
 #include <QOpenGLVertexArrayObject>
@@ -1763,6 +1764,7 @@ void CTool::ProcessLookAhead(int gpsHz,
             }
 
             LayerService::instance()->flushPendingSections();
+            LayerService::instance()->flushPendingSections(Yield::instance()->yieldLayerId());
         }
         else if (!isMultiColoredSections)
         {
@@ -1785,6 +1787,7 @@ void CTool::ProcessLookAhead(int gpsHz,
 
             // Reset all pending zones to start fresh
             LayerService::instance()->flushPendingSections();
+            LayerService::instance()->flushPendingSections(Yield::instance()->yieldLayerId());
 
             //set the start and end positions from section points
             for (int j = 0; j < numOfSections; j++)

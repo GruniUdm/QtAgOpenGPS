@@ -216,6 +216,14 @@ Dialog {
                         id: configRateControlbtn
                         icon.source: prefix + "/images/Config/Con_spray2.png"
                     }
+                    MainConfigSecondaryBtns{
+                        id: configYieldbtn
+                        icon.source: prefix + "/images/Config/ConF_Yield.png"
+                    }
+                    MainConfigSecondaryBtns{
+                        id: configPloughbtn
+                        icon.source: prefix + "/images/plow1.png"
+                    }
                 }
                 MainConfigMainBtns{
                     id:tramMenu
@@ -430,6 +438,18 @@ Dialog {
             anchors.fill: mainConfig
             anchors.margins:1
             visible: modulesMenu.visible && configRateControlbtn.checked
+        }
+        ConfigYield{
+            id:configYield
+            anchors.fill: mainConfig
+            anchors.margins:1
+            visible: modulesMenu.visible && configYieldbtn.checked
+        }
+        ConfigPlough{
+            id:configPlough
+            anchors.fill: mainConfig
+            anchors.margins:1
+            visible: modulesMenu.visible && configPloughbtn.checked
         }
         ConfigTrams{
             id:configTrams

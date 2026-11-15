@@ -408,6 +408,20 @@ display_isPolygons|display/isPolygons|false|bool|
 serverImport_serverUrl|serverImport/serverUrl|""|QString|
 serverImport_password|serverImport/password|""|QString|
 serverImport_autoLogin|serverImport/autoLogin|false|bool|
+yield_isOn|yield/isOn|false|bool|
+yield_cropName0|yield/cropName0|"Wheat"|QString|
+yield_cropName1|yield/cropName1|"Barley"|QString|
+yield_cropName2|yield/cropName2|"Canola"|QString|
+yield_cropName3|yield/cropName3|"Soy"|QString|
+yield_confCrop0|yield/confCrop0|1, 750|QVector<int>|
+yield_confCrop1|yield/confCrop1|1, 750|QVector<int>|
+yield_confCrop2|yield/confCrop2|1, 750|QVector<int>|
+yield_confCrop3|yield/confCrop3|1, 750|QVector<int>|
+yield_currentCrop|yield/currentCrop|0|int|
+yield_binCapacity|yield/binCapacity|6000.0|double|
+yield_delayTime|yield/delayTime|8|int|
+yield_colorStops|yield/colorStops|"0:-16776961,50:-256,100:-65536"|QString|
+yield_sensorPGN|yield/sensorPGN|243|int|
 
 can_interface|can/interface|"can1"|QString|
 transport_blockage|transport/blockage|"UDP"|QString|

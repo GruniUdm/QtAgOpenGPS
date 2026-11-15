@@ -73,6 +73,12 @@ public:
     explicit FormGPS(QWidget *parent = 0);
     ~FormGPS();
 
+    // Yield/geometry snapshot access: the app owns exactly one FormGPS instance
+    // (created in main.cpp); the yield backend reads the current tool section
+    // geometry through this accessor on the GUI thread.
+    static FormGPS *instance();
+    static FormGPS *s_instance;
+
     // ===== Q_PROPERTY GETTERS, SETTERS AND BINDABLES =====
     // Manual declarations for all Rectangle Pattern properties
 

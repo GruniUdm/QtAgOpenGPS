@@ -316,6 +316,8 @@ if(NOT LOCAL_QML) #LOCAL_QML OFF or ANDROID
     process_qml_files("${CMAKE_CURRENT_SOURCE_DIR}/qml/recpath" RECPATH_REL_PATHS)
     process_qml_files("${CMAKE_CURRENT_SOURCE_DIR}/qml/wizards" WIZARDS_REL_PATHS)
     process_qml_files("${CMAKE_CURRENT_SOURCE_DIR}/qml/singletons" SINGLETONS_REL_PATHS) #adding singletons
+    process_qml_files("${CMAKE_CURRENT_SOURCE_DIR}/qml/yield" YIELD_REL_PATHS)
+    process_qml_files("${CMAKE_CURRENT_SOURCE_DIR}/qml/dock" DOCK_REL_PATHS)
 
     # Combine all relative paths
     set(ALL_REL_PATHS
@@ -334,6 +336,8 @@ if(NOT LOCAL_QML) #LOCAL_QML OFF or ANDROID
         ${RECPATH_REL_PATHS}
         ${WIZARDS_REL_PATHS}
         ${SINGLETONS_REL_PATHS} # adding singletons relative paths
+        ${YIELD_REL_PATHS}
+        ${DOCK_REL_PATHS}
     )
 
 
@@ -415,6 +419,7 @@ qt_add_qml_module(QtAgOpenGPS
     SOURCES backend/modulecomm.h backend/modulecomm.cpp
     SOURCES backend/blockage.h backend/blockage.cpp backend/blockageworker.h backend/blockageworker.cpp
     SOURCES backend/ratecontrol.h backend/ratecontrol.cpp
+    SOURCES backend/yield.h backend/yield.cpp
     SOURCES backend/steerconfig.h backend/steerconfig.cpp
     SOURCES backend/camera.h backend/camera.cpp
     SOURCES backend/worldgrid.h backend/worldgrid.cpp

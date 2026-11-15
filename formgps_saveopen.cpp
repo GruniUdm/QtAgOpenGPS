@@ -21,6 +21,7 @@
 #include "camera.h"
 #include "backend/layerservice.h"
 #include "scenegraph/layertypes.h"
+#include "backend/yield.h"
 
 Q_LOGGING_CATEGORY (formgps_saveopen_log, "formgps_saveopen.qtagopengps")
 
@@ -1247,6 +1248,10 @@ bool FormGPS::FileOpenField(QString fieldDir, int flags)
             }
         }
     }
+
+    // Yield data ----------------------------------------------------------------------------
+    Yield::instance()->loadYieldData(fieldDir);
+    Yield::instance()->recalculateAll();
 
     // Contour points ----------------------------------------------------------------------------
 

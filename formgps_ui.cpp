@@ -33,6 +33,7 @@
 #include "recordedpath.h"
 #include "siminterface.h"
 #include "modulecomm.h"
+#include "backend/yield.h"
 #include "camera.h"
 #include "vehicleproperties.h"
 #include "layerservice.h"
@@ -648,6 +649,10 @@ void FormGPS::deleteAppliedArea() {
         tool.patchesBufferDirty=true;
         //patchSaveList.clear();
         tool.patchSaveList.clear();
+
+        // Clear yield data too
+        Yield::instance()->clearRecords();
+        Yield::instance()->deleteYieldData(currentFieldDirectory);
 
         FileCreateContour();
         FileCreateSections();

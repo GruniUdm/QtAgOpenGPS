@@ -485,6 +485,20 @@ signals:
     void serverImport_serverUrlChanged();
     void serverImport_passwordChanged();
     void serverImport_autoLoginChanged();
+    void yield_isOnChanged();
+    void yield_cropName0Changed();
+    void yield_cropName1Changed();
+    void yield_cropName2Changed();
+    void yield_cropName3Changed();
+    void yield_confCrop0Changed();
+    void yield_confCrop1Changed();
+    void yield_confCrop2Changed();
+    void yield_confCrop3Changed();
+    void yield_currentCropChanged();
+    void yield_binCapacityChanged();
+    void yield_delayTimeChanged();
+    void yield_colorStopsChanged();
+    void yield_sensorPGNChanged();
     void can_interfaceChanged();
     void transport_blockageChanged();
     void transport_rateControlChanged();
@@ -529,6 +543,7 @@ signals:
     void agioGroupChanged();
     void rateGroupChanged();
     void serverImportGroupChanged();
+    void yieldGroupChanged();
 
 
 private:

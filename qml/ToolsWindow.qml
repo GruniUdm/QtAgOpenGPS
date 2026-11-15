@@ -206,6 +206,20 @@ import "wizards" as Wiz
                 text: qsTr("Roll Chart")
                 icon.source: prefix + "/images/Config/ConDa_InvertRoll.png"
             }
+            Comp.IconButtonTextBeside{
+                id: upmChart
+                text: qsTr("UPM Chart")
+                icon.source: prefix + "/images/spray2.png"
+                onClicked: chartsMenu.visible = !chartsMenu.visible, toolsMenu.visible = false, rateChart.show()
+                visible: true
+            }
+            Comp.IconButtonTextBeside{
+                id: yieldChartBtn
+                text: qsTr("Yield Chart")
+                icon.source: prefix + "/images/yield.png"
+                onClicked: chartsMenu.visible = !chartsMenu.visible, toolsMenu.visible = false, yieldChart.show()
+                visible: true
+            }
         }
     }
 

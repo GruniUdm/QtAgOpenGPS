@@ -19,6 +19,8 @@ import "field" as Field
 import "tracks" as Tracks
 import "components" as Comp
 import "wizards" as Wiz
+import "yield" as YieldModule
+import "dock" as DockView
 
 Window {
     //We draw native opengl to this root object
@@ -1247,6 +1249,42 @@ Window {
             }
         }
 
+        Wiz.ChartSteer{
+            id: rateChart
+            height: 300 * theme.scaleHeight
+            width: 400 * theme.scaleWidth
+            xval1: RateControl.currentProductData.productTargetUPM
+            xval2: RateControl.currentProductData.productAppliedUPM
+            axismin: -1000
+            axismax: 1000
+            lineName1:"Target UPM "+Math.round(RateControl.currentProductData.productTargetUPM *10) / 10
+            lineName2:"Applied UPM "+Math.round(RateControl.currentProductData.productAppliedUPM *10) / 10
+            chartName: qsTr("UPM Chart")
+            visible: false
+            function show(){
+                rateChart.visible = true
+            }
+        }
+
+        Wiz.ChartSteer{
+            id: yieldChart
+            height: 300 * theme.scaleHeight
+            width: 400 * theme.scaleWidth
+            xval1: Yield.yieldCenHa
+            xval2: Yield.patchLowTimeMs
+            axismin: 0
+            axismax: 100
+            axisRange: 500
+            maxPoints: 600
+            lineName1:"Yield ц/га "+Math.round(Yield.yieldCenHa *10) / 10
+            lineName2:"Low ms "+Math.round(Yield.patchLowTimeMs *10) / 10
+            chartName: qsTr("Yield Chart")
+            visible: false
+            function show(){
+                yieldChart.visible = true
+            }
+        }
+
         Wiz.IPCamera{
             id: cam1
             height: 300  * theme.scaleHeight
@@ -1435,6 +1473,11 @@ Window {
                     btnSectionAuto.clicked()
                 }
             }
+        }
+
+        YieldModule.YieldData {
+            id: yieldData
+            visible: false
         }
 
         CloseAOG{

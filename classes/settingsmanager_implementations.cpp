@@ -60,9 +60,15 @@ SETTINGS_PROPERTY_STRING_IMPL(rate_productName2, rate, "rate/productName2", "2",
 SETTINGS_PROPERTY_STRING_IMPL(rate_productName3, rate, "rate/productName3", "3", setRate_productName3)
 SETTINGS_PROPERTY_STRING_IMPL(serverImport_serverUrl, serverImport, "serverImport/serverUrl", "", setServerImport_serverUrl)
 SETTINGS_PROPERTY_STRING_IMPL(serverImport_password, serverImport, "serverImport/password", "", setServerImport_password)
+SETTINGS_PROPERTY_STRING_IMPL(yield_cropName0, yield, "yield/cropName0", "Wheat", setYield_cropName0)
+SETTINGS_PROPERTY_STRING_IMPL(yield_cropName1, yield, "yield/cropName1", "Barley", setYield_cropName1)
+SETTINGS_PROPERTY_STRING_IMPL(yield_cropName2, yield, "yield/cropName2", "Canola", setYield_cropName2)
+SETTINGS_PROPERTY_STRING_IMPL(yield_cropName3, yield, "yield/cropName3", "Soy", setYield_cropName3)
+SETTINGS_PROPERTY_STRING_IMPL(yield_colorStops, yield, "yield/colorStops", "0:-16776961,50:-256,100:-65536", setYield_colorStops)
 SETTINGS_PROPERTY_STRING_IMPL(can_interface, can, "can/interface", "can1", setCan_interface)
 SETTINGS_PROPERTY_STRING_IMPL(transport_blockage, transport, "transport/blockage", "UDP", setTransport_blockage)
 SETTINGS_PROPERTY_STRING_IMPL(transport_rateControl, transport, "transport/rateControl", "UDP", setTransport_rateControl)
+SETTINGS_PROPERTY_STRING_IMPL(transport_yield, transport, "transport/yield", "UDP", setTransport_yield)
 SETTINGS_PROPERTY_STRING_IMPL(transport_machine, transport, "transport/machine", "UDP", setTransport_machine)
 
 
@@ -201,6 +207,7 @@ SETTINGS_PROPERTY_IMPL(bool, udp_isSendNMEAToUDP, agio, "agio/sendNMEAToUDP", fa
 SETTINGS_PROPERTY_IMPL(bool, menu_isKeyboardOn, menu, "menu/isKeyboardOn", false, setMenu_isKeyboardOn)
 SETTINGS_PROPERTY_IMPL(bool, display_isPolygons, display, "display/isPolygons", false, setDisplay_isPolygons)
 SETTINGS_PROPERTY_IMPL(bool, serverImport_autoLogin, serverImport, "serverImport/autoLogin", false, setServerImport_autoLogin)
+SETTINGS_PROPERTY_IMPL(bool, yield_isOn, yield, "yield/isOn", false, setYield_isOn)
 
 
 SETTINGS_PROPERTY_IMPL(double, ab_lineLength, ab, "ab/lineLength", 1600, setAb_lineLength)
@@ -308,6 +315,7 @@ SETTINGS_PROPERTY_IMPL(double, menu_youSkipWidth, menu, "menu/youSkipWidth", 0.0
 SETTINGS_PROPERTY_IMPL(double, sim_latitude, sim, "sim/latitude", 53.2813, setSim_latitude)
 SETTINGS_PROPERTY_IMPL(double, sim_longitude, sim, "sim/longitude", -110.0063, setSim_longitude)
 SETTINGS_PROPERTY_IMPL(double, rate_calSpeed, rate, "rate/calSpeed", 8, setRate_calSpeed)
+SETTINGS_PROPERTY_IMPL(double, yield_binCapacity, yield, "yield/binCapacity", 6000.0, setYield_binCapacity)
 
 
 SETTINGS_PROPERTY_IMPL(int, ardMac_hydLowerTime, ardMac, "ardMac/hydLowerTime", 4, setArdMac_hydLowerTime)
@@ -377,6 +385,9 @@ SETTINGS_PROPERTY_IMPL(int, ntrip_packetSize, agio, "agio/ntripPacketSize", 256,
 SETTINGS_PROPERTY_IMPL(int, port_baudRateRadio, agio, "agio/baudRateRadio", 9600, setPort_baudRateRadio)
 SETTINGS_PROPERTY_IMPL(int, port_baudRateRtcm, agio, "agio/baudRateRtcm", 9600, setPort_baudRateRtcm)
 SETTINGS_PROPERTY_IMPL(int, rate_speedSource, rate, "rate/speedSource", 0, setRate_speedSource)
+SETTINGS_PROPERTY_IMPL(int, yield_currentCrop, yield, "yield/currentCrop", 0, setYield_currentCrop)
+SETTINGS_PROPERTY_IMPL(int, yield_delayTime, yield, "yield/delayTime", 8, setYield_delayTime)
+SETTINGS_PROPERTY_IMPL(int, yield_sensorPGN, yield, "yield/sensorPGN", 243, setYield_sensorPGN)
 
 
 // QColor Implementations (29 properties)
@@ -516,6 +527,62 @@ void SettingsManager::setRate_confProduct3(const QVector<int>& value) {
 }
 QBindable<QVector<int>> SettingsManager::bindablerate_confProduct3() {
     return &m_rate_confProduct3;
+}
+QVector<int> SettingsManager::yield_confCrop0() const {
+    return m_yield_confCrop0.value();
+}
+void SettingsManager::setYield_confCrop0(const QVector<int>& value) {
+    QStringList strList;
+    for (int i : value) strList << QString::number(i);
+    m_yield_confCrop0.setValue(value);
+    m_qsettings->setValue("yield/confCrop0", strList);
+    m_qsettings->sync();
+    emit yieldGroupChanged();
+}
+QBindable<QVector<int>> SettingsManager::bindableyield_confCrop0() {
+    return &m_yield_confCrop0;
+}
+QVector<int> SettingsManager::yield_confCrop1() const {
+    return m_yield_confCrop1.value();
+}
+void SettingsManager::setYield_confCrop1(const QVector<int>& value) {
+    QStringList strList;
+    for (int i : value) strList << QString::number(i);
+    m_yield_confCrop1.setValue(value);
+    m_qsettings->setValue("yield/confCrop1", strList);
+    m_qsettings->sync();
+    emit yieldGroupChanged();
+}
+QBindable<QVector<int>> SettingsManager::bindableyield_confCrop1() {
+    return &m_yield_confCrop1;
+}
+QVector<int> SettingsManager::yield_confCrop2() const {
+    return m_yield_confCrop2.value();
+}
+void SettingsManager::setYield_confCrop2(const QVector<int>& value) {
+    QStringList strList;
+    for (int i : value) strList << QString::number(i);
+    m_yield_confCrop2.setValue(value);
+    m_qsettings->setValue("yield/confCrop2", strList);
+    m_qsettings->sync();
+    emit yieldGroupChanged();
+}
+QBindable<QVector<int>> SettingsManager::bindableyield_confCrop2() {
+    return &m_yield_confCrop2;
+}
+QVector<int> SettingsManager::yield_confCrop3() const {
+    return m_yield_confCrop3.value();
+}
+void SettingsManager::setYield_confCrop3(const QVector<int>& value) {
+    QStringList strList;
+    for (int i : value) strList << QString::number(i);
+    m_yield_confCrop3.setValue(value);
+    m_qsettings->setValue("yield/confCrop3", strList);
+    m_qsettings->sync();
+    emit yieldGroupChanged();
+}
+QBindable<QVector<int>> SettingsManager::bindableyield_confCrop3() {
+    return &m_yield_confCrop3;
 }
 
 

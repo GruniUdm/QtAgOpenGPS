@@ -27,9 +27,19 @@
 #include "vehicleproperties.h"
 #include "layerservice.h"
 #include "boundaryinterface.h"
+#include "backend/yield.h"
+#include "classes/agioservice.h"
+
+FormGPS *FormGPS::s_instance = nullptr;
+
+FormGPS *FormGPS::instance()
+{
+    return s_instance;
+}
 
 FormGPS::FormGPS(QWidget *parent) : QQmlApplicationEngine(parent)
 {
+    s_instance = this;
     qDebug() << "FormGPS constructor START";
 
     // PHASE 6.0.33: Initialize raw GPS position (two-buffer pattern)
@@ -343,6 +353,17 @@ void FormGPS::tmrWatchdog_timeout()
     BACKEND_TRACK(track);
     BACKEND_YT(yt);
 
+    // Periodic yield autosave: every 30 s (120 watchdog ticks @ 250 ms) while a job is
+    // running and new records are pending. Protects against crash / Android task-kill,
+    // where the normal exit-save path never runs.
+    static int yieldAutosaveCounter = 0;
+    if (Backend::instance()->isJobStarted() &&
+        Yield::instance()->yieldDataDirty() &&
+        ++yieldAutosaveCounter >= 120) {
+        yieldAutosaveCounter = 0;
+        Yield::instance()->saveYieldData(currentFieldDirectory);
+    }
+
     //TODO: replace all this with individual timers for cleaner
 
     // PHASE 6.0.40: Detect mode change and reset GPS state
@@ -537,6 +558,8 @@ void FormGPS::JobClose()
 
     //clean all the lines
     bnd.bndList.clear();
+    // Clear yield records for new field
+    Yield::instance()->clearRecords();
     //TODO: bnd.shpList.clear(;
 
 
@@ -771,6 +794,8 @@ void FormGPS::FileSaveEverythingBeforeClosingField(bool saveVehicle)
     FileSaveTracks();
     qDebug() << "Starting FileSaveFlags()";
     FileSaveFlags();
+    qDebug() << "Starting Yield::saveYieldData()";
+    Yield::instance()->saveYieldData(currentFieldDirectory);
     qDebug() << "Starting ExportFieldAs_KML()";
     ExportFieldAs_KML();
     qDebug() << "All file operations completed";

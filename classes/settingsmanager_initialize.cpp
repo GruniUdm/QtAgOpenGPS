@@ -470,6 +470,60 @@ void SettingsManager::initializeFromSettings()
     m_serverImport_serverUrl.setValue(m_qsettings->value("serverImport/serverUrl", "").toString());
     m_serverImport_password.setValue(m_qsettings->value("serverImport/password", "").toString());
     m_serverImport_autoLogin.setValue(m_qsettings->value("serverImport/autoLogin", false).toBool());
+    m_yield_isOn.setValue(m_qsettings->value("yield/isOn", false).toBool());
+    m_yield_cropName0.setValue(m_qsettings->value("yield/cropName0", "Wheat").toString());
+    m_yield_cropName1.setValue(m_qsettings->value("yield/cropName1", "Barley").toString());
+    m_yield_cropName2.setValue(m_qsettings->value("yield/cropName2", "Canola").toString());
+    m_yield_cropName3.setValue(m_qsettings->value("yield/cropName3", "Soy").toString());
+    {
+        QStringList defaultList({"1", "750"});
+        QStringList list = m_qsettings->value("yield/confCrop0", defaultList).toStringList();
+        QVector<int> vector;
+        for (const QString& str : std::as_const(list)) {
+            bool ok;
+            int val = str.toInt(&ok);
+            if (ok) vector.append(val);
+        }
+        m_yield_confCrop0.setValue(vector);
+    }
+    {
+        QStringList defaultList({"1", "750"});
+        QStringList list = m_qsettings->value("yield/confCrop1", defaultList).toStringList();
+        QVector<int> vector;
+        for (const QString& str : std::as_const(list)) {
+            bool ok;
+            int val = str.toInt(&ok);
+            if (ok) vector.append(val);
+        }
+        m_yield_confCrop1.setValue(vector);
+    }
+    {
+        QStringList defaultList({"1", "750"});
+        QStringList list = m_qsettings->value("yield/confCrop2", defaultList).toStringList();
+        QVector<int> vector;
+        for (const QString& str : std::as_const(list)) {
+            bool ok;
+            int val = str.toInt(&ok);
+            if (ok) vector.append(val);
+        }
+        m_yield_confCrop2.setValue(vector);
+    }
+    {
+        QStringList defaultList({"1", "750"});
+        QStringList list = m_qsettings->value("yield/confCrop3", defaultList).toStringList();
+        QVector<int> vector;
+        for (const QString& str : std::as_const(list)) {
+            bool ok;
+            int val = str.toInt(&ok);
+            if (ok) vector.append(val);
+        }
+        m_yield_confCrop3.setValue(vector);
+    }
+    m_yield_currentCrop.setValue(m_qsettings->value("yield/currentCrop", 0).toInt());
+    m_yield_binCapacity.setValue(m_qsettings->value("yield/binCapacity", 6000.0).toDouble());
+    m_yield_delayTime.setValue(m_qsettings->value("yield/delayTime", 8).toInt());
+    m_yield_colorStops.setValue(m_qsettings->value("yield/colorStops", "0:-16776961,50:-256,100:-65536").toString());
+    m_yield_sensorPGN.setValue(m_qsettings->value("yield/sensorPGN", 243).toInt());
     m_can_interface.setValue(m_qsettings->value("can/interface", "can1").toString());
     m_transport_blockage.setValue(m_qsettings->value("transport/blockage", "UDP").toString());
     m_transport_rateControl.setValue(m_qsettings->value("transport/rateControl", "UDP").toString());
