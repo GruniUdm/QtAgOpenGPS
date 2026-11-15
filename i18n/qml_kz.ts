@@ -1293,6 +1293,10 @@ Radius</source>
         <source>Flag by Lat Lon</source>
         <translation>Координаттар бойынша нүкте</translation>
     </message>
+    <message>
+        <source>Coverage Path</source>
+        <translation>Алқапты өңдеу маршруты</translation>
+    </message>
 </context>
 <context>
     <name>FlagLatLon</name>
@@ -3007,6 +3011,160 @@ Switch- Pushed On, Release Off</source>
         <source>ac/hr</source>
         <comment>Abbreviation for acres per hour</comment>
         <translation type="obsolete">акр/ч</translation>
+    </message>
+</context>
+<context>
+    <name>CoveragePathDesigner</name>
+    <message>
+        <source>Passes: </source>
+        <translation>Өтулер: </translation>
+    </message>
+    <message>
+        <source>Turns: </source>
+        <translation>Бұрылыстар: </translation>
+    </message>
+    <message>
+        <source>Angle: </source>
+        <translation>Бұрыш: </translation>
+    </message>
+    <message>
+        <source>Length: </source>
+        <translation>Ұзындығы: </translation>
+    </message>
+    <message>
+        <source>Time: </source>
+        <translation>Уақыт: </translation>
+    </message>
+    <message>
+        <source>Area: </source>
+        <translation>Ауданы: </translation>
+    </message>
+    <message>
+        <source>Covered: </source>
+        <translation>Қамтылды: </translation>
+    </message>
+    <message>
+        <source>Headland widened to %1 passes so that all turns stay in the field</source>
+        <translation>Барлық бұрылыстар алқапта қалуы үшін бұрылу жолағы %1 өтуге дейін кеңейтілді</translation>
+    </message>
+    <message>
+        <source>it is not driven, so it stays unworked</source>
+        <translation>ол жүрілмейді, сондықтан өңделмей қалады</translation>
+    </message>
+    <message>
+        <source>Turns that do not fit in the field: </source>
+        <translation>Алқапқа сыймайтын бұрылыстар: </translation>
+    </message>
+    <message>
+        <source>reduce the turn radius</source>
+        <translation>бұрылу радиусын азайтыңыз</translation>
+    </message>
+    <message>
+        <source>Tap the field edge to choose where to start</source>
+        <translation>Бастау нүктесін таңдау үшін алқап шетін түртіңіз</translation>
+    </message>
+    <message>
+        <source>Headland passes</source>
+        <translation>Бұрылу жолағының өтулері</translation>
+    </message>
+    <message>
+        <source>Not driven</source>
+        <translation>Жүрмеу</translation>
+    </message>
+    <message>
+        <source>Drive first</source>
+        <translation>Алдымен жүру</translation>
+    </message>
+    <message>
+        <source>Drive last</source>
+        <translation>Соңында жүру</translation>
+    </message>
+    <message>
+        <source>Fewest passes</source>
+        <translation>Ең аз өту</translation>
+    </message>
+    <message>
+        <source>Longest edge</source>
+        <translation>Ең ұзын жиек</translation>
+    </message>
+    <message>
+        <source>Direction</source>
+        <translation>Бағыт</translation>
+    </message>
+    <message>
+        <source>Heading (°)</source>
+        <translation>Бағыт (°)</translation>
+    </message>
+    <message>
+        <source>Along AB line</source>
+        <translation>AB сызығы бойымен</translation>
+    </message>
+    <message>
+        <source>One by one</source>
+        <translation>Бірінен соң бірі</translation>
+    </message>
+    <message>
+        <source>Every other</source>
+        <translation>Біреуін өткізіп</translation>
+    </message>
+    <message>
+        <source>Pass order</source>
+        <translation>Өту реті</translation>
+    </message>
+    <message>
+        <source>Turn radius</source>
+        <translation>Бұрылу радиусы</translation>
+    </message>
+    <message>
+        <source>Round corners</source>
+        <translation>Бұрыштарды дөңгелету</translation>
+    </message>
+    <message>
+        <source>Work speed</source>
+        <translation>Жұмыс жылдамдығы</translation>
+    </message>
+    <message>
+        <source>Turn speed</source>
+        <translation>Бұрылу жылдамдығы</translation>
+    </message>
+    <message>
+        <source>Headland</source>
+        <translation>Бұрылу жолағы</translation>
+    </message>
+    <message>
+        <source>Manual</source>
+        <translation>Қолмен</translation>
+    </message>
+    <message>
+        <source>Auto</source>
+        <translation>Авто</translation>
+    </message>
+</context>
+<context>
+    <name>FormCoveragePath</name>
+    <message>
+        <source>Planning...</source>
+        <translation>Жоспарлануда...</translation>
+    </message>
+    <message>
+        <source>Boundary is too small</source>
+        <translation>Шекара тым кішкентай</translation>
+    </message>
+    <message>
+        <source>Headland leaves no room for passes, use fewer headland passes or a smaller turn radius</source>
+        <translation>Бұрылу жолағы өтулерге орын қалдырмайды, бұрылу жолағының өтулерін немесе бұрылу радиусын азайтыңыз</translation>
+    </message>
+    <message>
+        <source>No passes fit in this field</source>
+        <translation>Бұл алқапқа бірде-бір өту сыймайды</translation>
+    </message>
+    <message>
+        <source>Stop recording or driving the recorded path first</source>
+        <translation>Алдымен жазуды немесе жазылған жолмен жүруді тоқтатыңыз</translation>
+    </message>
+    <message>
+        <source>No boundary</source>
+        <translation>Шекара жоқ</translation>
     </message>
 </context>
 </TS>
