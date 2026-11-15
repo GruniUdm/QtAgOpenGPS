@@ -1,157 +1,141 @@
 // Copyright (C) 2024 Michael Torrie and the QtAgOpenGPS Dev Team
 // SPDX-License-Identifier: GNU General Public License v3.0 or later
-//
-//
 import QtQuick
-import QtQuick.Layouts
-import Qt.labs.folderlistmodel
 import QtQuick.Controls.Fusion
-import QtQuick.Controls.Material
-
-import ".."
+import QtQuick.Layouts
+import QtQuick.Shapes
+import AOG
 import "components" as Comp
 
+Comp.MoveablePopup {
+    id: tramLinesEditor
 
-Item {
+    width: 350 * theme.scaleWidth
+    height: 400 * theme.scaleHeight
+    closePolicy: Popup.NoAutoClose
 
-    id: mainWindowTram
-   // width: parent.width
-   // height: parent.height
+    function show() {
+        tramLinesEditor.visible = true
+    }
 
+    onVisibleChanged: {
+        if (visible)
+            TramInterface.load()
+        else
+            TramInterface.close()
+    }
 
-    Popup {
-        //anchors.left: parent.left
-        //anchors.bottom: parent.bottom
-        //anchors.right: parent.right
-        //anchors.top: topLine.bottom
-        height: 600 // * theme.scaleHeight
-        width: 300 // * theme.scaleWidth
-        modal: false
-        visible: mainWindowTram.visible
-        anchors.centerIn: parent
-        Comp.TopLine{
-            id: tramtopLine
-            titleText: qsTr("Tram Lines")
-        }
-        Row{
-            anchors.top: tramtopLine.bottom
-            anchors.topMargin: 20  * theme.scaleHeight
-            anchors.horizontalCenter: parent.horizontalCenter
-            id: tramHalfNudge
-            width: children.width
-            spacing: 25  * theme.scaleWidth
-            height: children.height
-            Comp.IconButtonTransparent{
-                icon.source: prefix + "/images/SnapLeftHalf.png"
-            }
-            Text{
-                text: qsTr("2.00 m")
-                font.bold: true
-                font.pixelSize: 15
-                anchors.verticalCenter: parent.verticalCenter
-            }
+    Comp.TopLine {
+        id: tramLineTopLine
+        onBtnCloseClicked: tramLinesEditor.visible = false
+        titleText: qsTr("TramLine")
+    }
 
-            Comp.IconButtonTransparent{
-                icon.source: prefix + "/images/SnapRightHalf.png"
-            }
-        }
-        Row{
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.top: tramHalfNudge.bottom
-            anchors.topMargin: 30  * theme.scaleHeight
-            id: tramSmallNudge
-            width: children.width
-            spacing: 25  * theme.scaleWidth
-            height: children.height
-            Comp.IconButtonTransparent{
-                icon.source: prefix + "/images/ArrowLeft.png"
-            }
-            Text{
-                text: qsTr("10 cm")
-                font.bold: true
-                font.pixelSize: 15
-                anchors.verticalCenter: parent.verticalCenter
-            }
+    GridLayout {
+        id: buttons
 
-            Comp.IconButtonTransparent{
-                icon.source: prefix + "/images/ArrowRight.png"
-            }
-        }
-        Row{
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.top: tramSmallNudge.bottom
-            anchors.topMargin: 30  * theme.scaleHeight
-            id: tramSwapModeRow
-            width: children.width
-            spacing: 25  * theme.scaleWidth
-            height: children.height
-			Comp.IconButtonTransparent{
-				id: tramSwapAB
-				icon.source: prefix + "/images/ABSwapPoints.png"
-			}
-			Text {
-				text: qsTr("Mode")
-				font.pixelSize: 15
-				anchors.verticalCenter: parent.verticalCenter
-			}
-			Comp.IconButtonTransparent{
-				id: tramSwapMode
-				icon.source: prefix + "/images/TramLines.png"
-			}
-        }
-        Row{
-            id: tramPasses
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.top: tramSwapModeRow.bottom
-            anchors.topMargin: 30  * theme.scaleHeight
-            height:tramPassesDown.height
-            spacing: 25  * theme.scaleWidth
-            Comp.IconButtonTransparent{
-                id: tramPassesDown
-                icon.source: prefix + "/images/DnArrow64.png"
-            }
-            Comp.SpinBoxCustomized{
-                id: passesRow
-                width: tramPassesDown.width
-                height: tramPassesDown.height
-                text: qsTr("Passes")
-                from: 1
-                value: 1
-                to: 999
-            }
-            Comp.IconButtonTransparent{
-                icon.source: prefix + "/images/UpArrow64.png"
-            }
+        anchors {
+            top: tramLineTopLine.bottom
+            right: parent.right
+            bottom: parent.bottom
+            margins: 10
         }
 
-        Comp.IconButtonTransparent{
-            anchors.left: parent.left
-            anchors.leftMargin: 10  * theme.scaleWidth
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 10  * theme.scaleHeight
+        columns: 2
+        rows: 8
+        flow: Grid.LeftToRight
+        columnSpacing: 8
+        rowSpacing: 4
+
+        // ─── Row 1: Mode (left) | Swap AB (right) ────────────────
+        Comp.IconButtonColor {
+            objectName: "btnMode"
+            checkable: false
+            icon.source: {
+                switch (TramInterface.generateMode) {
+                case 0: return prefix + "/images/TramAll.png"
+                case 1: return prefix + "/images/TramLines.png"
+                default: return prefix + "/images/TramOuter.png"
+                }
+            }
+            Layout.alignment: Qt.AlignCenter
+            onClicked: TramInterface.setMode((TramInterface.generateMode + 1) % 3)
+        }
+        Comp.IconButtonTransparent {
+            objectName: "btnSwapAB"
+            icon.source: prefix + "/images/ABSwapPoints.png"
+            Layout.alignment: Qt.AlignCenter
+            onClicked: TramInterface.swapAB()
+        }
+
+        // ─── Row 2: labels ───────────────────────────────────────
+        Comp.TextLine {
+            text: qsTr("Mode")
+            Layout.alignment: Qt.AlignCenter
+        }
+        Comp.TextLine {
+            text: qsTr("Swap AB")
+            Layout.alignment: Qt.AlignCenter
+        }
+
+        // ─── Row 3: Passes | Alpha ───────────────────────────────
+        Comp.SpinBoxCustomized {
+            objectName: "nudPasses"
+            editable: true
+            text: qsTr("Passes")
+            from: 1
+            to: 999
+            value: TramInterface.passes
+            Layout.alignment: Qt.AlignCenter
+            onValueChanged: TramInterface.setPasses(value)
+        }
+        // tram_alpha is stored as a 0..1 fraction (CTram.cs passes it
+        // straight to GL.Color4), so the percent shown here is converted
+        // on both read and write.
+        Comp.SpinBoxCustomized {
+            id: tramAlpha
+            editable: true
+            text: qsTr("Alpha")
+            from: 0
+            to: 100
+            value: SettingsManager.tram_alpha * 100
+            onValueChanged: SettingsManager.tram_alpha = value / 100
+        }
+
+        // ─── Rows 5–7: Info rows (span both columns) ─────────────
+        Comp.TextLine {
+            text: qsTr("Seed: ") + Utils.m_to_ft_string(SettingsManager.vehicle_toolWidth)
+            Layout.columnSpan: 2
+            Layout.alignment: Qt.AlignCenter
+        }
+        Comp.TextLine {
+            text: qsTr("Spray: ") + Utils.m_to_ft_string(TramInterface.tramWidth)
+            Layout.columnSpan: 2
+            Layout.alignment: Qt.AlignCenter
+        }
+        Comp.TextLine {
+            text: qsTr("Track: ") + Utils.m_to_ft_string(SettingsManager.vehicle_trackWidth)
+            Layout.columnSpan: 2
+            Layout.alignment: Qt.AlignCenter
+        }
+
+        // ─── Row 8: Cancel (left) | Exit (right) ─────────────────
+        Comp.IconButtonTransparent {
+            objectName: "btnCancel"
             icon.source: prefix + "/images/SwitchOff.png"
-            onClicked: tramLinesEditor.visible = false
-        }
-        Comp.IconButtonTransparent{
-            anchors.right: parent.right
-            anchors.rightMargin: 10  * theme.scaleWidth
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 10  * theme.scaleHeight
-            icon.source: prefix + "/images/VehFileSave.png"
-        }
-        Column{
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.topMargin: 30  * theme.scaleHeight
-            anchors.top: tramPasses.bottom
-            spacing: 10  * theme.scaleHeight
-            Text{
-                text: qsTr("Seed")
+            Layout.alignment: Qt.AlignCenter
+            onClicked: {
+                TramInterface.close()
+                tramLinesEditor.visible = false
             }
-            Text{
-                text: qsTr("Spray")
-            }
-            Text{
-                text: qsTr("Track")
+        }
+        Comp.IconButtonTransparent {
+            objectName: "btnExit"
+            icon.source: prefix + "/images/OK64.png"
+            Layout.alignment: Qt.AlignCenter
+            onClicked: {
+                TramInterface.saveExit()
+                tramLinesEditor.visible = false
             }
         }
     }

@@ -5,6 +5,8 @@
 #include "formgps.h"
 #include "qmlutil.h"
 #include "classes/settingsmanager.h"
+#include "classes/ctram.h"
+#include "backend/traminterface.h"
 #include <QUrl>
 #include <QTimer>
 #include <QJsonDocument>
@@ -55,6 +57,38 @@ void FormGPS::field_update_list() {
     }
 
     FieldInterface::instance()->set_field_list(fieldList);
+}
+
+void FormGPS::toggleTramDisplay()
+{
+    // Controls.Designer.cs btnTramDisplayMode_Click(): cycle
+    // Off -> All -> Lines -> Outer, or just Off <-> Lines when there is no
+    // boundary tram.  The scene-graph tram properties are refreshed on the
+    // next GPS fix, so trigger an update right away.
+    if (tram.tramList.count() > 0 && tram.tramBndOuterArr.count() == 0)
+    {
+        if (tram.displayMode != 0) tram.displayMode = 0;
+        else tram.displayMode = 2;
+    }
+    else
+    {
+        tram.displayMode++;
+        if (tram.displayMode > 3) tram.displayMode = 0;
+    }
+    TramInterface::instance()->set_displayMode(tram.displayMode);
+
+    // The original clears both overrides whenever the tram is switched off
+    // (GUI.Designer.cs:221-222, Controls.Designer.cs:1833-1834), otherwise a
+    // stale override would keep forcing the lamps on a disabled tram.
+    if (tram.displayMode == 0)
+    {
+        tram.setIsLeftManualOn(false);
+        tram.setIsRightManualOn(false);
+        emit tramManualChanged();
+    }
+
+    TramInterface::instance()->updateTramProperties(tram);
+    emit tramDisplayChanged();
 }
 
 void FormGPS::field_close() {

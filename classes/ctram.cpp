@@ -16,6 +16,8 @@ CTram::CTram(QObject *parent): QObject(parent)
     // Initialize Qt 6.8 Q_OBJECT_BINDABLE_PROPERTY members
     m_isLeftManualOn = false;
     m_isRightManualOn = false;
+    tramList.clear();
+    tramArr.reset(new QVector<Vec2>());
     loadSettings();
     IsTramOuterOrInner();
     displayMode=0;
@@ -34,45 +36,14 @@ void CTram::IsTramOuterOrInner()
     if ((bool)SettingsManager::instance()->tool_isTramOuterInverted()) isOuter = !isOuter;
 }
 
-void CTram::DrawTram(QOpenGLFunctions *gl, const QMatrix4x4 &mvp, double camSetDistance)
+void CTram::FixDisplayMode()
 {
-    double lineWidth;
-
-    GLHelperOneColor gldraw;
-    QColor color;
-
-    if (camSetDistance > -250) lineWidth = 4.0f;
-    else lineWidth=2.0f;
-    color.setRgbF(0.30f, 0.93692f, 0.7520f, 0.3);
-
-    if (displayMode == 1 || displayMode == 2)
-    {
-        if (tramList.count() > 0)
-        {
-            for (int i = 0; i < tramList.count(); i++)
-            {
-                gldraw.clear();
-                for (int h = 0; h < (*tramList[i]).count(); h++)
-                    gldraw.append(QVector3D((*tramList[i])[h].easting, (*tramList[i])[h].northing, 0));
-                gldraw.draw(gl,mvp,color,GL_LINE_STRIP,lineWidth);
-            }
-        }
-    }
-
-    if (displayMode == 1 || displayMode == 3)
-    {
-        if (tramBndOuterArr.count() > 0)
-        {
-            gldraw.clear();
-            for (int h = 0; h < tramBndOuterArr.count(); h++)
-                gldraw.append(QVector3D(tramBndOuterArr[h].easting, tramBndOuterArr[h].northing, 0));
-            gldraw.draw(gl,mvp,color,GL_LINE_STRIP,lineWidth);
-            gldraw.clear();
-            for (int h = 0; h < tramBndInnerArr.count(); h++)
-                gldraw.append(QVector3D(tramBndInnerArr[h].easting, tramBndInnerArr[h].northing, 0));
-            gldraw.draw(gl,mvp,color,GL_LINE_STRIP,lineWidth);
-        }
-    }
+    if (tramList.count() > 0 && tramBndOuterArr.count() > 0)
+        displayMode = 1;
+    else if (tramList.count() == 0 && tramBndOuterArr.count() > 0)
+        displayMode = 3;
+    else if (tramList.count() > 0 && tramBndOuterArr.count() == 0)
+        displayMode = 2;
 }
 
 void CTram::BuildTramBnd(const CBoundary &bnd)

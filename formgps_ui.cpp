@@ -3,6 +3,7 @@
 #include <QQmlContext>
 #include <QScreen>
 #include "formgps.h"
+#include "backend/traminterface.h"
 #include "qmlutil.h"
 #include <QTimer>
 #include <QThread>
@@ -114,8 +115,8 @@ void FormGPS::setupGui()
     // Expose RecordedPath singleton to QML for properties access
     rootContext()->setContextProperty("RecordedPath", RecordedPath::instance());
 
-    // Only tram still uses setContextProperty (not yet modernized)
-    rootContext()->setContextProperty("tram", &tram);
+    // Tram singleton registration (modernized from setContextProperty)
+    qmlRegisterSingletonInstance("AOG", 1, 0, "Tram", &tram);
 
     // SatelliteModel singleton registration
     qmlRegisterSingletonInstance("AOG", 1, 0, "SatelliteModel", SatelliteModel::instance());
@@ -245,9 +246,16 @@ void FormGPS::on_qml_created(QObject *object, const QUrl &url)
     connect(&headache_form, SIGNAL(saveHeadlines()), this,SLOT(headlines_save()));
     connect(&headache_form, SIGNAL(loadHeadlines()), this,SLOT(headlines_load()));
 
-    trackdrawer_form.bnd = &bnd;
-    trackdrawer_form.track = &track;
-    connect(&trackdrawer_form, &FormTrackDrawer::saveTracks, this, &FormGPS::FileSaveTracks);
+    tramline_form.bnd = &bnd;
+    tramline_form.track = &track;
+    tramline_form.tram = &tram;
+    connect(&tramline_form, &FormTramLine::saveTram, this, &FormGPS::FileSaveTram);
+    // the tram editors change tram.displayMode, keep the main tram button in step
+    connect(TramInterface::instance(), &TramInterface::displayModeChanged, this, &FormGPS::tramDisplayChanged);
+
+    coveragepath_form.bnd = &bnd;
+    coveragepath_form.track = &track;
+    connect(&coveragepath_form, &FormCoveragePath::saveRecPath, this, [this]() { FileSaveRecPath(); });
 
     BoundaryInterface::instance()->set_isOutOfBounds(false);
 
@@ -484,10 +492,6 @@ void FormGPS::recordedPathClear() {
 }
 */
 
-void FormGPS::onBtnTramlines_clicked(){
-    QDEBUG<<"tramline";
-}
-
 void FormGPS::resetDirection(){
     QDEBUG<<"reset Direction";
     // c#Array.Clear(stepFixPts, 0, stepFixPts.Length);
@@ -523,15 +527,9 @@ void FormGPS::turnOffBoundAlarm()
 
 void FormGPS::FixTramModeButton()
 {
-    //TODO QML
-    //unhide button if it should be seen
-    if (tram.tramList.count() > 0 || tram.tramBndOuterArr.count() > 0)
-    {
-        //btnTramDisplayMode.Visible = true;
-        tram.displayMode = 1;
-    }
-
-    //make sure tram has right icon.  DO this through javascript
+    tram.FixDisplayMode();
+    TramInterface::instance()->set_displayMode(tram.displayMode);
+    emit tramDisplayChanged();
 
 }
 void FormGPS::on_settings_reload() {

@@ -394,6 +394,8 @@ Window {
 
         tracks: TracksInterface.properties
 
+        trams: TramInterface.properties
+
         recordedPath: RecordedPath.properties
 
         layers: LayerService.layers
@@ -844,14 +846,16 @@ Window {
                 anchors.top: tracknum.bottom
                 anchors.margins: 30
                 anchors.left: parent.horizontalCenter
-                visible: SettingsManager.feature_isTramOn
+                visible: SettingsManager.feature_isTramOn && mainWindow.activeRightView === ""
+                state: VehicleInterface.leftTramState
             }
             TramIndicators{
                 id: tramRight
                 anchors.top: tracknum.bottom
                 anchors.margins: 30
                 anchors.right: parent.horizontalCenter
-                visible: SettingsManager.feature_isTramOn
+                visible: SettingsManager.feature_isTramOn && mainWindow.activeRightView === ""
+                state: VehicleInterface.rightTramState
             }
 
             //Components- this is where the windows that get displayed over the

@@ -13,6 +13,8 @@
 #include "layersproperties.h"
 #include "recordedpathproperties.h"
 #include "tracksproperties.h"
+#include "tramproperties.h"
+#include "flagproperties.h"
 
 #include "fieldsurfacenode.h"
 #include "gridnode.h"
@@ -20,6 +22,8 @@
 #include "vehiclenode.h"
 #include "toolsnode.h"
 #include "tracksnode.h"
+#include "tramnode.h"
+#include "flagnode.h"
 #include "recordedpathnode.h"
 #include "layersnode.h"
 #include "aoggeometry.h"
@@ -61,7 +65,9 @@ FieldViewNode::FieldViewNode()
     toolsNode = new ToolsNode();
     uiNode = new QSGNode();
     tracksNode = new TracksNode();
+    tramNode = new TramNode();
     recordedPathNode = new RecordedPathNode();
+    flagNode = new FlagNode();
 
     // Add children in render order (back to front)
     appendChildNode(fieldSurfaceNode);  // Field surface first (furthest back)
@@ -69,6 +75,7 @@ FieldViewNode::FieldViewNode()
     appendChildNode(layersNode);        // Coverage layers (triangles)
     appendChildNode(boundaryNode);
     appendChildNode(tracksNode);
+    appendChildNode(tramNode);
     appendChildNode(recordedPathNode);
     appendChildNode(guidanceNode);
     appendChildNode(toolsNode);
@@ -99,6 +106,7 @@ FieldViewItem::FieldViewItem(QQuickItem *parent)
     m_tools = new ToolsProperties(this);
     m_boundaries = new BoundariesProperties(this);
     m_tracks = new TracksProperties(this);
+    m_trams = new TramProperties(this);
     m_recordedPath = new RecordedPathProperties(this);
     // m_layers is null by default - set via QML: layers: LayerService.layers
 
@@ -113,9 +121,21 @@ FieldViewItem::FieldViewItem(QQuickItem *parent)
     // Track geometry depends on the view matrix (near-plane clipping and subdivision
     // produce view-dependent vertices), so rebuild whenever zoom, pitch, or rotation
     // changes.  requestUpdate() is already wired above; we just set the dirty flag.
+    // The camera pivot (x/y) moves with the vehicle, which moves the view matrix
+    // just as much - without this the near-plane clipping stays frozen at the
+    // position the node was last built at and lines disappear / never come back.
+    connect(m_camera, &CameraProperties::xChanged,     [this]() { m_tracksDirty = true; m_tramsDirty = true; });
+    connect(m_camera, &CameraProperties::yChanged,     [this]() { m_tracksDirty = true; m_tramsDirty = true; });
     connect(m_camera, &CameraProperties::zoomChanged,    [this]() { m_tracksDirty = true; });
     connect(m_camera, &CameraProperties::pitchChanged,   [this]() { m_tracksDirty = true; });
     connect(m_camera, &CameraProperties::rotationChanged,[this]() { m_tracksDirty = true; });
+    // Tram geometry also depends on the view matrix (near-plane clipping), so
+    // it follows the same camera signals as the tracks.
+    connect(m_camera, &CameraProperties::xChanged,     [this]() { m_tramsDirty = true; });
+    connect(m_camera, &CameraProperties::yChanged,     [this]() { m_tramsDirty = true; });
+    connect(m_camera, &CameraProperties::zoomChanged,    [this]() { m_tramsDirty = true; });
+    connect(m_camera, &CameraProperties::pitchChanged,   [this]() { m_tramsDirty = true; });
+    connect(m_camera, &CameraProperties::rotationChanged,[this]() { m_tramsDirty = true; });
     connect(m_camera, &CameraProperties::zoomChanged, [&]() {
         if (m_vehicle->svennArrow() && m_camera->zoom() > -1000 ||
             m_vehicle->firstHeadingSet() && m_camera->zoom() > -75) {
@@ -234,6 +254,8 @@ BoundariesProperties* FieldViewItem::boundaries() const { return m_boundaries; }
 
 TracksProperties *FieldViewItem::tracks() const { return m_tracks; }
 
+TramProperties *FieldViewItem::trams() const { return m_trams; }
+
 RecordedPathProperties* FieldViewItem::recordedPath() const { return m_recordedPath; }
 
 LayersProperties* FieldViewItem::layers() const { return m_layers; }
@@ -312,6 +334,31 @@ void FieldViewItem::setTracks(TracksProperties *tracks)
             requestUpdate();
         });
     }
+}
+
+void FieldViewItem::setTrams(TramProperties *trams)
+{
+    if (m_trams == trams)
+        return;
+
+    if (m_trams) {
+        disconnect(m_trams, nullptr, this, nullptr);
+
+        if (m_trams->parent() == this)
+            delete m_trams;
+    }
+
+    m_trams = trams;
+    if (m_trams) {
+        connect(m_trams, &TramProperties::tramPropertiesChanged, [this]() {
+            m_tramsDirty = true;
+            requestUpdate();
+        });
+    }
+
+    m_tramsDirty = true;
+    emit tramsChanged();
+    requestUpdate();
 }
 
 void FieldViewItem::setLayers(LayersProperties *layers)
@@ -622,6 +669,42 @@ QSGNode *FieldViewItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
                                  textSize,
                                  m_textureFactory,
                                  m_tracks);
+
+    if (m_tramsDirty) {
+        m_tramsDirty = false;
+        rootNode->tramNode->clearChildren();
+    }
+
+    if (m_trams->visible()) {
+        rootNode->tramNode->update(m_currentMv,
+                                   m_currentP,
+                                   m_currentNcd,
+                                   viewportSize,
+                                   m_renderData.lineWidth,
+                                   m_trams);
+    }
+
+    // Update flag markers
+    if (m_flagsDirty) {
+        m_flagsDirty = false;
+        rootNode->flagNode->clearChildren();
+    }
+
+    if (m_flags && m_flags->visible()) {
+        float flagPointScale = 75.0f / static_cast<float>(qMax(1.0, abs(m_camera->zoom())));
+        double flagBoxOffset = abs(m_camera->zoom()) * abs(m_camera->zoom()) * 0.01;
+        rootNode->flagNode->update(m_currentMv,
+                                   m_currentP,
+                                   m_currentNcd,
+                                   viewportSize,
+                                   m_textureFactory,
+                                   textSize,
+                                   flagPointScale,
+                                   static_cast<float>(flagBoxOffset),
+                                   static_cast<float>(m_renderData.vehicleX),
+                                   static_cast<float>(m_renderData.vehicleY),
+                                   m_flags);
+    }
 
     // Update recorded path trail and Dubins approach
     if (m_recordedPathDirty) {

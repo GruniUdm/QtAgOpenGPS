@@ -37,6 +37,8 @@
 #include "vehicleproperties.h"
 #include "sectionproperties.h"
 #include "layerservice.h"
+#include "traminterface.h"
+#include "flagsinterface.h"
 #include <QtConcurrent/QtConcurrentRun>
 
 
@@ -1482,6 +1484,13 @@ void FormGPS::CalculatePositionHeading()
 {
     CNMEA &pn = *Backend::instance()->pn();
     BACKEND_TRACK(track);
+
+    //Keep the scene-graph tram properties in sync with the live CTram model
+    TramInterface::instance()->updateTramProperties(tram);
+
+    //Keep the scene-graph flag properties in sync with the live flag model
+    FlagsInterface::instance()->updateFlagProperties();
+
     // #region pivot hitch trail
     //Probably move this into CVehicle
 

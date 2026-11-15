@@ -41,7 +41,8 @@
 #include "ctrack.h"
 #include "formheadland.h"
 #include "formheadache.h"
-#include "formtrackdrawer.h"
+#include "formtramline.h"
+#include "formcoveragepath.h"
 
 #include <QVector>
 #include <QDateTime>
@@ -287,7 +288,8 @@ public:
 
     FormHeadland headland_form;
     FormHeadache headache_form;
-    FormTrackDrawer trackdrawer_form;
+    FormTramLine tramline_form;
+    FormCoveragePath coveragepath_form;
 
     /* GUI synchronization lock */
     QReadWriteLock lock;
@@ -549,10 +551,23 @@ public:
     Q_INVOKABLE void pathNew(const QString& pathName);
 
     // AB Lines Methods - Phase 6.0.20
-    Q_INVOKABLE void swapABLineHeading(int index);
-    Q_INVOKABLE void deleteABLine(int index);
     Q_INVOKABLE void addABLine(const QString& name);
-    Q_INVOKABLE void changeABLineName(int index, const QString& newName);
+
+    Q_PROPERTY(bool tramDisplayOn READ tramDisplayOn NOTIFY tramDisplayChanged)
+    bool tramDisplayOn() const { return tram.displayMode != 0; }
+    // 0 off, 1 all, 2 lines, 3 outer
+    Q_PROPERTY(int tramDisplayMode READ tramDisplayMode NOTIFY tramDisplayChanged)
+    int tramDisplayMode() const { return tram.displayMode; }
+    Q_INVOKABLE void toggleTramDisplay();
+
+    // Manual tram override - forces a wheel "on tram" regardless of the
+    // detected line, mirroring the original's tap zones
+    //(GUI.Designer.cs:1368-1383).  The flags feed tram.controlByte, so the
+    //override reaches the module over PGN 239 as well as the QML lamps.
+    Q_PROPERTY(bool tramLeftManualOn READ tramLeftManualOn NOTIFY tramManualChanged)
+    bool tramLeftManualOn() const { return tram.isLeftManualOn(); }
+    Q_PROPERTY(bool tramRightManualOn READ tramRightManualOn NOTIFY tramManualChanged)
+    bool tramRightManualOn() const { return tram.isRightManualOn(); }
 
     // ===== Q_INVOKABLE ALIASES FOR QML CONSISTENCY =====
     Q_INVOKABLE void settings_save() { settingsSave(); }
@@ -576,8 +591,6 @@ public:
     int lenth = 4;
 
     void MakeFlagMark(QOpenGLFunctions *gl);
-    void DrawFlags(QOpenGLFunctions *gl, QMatrix4x4 mvp);
-    void DrawTramMarkers();
     void CalcFrustum(const QMatrix4x4 &mvp);
     void calculateMinMax();
 
@@ -694,7 +707,6 @@ public slots:
     //right column
     void contourPriority(bool isRight);
     //bottom row
-    void onBtnTramlines_clicked();
 
     void snapSideways(double distance);
     void snapToPivot();
@@ -747,6 +759,15 @@ public slots:
 signals:
     void do_processSectionLookahead();
     void do_processOverlapCount();
+
+    // Emitted when the tram-line display is toggled (bottom bar button)
+    void tramDisplayChanged();
+
+    // Emitted when either manual tram override is toggled or cleared
+    void tramManualChanged();
+
+    // Emitted after a map click pick: >0 selects the flag, 0 deselects.
+    void flagPicked(int flagNumber, double latitude, double longitude);
 
 private:
     // OLD translator removed - now using m_translator

@@ -120,27 +120,6 @@ public:
     CTool();
     //this class needs modelview and projection as separate matrices because some
     //additiona transformations need to be done.
-    void DrawToolGL(QOpenGLFunctions *gl,
-                  QMatrix4x4 modelview,
-                  QMatrix4x4 projection,
-                  bool isJobStarted, bool isHydLiftOn,
-                  double camSetDistance, CTram &tram);
-
-    void DrawPatchesGL(QOpenGLFunctions *gl,
-                     QMatrix4x4 mvp,
-                     int patchCounter,
-                     double camSetDistance,
-                     QElapsedTimer &swFrame
-                     );
-
-    void DrawPatchesTrianglesGL(QOpenGLFunctions *gl,
-                                QMatrix4x4 mvp,
-                                int patchCounter,
-                                QElapsedTimer &swFrame
-                                );
-
-    void DrawPatchesBack(QOpenGLFunctions *gl,
-                               QMatrix4x4 mvp);
 
     void DrawPatchesBackQP(const CTram &tram, const CBoundary &bnd, Vec3 pivotAxlePos, bool isHeadlandOn, bool onTrack);
 

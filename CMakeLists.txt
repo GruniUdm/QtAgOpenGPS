@@ -174,6 +174,7 @@ qt_add_executable(QtAgOpenGPS
     formgps_ui_vehicle.cpp
     formheadache.h formheadache.cpp
     formheadland.h formheadland.cpp
+    formtramline.h formtramline.cpp
     glutils.h glutils.cpp
     qmlutil.h
     setter.h
@@ -408,6 +409,7 @@ qt_add_qml_module(QtAgOpenGPS
     SOURCES backend/fieldinfo.h backend/fieldinfo.cpp
     SOURCES backend/headlandinterface.h backend/headlandinterface.cpp
     SOURCES backend/headacheinterface.h backend/headacheinterface.cpp
+    SOURCES backend/traminterface.h backend/traminterface.cpp
     SOURCES backend/flagsinterface.h backend/flagsinterface.cpp
     SOURCES backend/recordedpath.h backend/recordedpath.cpp
     SOURCES backend/recordedpathinterface.h backend/recordedpathinterface.cpp
@@ -469,6 +471,7 @@ qt_add_qml_module(QtAgOpenGPS
     SOURCES scenegraph/boundaryproperties.h scenegraph/boundaryproperties.cpp
     SOURCES scenegraph/boundariesproperties.h scenegraph/boundariesproperties.cpp
     SOURCES scenegraph/tracksproperties.h scenegraph/tracksproperties.cpp
+    SOURCES scenegraph/tramproperties.h scenegraph/tramproperties.cpp
     SOURCES scenegraph/lineproperties.h scenegraph/lineproperties.cpp
     SOURCES scenegraph/layersproperties.h scenegraph/layersproperties.cpp
     SOURCES scenegraph/recordedpathproperties.h scenegraph/recordedpathproperties.cpp
@@ -483,6 +486,7 @@ qt_add_qml_module(QtAgOpenGPS
     SOURCES scenegraph/dotsnode.h scenegraph/dotsnode.cpp
     SOURCES scenegraph/toolsnode.h scenegraph/toolsnode.cpp
     SOURCES scenegraph/tracksnode.h scenegraph/tracksnode.cpp
+    SOURCES scenegraph/tramnode.h scenegraph/tramnode.cpp
     SOURCES scenegraph/recordedpathnode.h scenegraph/recordedpathnode.cpp
     SOURCES scenegraph/layersnode.h scenegraph/layersnode.cpp
 )

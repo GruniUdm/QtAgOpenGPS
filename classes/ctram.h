@@ -61,8 +61,9 @@ public:
     explicit CTram(QObject *parent = 0);
     void loadSettings();
     void IsTramOuterOrInner();
-    void DrawTram(QOpenGLFunctions *gl, const QMatrix4x4 &mvp, double camSetDistance);
     void BuildTramBnd(const CBoundary &bnd);
+    // FormGPS.FixTramModeButton(): pick All / Lines / Outer from what exists
+    void FixDisplayMode();
     void CreateBndInnerTramTrack(const CBoundary &bnd);
     void CreateBndOuterTramTrack(const CBoundary &bnd);
 

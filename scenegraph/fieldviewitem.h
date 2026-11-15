@@ -30,9 +30,11 @@ class BoundariesNode;
 class VehicleNode;
 class ToolsNode;
 class TracksNode;
+class TramNode;
 class LayersNode;
 class RecordedPathNode;
 class ContourNode;
+class FlagNode;
 
 class CameraProperties;
 class GridProperties;
@@ -41,6 +43,7 @@ class VehicleProperties;
 class ToolsProperties;
 class BoundariesProperties;
 class TracksProperties;
+class TramProperties;
 class RecordedPathProperties;
 class LayersProperties;
 class ContourProperties;
@@ -53,6 +56,7 @@ Q_MOC_INCLUDE("vehicleproperties.h")
 Q_MOC_INCLUDE("toolsproperties.h")
 Q_MOC_INCLUDE("boundariesproperties.h")
 Q_MOC_INCLUDE("tracksproperties.h")
+Q_MOC_INCLUDE("tramproperties.h")
 Q_MOC_INCLUDE("layersproperties.h")
 Q_MOC_INCLUDE("recordedpathproperties.h")
 
@@ -70,6 +74,7 @@ public:
     FieldSurfaceNode *fieldSurfaceNode = nullptr;
     GridNode *gridNode = nullptr;
     TracksNode *tracksNode =nullptr;
+    TramNode *tramNode = nullptr;
     RecordedPathNode *recordedPathNode = nullptr;
     BoundariesNode *boundaryNode = nullptr;
     LayersNode *layersNode = nullptr;     // Coverage layers (triangles)
@@ -96,6 +101,7 @@ class FieldViewItem : public QQuickItem
     Q_PROPERTY(ToolsProperties* tools READ tools WRITE setTools NOTIFY toolsChanged)
     Q_PROPERTY(BoundariesProperties* boundaries READ boundaries WRITE setBoundaries NOTIFY boundariesChanged)
     Q_PROPERTY(TracksProperties* tracks READ tracks WRITE setTracks NOTIFY tracksChanged)
+    Q_PROPERTY(TramProperties* trams READ trams WRITE setTrams NOTIFY tramsChanged)
     Q_PROPERTY(LayersProperties* layers READ layers WRITE setLayers NOTIFY layersChanged)
     Q_PROPERTY(RecordedPathProperties* recordedPath READ recordedPath WRITE setRecordedPath NOTIFY recordedPathChanged)
 
@@ -123,6 +129,8 @@ public:
     void setBoundaries(BoundariesProperties *boundaries);
     TracksProperties* tracks() const;
     void setTracks(TracksProperties *tracks);
+    TramProperties* trams() const;
+    void setTrams(TramProperties *trams);
     LayersProperties* layers() const;
     void setLayers(LayersProperties *layers);
     RecordedPathProperties* recordedPath() const;
@@ -165,8 +173,12 @@ signals:
     void toolsChanged();
     void boundariesChanged();
     void tracksChanged();
+    void tramsChanged();
     void layersChanged();
     void recordedPathChanged();
+
+    // Vehicle screen position signal
+    void vehicleScreenPosChanged();
 
     // Visibility signals
     void showCoverageChanged();
@@ -202,8 +214,10 @@ private:
     bool m_guidanceDirty = true;
     bool m_gridDirty = true;
     bool m_tracksDirty = true;
+    bool m_tramsDirty = true;
     bool m_recordedPathDirty = true;
     bool m_layersDirty = true;
+    bool m_flagsDirty = true;
 
     // ===== Current MVP Matrix (set each frame for materials) =====
     QMatrix4x4 m_currentMv;
@@ -245,8 +259,10 @@ private:
     ToolsProperties *m_tools = nullptr;
     BoundariesProperties *m_boundaries = nullptr;
     TracksProperties *m_tracks = nullptr;
+    TramProperties *m_trams = nullptr;
     RecordedPathProperties *m_recordedPath = nullptr;
     LayersProperties *m_layers = nullptr;
+    FlagProperties *m_flags = nullptr;
 
     // ===== Qt 6.8 Q_OBJECT_BINDABLE_PROPERTY Members =====
     Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(FieldViewItem, bool, m_showCoverage, true, &FieldViewItem::showCoverageChanged)

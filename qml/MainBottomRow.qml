@@ -151,12 +151,22 @@ Item {
 
         Comp.MainWindowBtns {
             id: btnTramLines
-            icon.source: prefix + "/images/TramLines.png"
+            icon.source: {
+                switch (aog.tramDisplayMode) {
+                case 1: return prefix + "/images/TramAll.png"
+                case 2: return prefix + "/images/TramLines.png"
+                case 3: return prefix + "/images/TramOuter.png"
+                default: return prefix + "/images/TramOff.png"
+                }
+            }
             buttonText: qsTr("Tram Lines")
             Layout.alignment: Qt.AlignCenter
             implicitWidth: theme.buttonSize
             implicitHeight: theme.buttonSize
             visible: SettingsManager.feature_isTramOn
+            // the icon shows the mode, so no checked state
+            // Cycle Off / All / Lines / Outer on the map view
+            onClicked: aog.toggleTramDisplay()
         }
 
         Comp.MainWindowBtns {

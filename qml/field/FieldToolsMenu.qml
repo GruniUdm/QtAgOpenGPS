@@ -20,8 +20,12 @@ Drawer {
 
     // Qt 6.8 QProperty + BINDABLE: Simple properties to allow setProperty() updates from C++
     property bool featureIsBoundaryOn: true
-    property bool featureIsHeadlandOn: true
-    property bool featureIsTramOn: true
+    // Must mirror the real settings flags: the 3D field view (TramInterface /
+    // FieldViewItem.trams) gates tram rendering on SettingsManager.feature_isTramOn,
+    // so a hardcoded "true" here lets trams be built in the designer while the
+    // scene graph refuses to draw them.
+    property bool featureIsHeadlandOn: SettingsManager.feature_isHeadlandOn
+    property bool featureIsTramOn: SettingsManager.feature_isTramOn
 
     contentItem: Rectangle {
         id: fieldToolsMenuRect
@@ -84,7 +88,33 @@ Drawer {
                 //width: 300
                 // Threading Phase 1: Tram lines feature visibility
                 visible: featureIsTramOn
-                onClicked: tramLinesEditor.visible = true
+                onClicked: {
+                    fieldToolsMenu.visible = false
+                    tramLinesEditor.visible = true
+                }
+            }
+            IconButtonTextBeside{
+                text: qsTr("Tram Designer")
+                icon.source: prefix + "/images/TramAll.png"
+                //width: 300
+                visible: featureIsTramOn
+                onClicked: {
+                    fieldToolsMenu.visible = false
+                    tramLineDesigner.show()
+                }
+            }
+            IconButtonTextBeside{
+                text: qsTr("Coverage Path")
+                icon.source: prefix + "/images/RecPath.png"
+                visible: SettingsManager.feature_isRecPathOn === true
+                onClicked: {
+                    fieldToolsMenu.visible = false
+                    if (BoundaryInterface.count > 0) {
+                        coveragePathDesigner.show()
+                    }else{
+                        timedMessage.addMessage(2000, qsTr("No Boundaries"), qsTr("Create A Boundary First"))
+                    }
+                }
             }
             IconButtonTextBeside{
                 text: qsTr("Recorded Path")

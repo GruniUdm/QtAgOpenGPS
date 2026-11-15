@@ -1582,84 +1582,90 @@ bool FormGPS::FileOpenField(QString fieldDir, int flags)
     //btnTramDisplayMode.Visible = false;
 
     QFile tramFile(filename);
-    if (!tramFile.open(QIODevice::ReadOnly))
+    if (tramFile.open(QIODevice::ReadOnly))
     {
-        TimedMessageBox(1500, tr("Field Error"), (tr("Couldn't open tram file ") + filename + tr(" for reading!")));
-    } else {
         reader.setDevice(&tramFile);
-            //read header
-        line = reader.readLine();//$Tram
+
+        QTextStream::Status status = reader.status();
+        Q_UNUSED(status);
+
+        //read optional '$' header - old files may omit it
+        line = reader.readLine();
+        if (line.startsWith(QStringLiteral("$")))
+            line = reader.readLine();
+
+        auto parsePoint = [](const QString &l) -> Vec2 {
+            int comma = l.indexOf(',');
+            return Vec2(QStringView(l).left(comma).toDouble(),
+                        QStringView(l).mid(comma + 1).toDouble());
+        };
 
         //outer track of boundary tram
-        line = reader.readLine();
-        if (!line.isNull())
+        int numPoints = line.trimmed().toInt();
+
+        if (numPoints > 0)
         {
-            int numPoints = line.toInt();
-
-            if (numPoints > 0)
+            tram.tramBndOuterArr.reserve(numPoints);  // Phase 1.1: Pre-allocate memory
+            for (int i = 0; i < numPoints && !reader.atEnd(); i++)
             {
-                tram.tramBndOuterArr.reserve(numPoints);  // Phase 1.1: Pre-allocate memory
-                //load the line
-                for (int i = 0; i < numPoints; i++)
-                {
-                    line = reader.readLine();
-                    // Phase 1.2: Parse without QStringList allocation
-                    int comma = line.indexOf(',');
-                    Vec2 vecPt(
-                        QStringView(line).left(comma).toDouble(),
-                        QStringView(line).mid(comma + 1).toDouble());
-
-                    tram.tramBndOuterArr.append(vecPt);
-                }
-                tram.displayMode = 1;
+                line = reader.readLine();
+                tram.tramBndOuterArr.append(parsePoint(line));
             }
+            tram.displayMode = 1;
+        }
 
-            //inner track of boundary tram
-            line = reader.readLine();
+        //inner track: modern files have a count line, legacy files write points directly
+        line = reader.readLine();
+        if (line.contains(','))
+        {
+            //legacy format - read points until a bare integer (line count) shows up
+            while (!line.isNull())
+            {
+                if (line.contains(','))
+                {
+                    Vec2 vecPt = parsePoint(line);
+                    //heal files written by a save that glued the inner count onto the first point
+                    if (qAbs(vecPt.easting) < 1000000000.0)
+                        tram.tramBndInnerArr.append(vecPt);
+                }
+                else
+                    break;
+                line = reader.readLine();
+            }
+        }
+        else
+        {
             numPoints = line.toInt();
-
             if (numPoints > 0)
             {
                 tram.tramBndInnerArr.reserve(numPoints);  // Phase 1.1: Pre-allocate memory
-                //load the line
-                for (int i = 0; i < numPoints; i++)
+                for (int i = 0; i < numPoints && !reader.atEnd(); i++)
                 {
                     line = reader.readLine();
-                    // Phase 1.2: Parse without QStringList allocation
-                    int comma = line.indexOf(',');
-                    Vec2 vecPt(
-                        QStringView(line).left(comma).toDouble(),
-                        QStringView(line).mid(comma + 1).toDouble());
-
-                    tram.tramBndInnerArr.append(vecPt);
+                    tram.tramBndInnerArr.append(parsePoint(line));
                 }
             }
+            line = reader.readLine();
+        }
 
-            if (!reader.atEnd())
+        //tram lines
+        if (!line.isNull())
+        {
+            int numLines = line.toInt();
+            for (int k = 0; k < numLines; k++)
             {
+                if (reader.atEnd()) break;
                 line = reader.readLine();
-                int numLines = line.toInt();
+                numPoints = line.toInt();
 
-                for (int k = 0; k < numLines; k++)
+                tram.tramArr = QSharedPointer<QVector<Vec2>>(new QVector<Vec2>);
+                tram.tramArr->reserve(numPoints);  // Phase 1.1: Pre-allocate memory
+                tram.tramList.append(tram.tramArr);
+
+                for (int i = 0; i < numPoints && !reader.atEnd(); i++)
                 {
                     line = reader.readLine();
-                    numPoints = line.toInt();
-
-                    tram.tramArr = QSharedPointer<QVector<Vec2>>(new QVector<Vec2>);
-                    tram.tramArr->reserve(numPoints);  // Phase 1.1: Pre-allocate memory
-                    tram.tramList.append(tram.tramArr);
-
-                    for (int i = 0; i < numPoints; i++)
-                    {
-                        line = reader.readLine();
-                        // Phase 1.2: Parse without QStringList allocation
-                        int comma = line.indexOf(',');
-                        Vec2 vecPt(
-                            QStringView(line).left(comma).toDouble(),
-                            QStringView(line).mid(comma + 1).toDouble());
-
-                        tram.tramArr->append(vecPt);
-                    }
+                    tram.tramArr->append(parsePoint(line));
                 }
             }
         }
@@ -2196,7 +2202,7 @@ void FormGPS::FileSaveTram()
         }
 
         //inner track of outer boundary tram
-        writer << tram.tramBndInnerArr.count();
+        writer << tram.tramBndInnerArr.count() << Qt::endl;
 
         for (int i = 0; i < tram.tramBndInnerArr.count(); i++)
         {
