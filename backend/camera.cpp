@@ -26,6 +26,8 @@ Camera::Camera(QObject *parent)
     connect(Backend::instance(), &Backend::view3D, this, &Camera::view3D);
     connect(Backend::instance(), &Backend::normal2D, this, &Camera::normal2D);
     connect(Backend::instance(), &Backend::normal3D, this, &Camera::normal3D);
+
+    loadSettings();
 }
 
 Camera *Camera::instance()
@@ -64,6 +66,12 @@ Camera *Camera::create(QQmlEngine *qmlEngine, QJSEngine *jsEngine)
 
 void Camera::loadSettings()
 {
+    // Start at the saved zoom (AOG: camSetDistance = zoomValue * zoomValue * -1).
+    // Otherwise the view starts at -75 while the zoom buttons step from the
+    // saved value, and the first click jumps far out.
+    double zoomValue = Camera::zoomValue();
+    set_camSetDistance(zoomValue * zoomValue * -1);
+    SetZoom();
 }
 
 void Camera::SetWorldCam(QMatrix4x4 &modelview,

@@ -22,20 +22,32 @@ MoveablePopup {
     modal: false
     x: 400 * theme.scaleWidth
 
+
     TopLine{
         id: cameraTopLine
         titleText: qsTr("IP Camera")
         onBtnCloseClicked: { camera.close(); mediaPlayer.stop() }
     }
 
-    MediaPlayer {
+    RtspVideoPlayer {
         id: mediaPlayer
-        videoOutput: videoOutput
-        onErrorOccurred: console.log("MediaPlayer error:", mediaPlayer.errorString)
+        onErrorStringChanged: {
+            if (mediaPlayer.errorString)
+                console.log("RtspVideoPlayer error:", mediaPlayer.errorString)
+        }
     }
 
     VideoOutput {
         id: videoOutput
+        anchors.top: cameraTopLine.bottom
+        anchors.bottom: parent.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        Component.onCompleted: mediaPlayer.videoSink = videoOutput.videoSink
+    }
+
+    CameraLatencyOverlay {
+        id: latencyOverlay
         anchors.top: cameraTopLine.bottom
         anchors.bottom: parent.bottom
         anchors.left: parent.left
@@ -61,9 +73,14 @@ MoveablePopup {
                 onTriggered: loadCam1()
             }
             MenuItem {
-                text: mediaPlayer.playbackState === MediaPlayer.Playing ? qsTr("Stop") : qsTr("Play")
+                text: qsTr("Latency test")
+                checkable: true
+                onTriggered: latencyOverlay.active = checked
+            }
+            MenuItem {
+                text: mediaPlayer.playing ? qsTr("Stop") : qsTr("Play")
                 onTriggered: {
-                    if (mediaPlayer.playbackState === MediaPlayer.Playing) mediaPlayer.stop()
+                    if (mediaPlayer.playing) mediaPlayer.stop()
                     else mediaPlayer.play()
                 }
             }
@@ -78,7 +95,7 @@ MoveablePopup {
         id: urlInputDialog
         anchors.centerIn: parent
         ColumnLayout {
-            TextField {
+            KeyboardTextField{
                 id: urlInput
                 placeholderText: qsTr("RTSP URL")
                 text: SettingsManager.cam_camLink
@@ -103,6 +120,8 @@ MoveablePopup {
 
     function loadUrl(url) {
         mediaPlayer.stop()
+        if (!mediaPlayer.videoSink)
+            mediaPlayer.videoSink = videoOutput.videoSink
         mediaPlayer.source = url
         mediaPlayer.play()
     }

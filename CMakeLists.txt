@@ -423,6 +423,7 @@ qt_add_qml_module(QtAgOpenGPS
     SOURCES backend/yield.h backend/yield.cpp
     SOURCES backend/steerconfig.h backend/steerconfig.cpp
     SOURCES backend/camera.h backend/camera.cpp
+    SOURCES backend/rtspvideoplayer.h backend/rtspvideoplayer.cpp
     SOURCES backend/worldgrid.h backend/worldgrid.cpp
     SOURCES backend/sectionproperties.h backend/sectionproperties.cpp
     SOURCES backend/layerservice.h backend/layerservice.cpp
@@ -555,10 +556,67 @@ target_include_directories(QtAgOpenGPS PRIVATE
     scenegraph
 )
 
+# Low-latency RTSP player (FFmpeg)
+set(AOG_FFMPEG_LIBRARY_DIR "" CACHE PATH "Directory containing FFmpeg libraries")
+set(_aog_ffmpeg_vendored "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/ffmpeg/include")
+
+if(NOT DEFINED AOG_FFMPEG_INCLUDE_DIR OR AOG_FFMPEG_INCLUDE_DIR STREQUAL "")
+    if(CMAKE_CROSSCOMPILING AND NOT ANDROID)
+        find_path(_AOG_FFMPEG_INCLUDE_DIR libavformat/avformat.h
+            HINTS "${CMAKE_SYSROOT}/usr/include/${CMAKE_LIBRARY_ARCHITECTURE}"
+                  "${CMAKE_SYSROOT}/usr/include")
+    elseif(EXISTS "${_aog_ffmpeg_vendored}/libavformat/avformat.h")
+        set(_AOG_FFMPEG_INCLUDE_DIR "${_aog_ffmpeg_vendored}")
+    else()
+        find_path(_AOG_FFMPEG_INCLUDE_DIR libavformat/avformat.h)
+    endif()
+    if(_AOG_FFMPEG_INCLUDE_DIR)
+        set(AOG_FFMPEG_INCLUDE_DIR "${_AOG_FFMPEG_INCLUDE_DIR}" CACHE PATH "FFmpeg include directory" FORCE)
+    endif()
+endif()
+
+if(CMAKE_CROSSCOMPILING AND NOT ANDROID)
+    find_library(AOG_AVFORMAT_LIBRARY NAMES avformat
+        HINTS "${CMAKE_SYSROOT}/usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}")
+    find_library(AOG_AVCODEC_LIBRARY NAMES avcodec
+        HINTS "${CMAKE_SYSROOT}/usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}")
+    find_library(AOG_AVUTIL_LIBRARY NAMES avutil
+        HINTS "${CMAKE_SYSROOT}/usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}")
+    find_library(AOG_SWSCALE_LIBRARY NAMES swscale
+        HINTS "${CMAKE_SYSROOT}/usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}")
+    find_library(AOG_SWRESAMPLE_LIBRARY NAMES swresample
+        HINTS "${CMAKE_SYSROOT}/usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}")
+else()
+    get_filename_component(_aog_qt_prefix "${Qt6_DIR}/../../.." ABSOLUTE)
+    find_library(AOG_AVFORMAT_LIBRARY NAMES avformat
+        HINTS "${AOG_FFMPEG_LIBRARY_DIR}" "${_aog_qt_prefix}/lib" NO_DEFAULT_PATH)
+    find_library(AOG_AVCODEC_LIBRARY NAMES avcodec
+        HINTS "${AOG_FFMPEG_LIBRARY_DIR}" "${_aog_qt_prefix}/lib" NO_DEFAULT_PATH)
+    find_library(AOG_AVUTIL_LIBRARY NAMES avutil
+        HINTS "${AOG_FFMPEG_LIBRARY_DIR}" "${_aog_qt_prefix}/lib" NO_DEFAULT_PATH)
+    find_library(AOG_SWSCALE_LIBRARY NAMES swscale
+        HINTS "${AOG_FFMPEG_LIBRARY_DIR}" "${_aog_qt_prefix}/lib" NO_DEFAULT_PATH)
+    find_library(AOG_SWRESAMPLE_LIBRARY NAMES swresample
+        HINTS "${AOG_FFMPEG_LIBRARY_DIR}" "${_aog_qt_prefix}/lib" NO_DEFAULT_PATH)
+endif()
+
+if(NOT AOG_FFMPEG_INCLUDE_DIR OR NOT AOG_AVFORMAT_LIBRARY OR NOT AOG_AVCODEC_LIBRARY
+   OR NOT AOG_AVUTIL_LIBRARY OR NOT AOG_SWSCALE_LIBRARY OR NOT AOG_SWRESAMPLE_LIBRARY)
+    message(FATAL_ERROR "FFmpeg headers/libraries not found for the RTSP player. "
+                        "Set AOG_FFMPEG_INCLUDE_DIR and AOG_FFMPEG_LIBRARY_DIR.")
+endif()
+
+target_include_directories(QtAgOpenGPS PRIVATE "${AOG_FFMPEG_INCLUDE_DIR}")
+
 # QtAgIO QML module disabled - migrated to qml/agio/ in Phase 4.2
 # add_subdirectory(QtAgIO)
 # Libraries to link
 target_link_libraries(QtAgOpenGPS PRIVATE
+    ${AOG_AVFORMAT_LIBRARY}
+    ${AOG_AVCODEC_LIBRARY}
+    ${AOG_AVUTIL_LIBRARY}
+    ${AOG_SWSCALE_LIBRARY}
+    ${AOG_SWRESAMPLE_LIBRARY}
     # QtAgIO  # QML module disabled - sources integrated in Phase 4.2
     Qt6::Core
     Qt6::Widgets

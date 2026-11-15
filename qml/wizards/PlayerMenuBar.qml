@@ -7,6 +7,7 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import AOG
 import QtMultimedia
+import "../components" as Comp
 
 Item {
     id: root
@@ -48,12 +49,15 @@ Item {
                 text: qsTr("URL:");
             }
 
-            TextInput {
+            Comp.KeyboardTextInput{
                 id: urlText
                 focus: true
                 Layout.minimumWidth: 400
                 wrapMode: TextInput.WrapAnywhere
                 Keys.onReturnPressed: { loadUrl(text); urlText.text = ""; urlPopup.close() }
+                // The custom keyboard's Enter bypasses Keys.onReturnPressed,
+                // so it runs the same code through the base component.
+                kbOnEnter: function() { loadUrl(text); urlText.text = ""; urlPopup.close() }
             }
 
             Button {
