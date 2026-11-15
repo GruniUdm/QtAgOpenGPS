@@ -216,6 +216,8 @@ Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, int, m_seed_blockRow2, 16,
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, int, m_seed_blockRow3, 16, &SettingsManager::seed_blockRow3Changed)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, int, m_seed_blockRow4, 0, &SettingsManager::seed_blockRow4Changed)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, int, m_seed_numRows, 32, &SettingsManager::seed_numRowsChanged)
+Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, int, m_seed_blockCvWarning, 15, &SettingsManager::seed_blockCvWarningChanged)
+Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, int, m_seed_blockEventDelay, 2, &SettingsManager::seed_blockEventDelayChanged)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, bool, m_sound_autoSteerSound, true, &SettingsManager::sound_autoSteerSoundChanged)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, bool, m_sound_isHydLiftOn, true, &SettingsManager::sound_isHydLiftOnChanged)
 Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(SettingsManager, bool, m_sound_isSectionOn, true, &SettingsManager::sound_isSectionOnChanged)

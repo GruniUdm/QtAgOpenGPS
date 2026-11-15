@@ -413,7 +413,7 @@ qt_add_qml_module(QtAgOpenGPS
     SOURCES backend/sectionstate.h
     SOURCES backend/fixframe.h
     SOURCES backend/modulecomm.h backend/modulecomm.cpp
-    SOURCES backend/blockage.h backend/blockage.cpp
+    SOURCES backend/blockage.h backend/blockage.cpp backend/blockageworker.h backend/blockageworker.cpp
     SOURCES backend/ratecontrol.h backend/ratecontrol.cpp
     SOURCES backend/steerconfig.h backend/steerconfig.cpp
     SOURCES backend/camera.h backend/camera.cpp

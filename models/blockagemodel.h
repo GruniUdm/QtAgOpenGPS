@@ -13,13 +13,23 @@ class BlockageModel : public QAbstractListModel
 public:
     enum Roles {
         IndexRole = Qt::UserRole + 1,
-        CountRole
+        CountRole,
+        DeviationRole,      // отклонение от среднего, %
+        StateRole,          // 0 норма, 1 мало (< seed_blockCountMin), 2 много (>= seed_blockCountMax)
+        SessionAvgRole,     // среднее за сессию
+        BlockedSecondsRole, // суммарное время в состоянии "мало" за сессию, с
+        BlockEventsRole     // число событий блокировки за сессию
     };
     Q_ENUM(Roles)
 
     struct Row {
-        int index;
-        int count;
+        int index = 0;
+        int count = 0;
+        double deviation = 0;
+        int state = 0;
+        double sessionAvg = 0;
+        double blockedSeconds = 0;
+        int blockEvents = 0;
     };
 
     explicit BlockageModel(QObject *parent = nullptr);
@@ -31,12 +41,11 @@ public:
 
     // Data management
     void setRows(const QVector<Row> &new_rows);
-    void addRow(const Row &row);
+    void updateRows(const QVector<Row> &new_rows);
     void removeRowAt(int at_index);
     void clear();
 
     void setCount(int at_index, int count);
-    void zeroCounts();
 
     // Utility
     int count() const { return rows.count(); }

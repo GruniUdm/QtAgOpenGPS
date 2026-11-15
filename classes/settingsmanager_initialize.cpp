@@ -220,6 +220,8 @@ void SettingsManager::initializeFromSettings()
     m_seed_blockRow3.setValue(m_qsettings->value("seed/blockRow3", 16).toInt());
     m_seed_blockRow4.setValue(m_qsettings->value("seed/blockRow4", 0).toInt());
     m_seed_numRows.setValue(m_qsettings->value("seed/numRows", 32).toInt());
+    m_seed_blockCvWarning.setValue(m_qsettings->value("seed/blockCvWarning", 15).toInt());
+    m_seed_blockEventDelay.setValue(m_qsettings->value("seed/blockEventDelay", 2).toInt());
     m_sound_autoSteerSound.setValue(m_qsettings->value("sound/autoSteerSound", true).toBool());
     m_sound_isHydLiftOn.setValue(m_qsettings->value("sound/isHydLiftOn", true).toBool());
     m_sound_isSectionOn.setValue(m_qsettings->value("sound/isSectionOn", true).toBool());

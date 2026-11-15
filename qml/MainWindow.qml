@@ -871,7 +871,10 @@ Window {
                 z: 2
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
-                visible: AgIOService.blockageConnected && SettingsManager.seed_blockageIsOn
+                // переключается коротким нажатием btnBlockageInfo
+                property bool userVisible: false
+                visible: userVisible && (AgIOService.blockageConnected || Blockage.testMode) && SettingsManager.seed_blockageIsOn
+                         && mainWindow.activeRightView === ""
                 MouseArea {
                     id: blockageViewSwitch
                     anchors.fill: parent
@@ -947,7 +950,8 @@ Window {
             }
             Comp.BlockageRows {
                 id: blockageRows
-                visible:  AgIOService.blockageConnected && SettingsManager.seed_blockageIsOn
+                visible:  (AgIOService.blockageConnected || Blockage.testMode) && SettingsManager.seed_blockageIsOn
+                          && mainWindow.activeRightView !== "blockage"
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 8

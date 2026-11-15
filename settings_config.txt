@@ -212,6 +212,8 @@ seed_blockRow2|seed/blockRow2|16|int|
 seed_blockRow3|seed/blockRow3|16|int|
 seed_blockRow4|seed/blockRow4|0|int|
 seed_numRows|seed/numRows|32|int|
+seed_blockCvWarning|seed/blockCvWarning|15|int|
+seed_blockEventDelay|seed/blockEventDelay|2|int|
 sound_autoSteerSound|sound/autoSteerSound|true|bool|
 sound_isHydLiftOn|sound/isHydLiftOn|true|bool|
 sound_isSectionOn|sound/isSectionOn|true|bool|

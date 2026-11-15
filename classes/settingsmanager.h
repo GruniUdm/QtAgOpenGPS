@@ -289,6 +289,8 @@ signals:
     void seed_blockRow3Changed();
     void seed_blockRow4Changed();
     void seed_numRowsChanged();
+    void seed_blockCvWarningChanged();
+    void seed_blockEventDelayChanged();
     void sound_autoSteerSoundChanged();
     void sound_isHydLiftOnChanged();
     void sound_isSectionOnChanged();

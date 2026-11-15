@@ -149,7 +149,7 @@ import "components" as Comp
                 onClicked: {
                     fieldData.visible = !fieldData.visible
                     gpsData.visible = false
-                    blockageData.visible = false
+                    mainWindow.closeRightView()
                 }
             }
             Comp.IconButtonColor{
@@ -161,7 +161,7 @@ import "components" as Comp
                 onClicked: {
                     gpsData.visible = !gpsData.visible
                     fieldData.visible = false
-                    blockageData.visible = false
+                    mainWindow.closeRightView()
                 }
                 Connections{
                     target: Backend
@@ -182,6 +182,17 @@ import "components" as Comp
                 height:parent.height
                 // Threading Phase 1: Blockage monitoring visibility
                 visible: AgIOService.blockageConnected && SettingsManager.seed_blockageIsOn
+                checked: mainWindow.activeRightView === "blockage"
+                // защита от двойного срабатывания: после долгого нажатия onClicked не должен срабатывать
+                property bool _longPressHandled: false
+
+                onPressed: _longPressHandled = false
+
+                onPressAndHold: {
+                    _longPressHandled = true
+                    mainWindow.toggleRightView("blockage")
+                }
+
                 onClicked: {
                     blockageData.visible = !blockageData.visible
                     gpsData.visible = false

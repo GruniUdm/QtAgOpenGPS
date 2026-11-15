@@ -226,6 +226,8 @@ QtObject {
 	property int seed_blockRow3: 16
 	property int seed_blockRow4: 0
 	property int seed_numRows: 32
+	property int seed_blockCvWarning: 15
+	property int seed_blockEventDelay: 2
 	property bool sound_autoSteerSound: true
 	property bool sound_isHydLiftOn: true
 	property bool sound_isSectionOn: true

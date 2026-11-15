@@ -61,6 +61,7 @@ SETTINGS_PROPERTY_STRING_IMPL(rate_productName3, rate, "rate/productName3", "3",
 SETTINGS_PROPERTY_STRING_IMPL(serverImport_serverUrl, serverImport, "serverImport/serverUrl", "", setServerImport_serverUrl)
 SETTINGS_PROPERTY_STRING_IMPL(serverImport_password, serverImport, "serverImport/password", "", setServerImport_password)
 SETTINGS_PROPERTY_STRING_IMPL(can_interface, can, "can/interface", "can1", setCan_interface)
+SETTINGS_PROPERTY_STRING_IMPL(transport_blockage, transport, "transport/blockage", "UDP", setTransport_blockage)
 SETTINGS_PROPERTY_STRING_IMPL(transport_rateControl, transport, "transport/rateControl", "UDP", setTransport_rateControl)
 SETTINGS_PROPERTY_STRING_IMPL(transport_machine, transport, "transport/machine", "UDP", setTransport_machine)
 
@@ -347,6 +348,8 @@ SETTINGS_PROPERTY_IMPL(int, seed_blockRow2, seed, "seed/blockRow2", 16, setSeed_
 SETTINGS_PROPERTY_IMPL(int, seed_blockRow3, seed, "seed/blockRow3", 16, setSeed_blockRow3)
 SETTINGS_PROPERTY_IMPL(int, seed_blockRow4, seed, "seed/blockRow4", 0, setSeed_blockRow4)
 SETTINGS_PROPERTY_IMPL(int, seed_numRows, seed, "seed/numRows", 32, setSeed_numRows)
+SETTINGS_PROPERTY_IMPL(int, seed_blockCvWarning, seed, "seed/blockCvWarning", 15, setSeed_blockCvWarning)
+SETTINGS_PROPERTY_IMPL(int, seed_blockEventDelay, seed, "seed/blockEventDelay", 2, setSeed_blockEventDelay)
 SETTINGS_PROPERTY_IMPL(int, tool_numSectionsMulti, tool, "tool/numSectionsMulti", 20, setTool_numSectionsMulti)
 SETTINGS_PROPERTY_IMPL(int, tram_basedOn, tram, "tram/basedOn", 0, setTram_basedOn)
 SETTINGS_PROPERTY_IMPL(int, tram_passes, tram, "tram/passes", 1, setTram_passes)

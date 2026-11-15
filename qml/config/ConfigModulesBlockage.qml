@@ -26,6 +26,8 @@ Rectangle{
         // Threading Phase 1: Seed blockage configuration
         graincountMin.boundValue = SettingsManager.seed_blockCountMin
         graincountMax.boundValue = SettingsManager.seed_blockCountMax
+        blockCvWarning.boundValue = SettingsManager.seed_blockCvWarning
+        blockEventDelay.boundValue = SettingsManager.seed_blockEventDelay
         modulerows1.boundValue = SettingsManager.seed_blockRow1
         modulerows2.boundValue = SettingsManager.seed_blockRow2
         modulerows3.boundValue = SettingsManager.seed_blockRow3
@@ -39,6 +41,8 @@ Rectangle{
         // Threading Phase 1: Save seed blockage configuration
         SettingsManager.seed_blockCountMin = graincountMin.value
         SettingsManager.seed_blockCountMax = graincountMax.value
+        SettingsManager.seed_blockCvWarning = blockCvWarning.value
+        SettingsManager.seed_blockEventDelay = blockEventDelay.value
         SettingsManager.seed_blockRow1 = modulerows1.value
         SettingsManager.seed_blockRow2 = modulerows2.value
         SettingsManager.seed_blockRow3 = modulerows3.value
@@ -74,7 +78,7 @@ Rectangle{
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Layout.preferredWidth: parent.width * 0.5
+                Layout.preferredWidth: 300 * theme.scaleWidth
                 spacing: 0
 
                 Text {
@@ -231,7 +235,7 @@ Rectangle{
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Layout.preferredWidth: parent.width * 0.5
+                Layout.preferredWidth: 300 * theme.scaleWidth
                 spacing: 0
 
                 Text {
@@ -269,7 +273,7 @@ Rectangle{
                                     notSaved = true
                                 }
                                 Text {
-                                    text: qsTr("Minimum grain count " + Utils.per_unit())
+                                    text: qsTr("Minimum grain count %1").arg(Utils.per_unit())
                                     font.bold: true
                                     color: aogInterface.textColor
                                     anchors.horizontalCenter: parent.horizontalCenter
@@ -302,7 +306,7 @@ Rectangle{
                                 }
 
                                 Text {
-                                    text: qsTr("Maximum grain count " + Utils.per_unit())
+                                    text: qsTr("Maximum grain count %1").arg(Utils.per_unit())
                                     font.bold: true
                                     color: aogInterface.textColor
                                     anchors.horizontalCenter: parent.horizontalCenter
@@ -317,6 +321,63 @@ Rectangle{
                         Layout.fillWidth: true
                         Layout.fillHeight: true
 
+                        ColumnLayout {
+                            anchors.fill: parent
+
+                            SpinBoxCustomized {
+                                id: blockCvWarning
+                                Layout.fillWidth: true
+                                from: 1
+                                to: 100
+                                editable: true
+                                enabled: cboxIsBlockageOn.checked
+                                boundValue: SettingsManager.seed_blockCvWarning
+                                onValueModified: {
+                                    SettingsManager.seed_blockCvWarning = value
+                                    notSaved = true
+                                }
+
+                                Text {
+                                    text: qsTr("Uniformity warning, CV %")
+                                    font.bold: true
+                                    color: aogInterface.textColor
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    anchors.bottom: parent.top
+                                    anchors.bottomMargin: 5 * theme.scaleWidth
+                                }
+                            }
+                        }
+                    }
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+
+                        ColumnLayout {
+                            anchors.fill: parent
+
+                            SpinBoxCustomized {
+                                id: blockEventDelay
+                                Layout.fillWidth: true
+                                from: 1
+                                to: 30
+                                editable: true
+                                enabled: cboxIsBlockageOn.checked
+                                boundValue: SettingsManager.seed_blockEventDelay
+                                onValueModified: {
+                                    SettingsManager.seed_blockEventDelay = value
+                                    notSaved = true
+                                }
+
+                                Text {
+                                    text: qsTr("Blockage event after, s")
+                                    font.bold: true
+                                    color: aogInterface.textColor
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    anchors.bottom: parent.top
+                                    anchors.bottomMargin: 5 * theme.scaleWidth
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -376,6 +437,30 @@ Rectangle{
         onClicked: notSaved = true
         Text {
             text: qsTr("Enable Blockage Monitoring")
+            font.bold: true
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.top
+            anchors.bottomMargin: 5 * theme.scaleWidth
+            color: aogInterface.textColor
+        }
+    }
+
+    IconButtonColor {
+        id: cboxBlockageTestMode
+        height: loadSetBlockage.height
+        anchors.bottom: parent.bottom
+        anchors.left: cboxIsBlockageOn.right
+        anchors.bottomMargin: 20 * theme.scaleHeight
+        anchors.leftMargin: 20 * theme.scaleHeight
+        icon.source: prefix + "/images/SwitchOff.png"
+        iconChecked: prefix + "/images/SwitchOn.png"
+        checkable: true
+        enabled: cboxIsBlockageOn.checked
+        // применяется сразу и не сохраняется: только для отладки без модуля
+        isChecked: Blockage.testMode
+        onClicked: Blockage.testMode = checked
+        Text {
+            text: qsTr("Test data")
             font.bold: true
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.top

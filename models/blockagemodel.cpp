@@ -26,6 +26,16 @@ QVariant BlockageModel::data(const QModelIndex &index, int role) const
         return row.index;
     case CountRole:
         return row.count;
+    case DeviationRole:
+        return row.deviation;
+    case StateRole:
+        return row.state;
+    case SessionAvgRole:
+        return row.sessionAvg;
+    case BlockedSecondsRole:
+        return row.blockedSeconds;
+    case BlockEventsRole:
+        return row.blockEvents;
     default:
         return QVariant();
     }
@@ -36,31 +46,81 @@ QHash<int, QByteArray> BlockageModel::roleNames() const
     QHash<int, QByteArray> roles;
     roles[IndexRole] = "secNumber";
     roles[CountRole] = "count";
+    roles[DeviationRole] = "deviation";
+    roles[StateRole] = "state";
+    roles[SessionAvgRole] = "sessionAvg";
+    roles[BlockedSecondsRole] = "blockedSeconds";
+    roles[BlockEventsRole] = "blockEvents";
     return roles;
 }
 
 void BlockageModel::setRows(const QVector<Row> &new_rows)
 {
-    beginResetModel();
+    if (rows.count() != new_rows.count()) {
+        beginResetModel();
+        rows = new_rows;
+        for (int i = 0 ; i < rows.count(); i++) {
+            rows[i].index = i;
+        }
+        endResetModel();
+        return;
+    }
 
-    rows = new_rows;
-    //force secNumber to align with real index number
-    for (int i = 0 ; i < rows.count(); i++) {
+    QVector<int> changedIndices;
+    changedIndices.reserve(new_rows.count());
+
+    for (int i = 0; i < new_rows.count(); i++) {
+        if (rows.at(i).count != new_rows.at(i).count) {
+            changedIndices.append(i);
+        }
+    }
+
+    if (changedIndices.isEmpty()) {
+        return;
+    }
+
+    for (int i = 0; i < new_rows.count(); i++) {
+        rows[i] = new_rows[i];
         rows[i].index = i;
     }
-    endResetModel();
+
+    for (int idx : changedIndices) {
+        QModelIndex modelIdx = index(idx);
+        emit dataChanged(modelIdx, modelIdx);
+    }
 }
 
-void BlockageModel::addRow(const Row &row)
+void BlockageModel::updateRows(const QVector<Row> &new_rows)
 {
-    beginInsertRows(QModelIndex(), rows.count(), rows.count());
+    if (rows.count() != new_rows.count()) {
+        setRows(new_rows);
+        return;
+    }
 
-    //make the secNumber the same as the actual index number
-    Row new_row = row;
-    new_row.index = rows.count();
-    rows.append(new_row);
+    int first = -1;
+    int last = -1;
 
-    endInsertRows();
+    for (int i = 0; i < new_rows.count(); i++) {
+        const Row &a = rows.at(i);
+        const Row &b = new_rows.at(i);
+        if (a.count != b.count || a.deviation != b.deviation || a.state != b.state ||
+            a.sessionAvg != b.sessionAvg || a.blockedSeconds != b.blockedSeconds ||
+            a.blockEvents != b.blockEvents) {
+            if (first < 0) first = i;
+            last = i;
+        }
+    }
+
+    if (first < 0) {
+        return;
+    }
+
+    for (int i = 0; i < new_rows.count(); i++) {
+        rows[i] = new_rows[i];
+        rows[i].index = i;
+    }
+
+    emit dataChanged(index(first), index(last));
 }
 
 void BlockageModel::removeRowAt(int at_index)
@@ -76,12 +136,6 @@ void BlockageModel::removeRowAt(int at_index)
             QModelIndex idx = index(at_index);
             emit dataChanged(idx, idx, {CountRole});
         }
-    }
-}
-
-void BlockageModel::zeroCounts() {
-    for (int i=0; i < rows.count(); i++) {
-        setCount(i,0);
     }
 }
 
