@@ -42,7 +42,7 @@ Item{
     // Field text may use the locale decimal separator (comma in ru); Number()
     // only understands a dot and would return NaN.
     function toNum(text) {
-        return Number(String(text).replace(',', '.'))
+        return Number(String(text).replace(/,/g, '.'))
     }
     //region setA+
 
@@ -314,10 +314,10 @@ Item{
         height: 450 * theme.scaleHeight
         onVisibleChanged: {
             if (visible) {
-                latPointA.text = parseFloat((Backend.fixFrame.latitude).toFixed(7))
-                lonPointA.text = parseFloat((Backend.fixFrame.longitude).toFixed(7)) //Backend.fixFrame.longitude
-                latPointB.text = parseFloat((Backend.fixFrame.latitude).toFixed(7)) //Backend.fixFrame.latitude
-                lonPointB.text = parseFloat((Backend.fixFrame.longitude).toFixed(7)) //Backend.fixFrame.longitude
+                latPointA.text = Number(Backend.fixFrame.latitude).toLocaleString(Qt.locale(), 'f', 7)
+                lonPointA.text = Number(Backend.fixFrame.longitude).toLocaleString(Qt.locale(), 'f', 7) //Backend.fixFrame.longitude
+                latPointB.text = Number(Backend.fixFrame.latitude).toLocaleString(Qt.locale(), 'f', 7) //Backend.fixFrame.latitude
+                lonPointB.text = Number(Backend.fixFrame.longitude).toLocaleString(Qt.locale(), 'f', 7) //Backend.fixFrame.longitude
 
                 TracksInterface.start_new(2)
                 TracksInterface.newRefSide = 0; //in this mode ref line is where the tractor is
@@ -352,8 +352,8 @@ Item{
                 Layout.row: 2
                 Layout.column: 0
                 onClicked: {
-                    latPointA.text = parseFloat((Backend.fixFrame.latitude).toFixed(7)) //Backend.fixFrame.latitude
-                    lonPointA.text = parseFloat((Backend.fixFrame.longitude).toFixed(7)) //Backend.fixFrame.longitude
+                    latPointA.text = Number(Backend.fixFrame.latitude).toLocaleString(Qt.locale(), 'f', 7) //Backend.fixFrame.latitude
+                    lonPointA.text = Number(Backend.fixFrame.longitude).toLocaleString(Qt.locale(), 'f', 7) //Backend.fixFrame.longitude
                 }
             }
 
@@ -364,14 +364,10 @@ Item{
                 Layout.row: 5
                 Layout.column: 0
                 onClicked: {
-                    latPointB.text = parseFloat((Backend.fixFrame.latitude).toFixed(7)) //Backend.fixFrame.latitude
-                    lonPointB.text = parseFloat((Backend.fixFrame.longitude).toFixed(7)) //Backend.fixFrame.longitude
+                    latPointB.text = Number(Backend.fixFrame.latitude).toLocaleString(Qt.locale(), 'f', 7) //Backend.fixFrame.latitude
+                    lonPointB.text = Number(Backend.fixFrame.longitude).toLocaleString(Qt.locale(), 'f', 7) //Backend.fixFrame.longitude
                 }
             }
-            /*
-             * figure out rounding
-             * we don't want to convert to locale string
-             */
             IconButtonTransparent {
                 icon.source: prefix + "/images/Cancel64.png"
                 onClicked: {
@@ -493,9 +489,9 @@ Item{
         height: 450 * theme.scaleHeight
         onVisibleChanged: {
             if (visible) {
-                latPointAA.text = parseFloat((Backend.fixFrame.latitude).toFixed(7))
-                lonPointAA.text = parseFloat((Backend.fixFrame.longitude).toFixed(7)) //Backend.fixFrame.longitude
-                latLonHeadingEntry.text = parseFloat((Utils.radians_to_deg(Backend.fixFrame.heading)).toFixed(4))
+                latPointAA.text = Number(Backend.fixFrame.latitude).toLocaleString(Qt.locale(), 'f', 7)
+                lonPointAA.text = Number(Backend.fixFrame.longitude).toLocaleString(Qt.locale(), 'f', 7) //Backend.fixFrame.longitude
+                latLonHeadingEntry.text = Number(Utils.radians_to_deg(Backend.fixFrame.heading)).toLocaleString(Qt.locale(), 'f', 4)
                 TracksInterface.start_new(2)
                 TracksInterface.newRefSide = 0; //in this mode ref line is where the tractor is
 
@@ -526,8 +522,8 @@ Item{
                 Layout.rowSpan: 2
                 Layout.column: 0
                 onClicked: {
-                    latPointAA.text = parseFloat((Backend.fixFrame.latitude).toFixed(7)) //Backend.fixFrame.latitude
-                    lonPointAA.text = parseFloat((Backend.fixFrame.longitude).toFixed(7)) //Backend.fixFrame.longitude
+                    latPointAA.text = Number(Backend.fixFrame.latitude).toLocaleString(Qt.locale(), 'f', 7) //Backend.fixFrame.latitude
+                    lonPointAA.text = Number(Backend.fixFrame.longitude).toLocaleString(Qt.locale(), 'f', 7) //Backend.fixFrame.longitude
                 }
             }
 
@@ -622,8 +618,8 @@ Item{
         height: 450 * theme.scaleHeight
         onVisibleChanged: {
             if (visible) {
-                latPointAAA.text = parseFloat((Backend.fixFrame.latitude).toFixed(7))
-                lonPointAAA.text = parseFloat((Backend.fixFrame.longitude).toFixed(7)) //Backend.fixFrame.longitude
+                latPointAAA.text = Number(Backend.fixFrame.latitude).toLocaleString(Qt.locale(), 'f', 7)
+                lonPointAAA.text = Number(Backend.fixFrame.longitude).toLocaleString(Qt.locale(), 'f', 7) //Backend.fixFrame.longitude
                 TracksInterface.start_new(64) //waterPivot
             }
         }
@@ -648,8 +644,8 @@ Item{
                 Layout.rowSpan: 2
                 Layout.column: 0
                 onClicked: {
-                    latPointAAA.text = parseFloat((Backend.fixFrame.latitude).toFixed(7)) //Backend.fixFrame.latitude
-                    lonPointAAA.text = parseFloat((Backend.fixFrame.longitude).toFixed(7)) //Backend.fixFrame.longitude
+                    latPointAAA.text = Number(Backend.fixFrame.latitude).toLocaleString(Qt.locale(), 'f', 7) //Backend.fixFrame.latitude
+                    lonPointAAA.text = Number(Backend.fixFrame.longitude).toLocaleString(Qt.locale(), 'f', 7) //Backend.fixFrame.longitude
                 }
             }
 

@@ -51,6 +51,19 @@ Item {
 		value: spinBox_Customized.value * decimalFactor
 		stepSize: spinBox_Customized.stepSize
 		property int decimals: spinBox_Customized.decimals
+		property DoubleValidator doubleValidator: DoubleValidator {
+			locale: spinner.locale.name
+			bottom: spinBox_Customized.from
+			top: spinBox_Customized.to
+			decimals: spinner.decimals
+			notation: DoubleValidator.StandardNotation
+		}
+		property IntValidator intValidator: IntValidator {
+			locale: spinner.locale.name
+			bottom: Math.min(spinner.from, spinner.to)
+			top: Math.max(spinner.from, spinner.to)
+		}
+		validator: spinner.decimals > 0 ? doubleValidator : intValidator
 		anchors.horizontalCenter: parent.horizontalCenter
 		anchors.verticalCenter: parent.verticalCenter
         height: 40 * theme.scaleHeight
@@ -133,7 +146,7 @@ Item {
 				spin_message.visible = false
 			}
 			spinBox_Customized.value = spinner.value/ decimalFactor
-			text_input.text = spinBox_Customized.value
+			text_input.text = spinner.textFromValue(spinner.value, spinner.locale)
 			spinBox_Customized.valueModified()
 
 		}

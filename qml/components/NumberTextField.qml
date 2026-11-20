@@ -9,7 +9,7 @@ KeyboardTextField {
 	enabled: true
 	width: 200
 	height: 50
-	text: "0.0"
+	text: "0"
 	color: enabled ? "black" : "gray"
 
 	font.pixelSize: 20

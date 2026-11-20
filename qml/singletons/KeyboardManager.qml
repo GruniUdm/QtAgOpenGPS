@@ -386,7 +386,6 @@ QtObject {
 
         // Map the field's decimal separator onto '.' so the text parses.
         var sep = mgr.decimalSeparator
-        var dot = sep === "." ? "." : "."
         var normalized = before
         if (sep !== ".")
             normalized = normalized.split(sep).join(".")

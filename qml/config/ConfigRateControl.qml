@@ -629,13 +629,18 @@ Rectangle{
                     }
                     inputMethodHints: Qt.ImhFormattedNumbersOnly
                     // живой пересчёт нового калибр. фактора по мере ввода (запятая→точка)
-                    onTextChanged: {
-                        RateControl.setCalMeasuredAmount(Number(text.replace(",", ".")))
+                    function commitMeasured() {
+                        if (text.length === 0)
+                            return
+                        var v = Number(text.replace(/,/g, "."))
+                        if (!isNaN(v))
+                            RateControl.setCalMeasuredAmount(v)
                     }
-                    onEditingFinished: RateControl.setCalMeasuredAmount(Number(text.replace(",", ".")))
+                    onTextChanged: commitMeasured()
+                    onEditingFinished: commitMeasured()
                     // The custom keyboard does not trigger editingFinished, so
                     // its Enter has to commit the value the same way.
-                    kbOnEnter: function() { RateControl.setCalMeasuredAmount(Number(text.replace(",", "."))) }
+                    kbOnEnter: function() { commitMeasured() }
                     onEnabledChanged: {
                         if (enabled) text = "0"
                     }
@@ -672,7 +677,7 @@ Rectangle{
                     //text: qsTr("Сохранить калибровку")
                     enabled: RateControl.calPowerOn && !RateControl.calRunning
                     onClicked: {
-                        RateControl.setCalMeasuredAmount(Number(calMeasuredField.text.replace(",", ".")));
+                        calMeasuredField.commitMeasured();
                         RateControl.calibrateSave(currentCalIndex());
                         calibrationMode = false;
                         notSaved = false;

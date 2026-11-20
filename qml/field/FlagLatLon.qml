@@ -116,8 +116,8 @@ Comp.MoveablePopup {
                 implicitHeight: theme.buttonSize
                 color: "#ffffff"
                 onClicked: {
-                    latt = Number.fromLocaleString(locale, newLatPoint.text);
-                    longi = Number.fromLocaleString(locale, newLonPoint.text);
+                    latt = Number.fromLocaleString(Qt.locale(), newLatPoint.text);
+                    longi = Number.fromLocaleString(Qt.locale(), newLonPoint.text);
                     FlagsInterface.currentFlag = FlagsInterface.flagAtLatLon(latt, longi, FlagsInterface.Red)
                     flagLatLon.visible = false
                     flags.show()
@@ -130,8 +130,8 @@ Comp.MoveablePopup {
                 implicitHeight: theme.buttonSize
                 color: "#ffffff"
                 onClicked: {
-                    latt = Number.fromLocaleString(locale, newLatPoint.text);
-                    longi = Number.fromLocaleString(locale, newLonPoint.text);
+                    latt = Number.fromLocaleString(Qt.locale(), newLatPoint.text);
+                    longi = Number.fromLocaleString(Qt.locale(), newLonPoint.text);
                     FlagsInterface.currentFlag = FlagsInterface.flagAtLatLon(latt, longi, FlagsInterface.Green)
                     flagLatLon.visible = false
                     flags.show()
@@ -144,8 +144,8 @@ Comp.MoveablePopup {
                 implicitHeight: theme.buttonSize
                 color: "#ffffff"
                 onClicked: {
-                    latt = Number.fromLocaleString(locale, newLatPoint.text);
-                    longi = Number.fromLocaleString(locale, newLonPoint.text);
+                    latt = Number.fromLocaleString(Qt.locale(), newLatPoint.text);
+                    longi = Number.fromLocaleString(Qt.locale(), newLonPoint.text);
                     FlagsInterface.currentFlag = FlagsInterface.flagAtLatLon(latt, longi, FlagsInterface.Yellow)
                     flagLatLon.visible = false
                     flags.show()

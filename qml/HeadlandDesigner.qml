@@ -289,6 +289,7 @@ Popup{
             objectName: "nudSetDistance"
             from: 0
             to: 2000
+            decimals: 1
             boundValue: numTracks.value * SettingsManager.vehicle_toolWidth
             Layout.alignment: Qt.AlignCenter
             Comp.TextLine {
