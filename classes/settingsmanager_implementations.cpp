@@ -479,7 +479,7 @@ void SettingsManager::setRelay_pinConfig(const QVector<int>& value) {
     for (int i : value) strList << QString::number(i);
     m_relay_pinConfig.setValue(value);
     m_qsettings->setValue("relay/pinConfig", strList);
-    m_qsettings->sync();
+    scheduleIniSync();
     emit relayGroupChanged();
 }
 QBindable<QVector<int>> SettingsManager::bindablerelay_pinConfig() {
@@ -493,7 +493,7 @@ void SettingsManager::setTool_zones(const QVector<int>& value) {
     for (int i : value) strList << QString::number(i);
     m_tool_zones.setValue(value);
     m_qsettings->setValue("tool/zones", strList);
-    m_qsettings->sync();
+    scheduleIniSync();
     emit toolGroupChanged();
 }
 QBindable<QVector<int>> SettingsManager::bindabletool_zones() {
@@ -507,7 +507,7 @@ void SettingsManager::setRate_confProduct0(const QVector<int>& value) {
     for (int i : value) strList << QString::number(i);
     m_rate_confProduct0.setValue(value);
     m_qsettings->setValue("rate/confProduct0", strList);
-    m_qsettings->sync();
+    scheduleIniSync();
     emit rateGroupChanged();
 }
 QBindable<QVector<int>> SettingsManager::bindablerate_confProduct0() {
@@ -521,7 +521,7 @@ void SettingsManager::setRate_confProduct1(const QVector<int>& value) {
     for (int i : value) strList << QString::number(i);
     m_rate_confProduct1.setValue(value);
     m_qsettings->setValue("rate/confProduct1", strList);
-    m_qsettings->sync();
+    scheduleIniSync();
     emit rateGroupChanged();
 }
 QBindable<QVector<int>> SettingsManager::bindablerate_confProduct1() {
@@ -535,7 +535,7 @@ void SettingsManager::setRate_confProduct2(const QVector<int>& value) {
     for (int i : value) strList << QString::number(i);
     m_rate_confProduct2.setValue(value);
     m_qsettings->setValue("rate/confProduct2", strList);
-    m_qsettings->sync();
+    scheduleIniSync();
     emit rateGroupChanged();
 }
 QBindable<QVector<int>> SettingsManager::bindablerate_confProduct2() {
@@ -549,7 +549,7 @@ void SettingsManager::setRate_confProduct3(const QVector<int>& value) {
     for (int i : value) strList << QString::number(i);
     m_rate_confProduct3.setValue(value);
     m_qsettings->setValue("rate/confProduct3", strList);
-    m_qsettings->sync();
+    scheduleIniSync();
     emit rateGroupChanged();
 }
 QBindable<QVector<int>> SettingsManager::bindablerate_confProduct3() {
@@ -563,7 +563,7 @@ void SettingsManager::setYield_confCrop0(const QVector<int>& value) {
     for (int i : value) strList << QString::number(i);
     m_yield_confCrop0.setValue(value);
     m_qsettings->setValue("yield/confCrop0", strList);
-    m_qsettings->sync();
+    scheduleIniSync();
     emit yieldGroupChanged();
 }
 QBindable<QVector<int>> SettingsManager::bindableyield_confCrop0() {
@@ -577,7 +577,7 @@ void SettingsManager::setYield_confCrop1(const QVector<int>& value) {
     for (int i : value) strList << QString::number(i);
     m_yield_confCrop1.setValue(value);
     m_qsettings->setValue("yield/confCrop1", strList);
-    m_qsettings->sync();
+    scheduleIniSync();
     emit yieldGroupChanged();
 }
 QBindable<QVector<int>> SettingsManager::bindableyield_confCrop1() {
@@ -591,7 +591,7 @@ void SettingsManager::setYield_confCrop2(const QVector<int>& value) {
     for (int i : value) strList << QString::number(i);
     m_yield_confCrop2.setValue(value);
     m_qsettings->setValue("yield/confCrop2", strList);
-    m_qsettings->sync();
+    scheduleIniSync();
     emit yieldGroupChanged();
 }
 QBindable<QVector<int>> SettingsManager::bindableyield_confCrop2() {
@@ -605,7 +605,7 @@ void SettingsManager::setYield_confCrop3(const QVector<int>& value) {
     for (int i : value) strList << QString::number(i);
     m_yield_confCrop3.setValue(value);
     m_qsettings->setValue("yield/confCrop3", strList);
-    m_qsettings->sync();
+    scheduleIniSync();
     emit yieldGroupChanged();
 }
 QBindable<QVector<int>> SettingsManager::bindableyield_confCrop3() {

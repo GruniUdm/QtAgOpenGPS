@@ -58,15 +58,6 @@ Item {
         return coords
     }
 
-    function mapCacheDir(name) {
-        var path = decodeURIComponent(StandardPaths.writableLocation(StandardPaths.CacheLocation).toString())
-        if (path.indexOf("file://") === 0)
-            path = path.substring(7)
-        if (/^\/[A-Za-z]:/.test(path))
-            path = path.substring(1)
-        return path + "/yield-map-" + name
-    }
-
     function zoomBy(delta) {
         var map = yieldSatMap
         if (!map) return
@@ -129,44 +120,11 @@ Item {
             anchors.margins: 6 * theme.scaleHeight
             z: 10
 
-            // The default OSM provider repository now redirects to
-            // Thunderforest, which returns "API key required" tiles unless an
-            // API key is supplied. Use explicit tile hosts instead.
-            Plugin {
+            // Phase 0.7: shared plugin config (same tile cache as all other
+            // map views; previously used a separate yield-map-sat cache which
+            // duplicated downloads).
+            Comp.SatelliteMapPlugin {
                 id: yieldSatPlugin
-                name: "osm"
-                parameters: [
-                    PluginParameter {
-                        name: "osm.mapping.providersrepository.disabled"
-                        value: true
-                    },
-                    PluginParameter {
-                        name: "osm.mapping.cache.directory"
-                        value: yieldDock.mapCacheDir("sat")
-                    },
-                    PluginParameter {
-                        name: "osm.mapping.custom.host"
-                        // http, not https: the Android APK ships no OpenSSL (libssl_3/libcrypto_3),
-                        // so TLS fails there and no tiles load. Other map views use http too.
-                        value: "http://mt1.google.com/vt/lyrs=s&x=%x&y=%y&z=%z"
-                    },
-                    PluginParameter {
-                        name: "osm.useragent"
-                        value: "QtAgOpenGPS/1.0"
-                    },
-                    PluginParameter {
-                        name: "osm.mapping.prefetching_style"
-                        value: "TwoNeighbourLayers"
-                    },
-                    PluginParameter {
-                        name: "osm.mapping.custom.mapcopyright"
-                        value: "Google"
-                    },
-                    PluginParameter {
-                        name: "osm.mapping.custom.datacopyright"
-                        value: "Google"
-                    }
-                ]
             }
 
             component YieldMap: Map {

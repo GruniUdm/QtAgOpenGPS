@@ -1,6 +1,7 @@
 #include "ctool.h"
 #include "glm.h"
 #include "glutils.h"
+#include <QMutexLocker>
 #include "classes/settingsmanager.h"
 #include "glutils.h"
 #include "ctram.h"
@@ -1005,6 +1006,7 @@ void CTool::ProcessLookAhead(int gpsHz,
         //everything off
         if (number == 0)
         {
+            QMutexLocker locker(saveBuffersMutex);
             for (int j = 0; j < triStrip.count(); j++)
             {
                 if (triStrip[j].isDrawing)
@@ -1113,6 +1115,7 @@ void CTool::ProcessLookAhead(int gpsHz,
                     {
                         //if (isSectionsNotZones)
                         {
+                            QMutexLocker locker(saveBuffersMutex);
                             triStrip[j].AddMappingPoint(secColors[j],
                                                         section[triStrip[j].currentStartSectionNum].leftPoint,
                                                         section[triStrip[j].currentEndSectionNum].rightPoint,
@@ -1121,23 +1124,29 @@ void CTool::ProcessLookAhead(int gpsHz,
 
                         triStrip[j].currentStartSectionNum = triStrip[j].newStartSectionNum;
                         triStrip[j].currentEndSectionNum = triStrip[j].newEndSectionNum;
-                        triStrip[j].AddMappingPoint(secColors[j],
-                                                    section[triStrip[j].currentStartSectionNum].leftPoint,
-                                                    section[triStrip[j].currentEndSectionNum].rightPoint,
-                                                    patchSaveList);
+                        {
+                            QMutexLocker locker(saveBuffersMutex);
+                            triStrip[j].AddMappingPoint(secColors[j],
+                                                        section[triStrip[j].currentStartSectionNum].leftPoint,
+                                                        section[triStrip[j].currentEndSectionNum].rightPoint,
+                                                        patchSaveList);
+                        }
                     }
                 }
             }
             else
             {
                 //too complicated, just make new strips
-                for (int j = 0; j < triStrip.count(); j++)
                 {
-                    if (triStrip[j].isDrawing)
-                        triStrip[j].TurnMappingOff(secColors[j],
-                                                   section[triStrip[j].currentStartSectionNum].leftPoint,
-                                                   section[triStrip[j].currentEndSectionNum].rightPoint,
-                                                   patchSaveList);
+                    QMutexLocker locker(saveBuffersMutex);
+                    for (int j = 0; j < triStrip.count(); j++)
+                    {
+                        if (triStrip[j].isDrawing)
+                            triStrip[j].TurnMappingOff(secColors[j],
+                                                       section[triStrip[j].currentStartSectionNum].leftPoint,
+                                                       section[triStrip[j].currentEndSectionNum].rightPoint,
+                                                       patchSaveList);
+                    }
                 }
 
                 for (int j = 0; j < sectionOnOffZones; j++)
@@ -1170,10 +1179,13 @@ void CTool::ProcessLookAhead(int gpsHz,
                 {
                     if (triStrip[j].isDrawing)
                     {
-                        triStrip[j].TurnMappingOff(secColors[j],
-                                                   section[triStrip[j].currentStartSectionNum].leftPoint,
-                                                   section[triStrip[j].currentEndSectionNum].rightPoint,
-                                                   patchSaveList);
+                        {
+                            QMutexLocker locker(saveBuffersMutex);
+                            triStrip[j].TurnMappingOff(secColors[j],
+                                                       section[triStrip[j].currentStartSectionNum].leftPoint,
+                                                       section[triStrip[j].currentEndSectionNum].rightPoint,
+                                                       patchSaveList);
+                        }
                         // forget the last edge on screen too, or turning back on
                         // draws a strip from where the section went off
                         LayerService::instance()->flushPendingSection(j);

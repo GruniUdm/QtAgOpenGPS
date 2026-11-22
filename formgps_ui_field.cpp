@@ -9,12 +9,14 @@
 #include "backend/traminterface.h"
 #include <QUrl>
 #include <QTimer>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QDir>
 #include <QFile>
+#include <QSaveFile>
 #include <QTextStream>
 #include <QStandardPaths>
 #include <QtMath>
@@ -33,6 +35,20 @@
 #include "backendaccess.h"
 
 void FormGPS::field_update_list() {
+    // Phase 0.1: serve the cached list instantly; only rescan (off the GUI
+    // thread) when something invalidated it. Previously every call walked
+    // all field dirs and fully parsed each first boundary polygon.
+    {
+        QMutexLocker locker(&fieldListCacheMutex);
+        if (!fieldListDirty) {
+            FieldInterface::instance()->set_field_list(cachedFieldList);
+            return;
+        }
+        if (fieldListScanRunning)
+            return; // in-flight scan will publish a fresh list
+        fieldListDirty = false;
+        fieldListScanRunning = true;
+    }
 
 #ifdef __ANDROID__
     QString directoryName = androidDirectory + QCoreApplication::applicationName() + "/Fields";
@@ -41,22 +57,38 @@ void FormGPS::field_update_list() {
                             + "/" + QCoreApplication::applicationName() + "/Fields";
 #endif
 
-    // fieldInterface is now a class member, initialized in formgps_ui.cpp
-    QList<QVariant> fieldList;
-    QMap<QString, QVariant> field;
-    int index = 0;
+    QtConcurrent::run([this, directoryName]() {
+        QList<QVariant> fieldList;
+        int index = 0;
 
-    QDirIterator it(directoryName, QStringList() << "Field.txt", QDir::Files, QDirIterator::Subdirectories);
-    while (it.hasNext()){
-        field = FileFieldInfo(it.next());
-        if(field.contains("latitude")) {
-            field["index"] = index;
-            fieldList.append(field);
-            index++;
+        QDirIterator it(directoryName, QStringList() << "Field.txt", QDir::Files, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            QMap<QString, QVariant> field = FileFieldInfo(it.next(), false);
+            if (field.contains("latitude")) {
+                field["index"] = index;
+                fieldList.append(field);
+                index++;
+            }
         }
-    }
 
-    FieldInterface::instance()->set_field_list(fieldList);
+        QMetaObject::invokeMethod(this, [this, fieldList]() {
+            bool rescan;
+            {
+                QMutexLocker locker(&fieldListCacheMutex);
+                cachedFieldList = fieldList;
+                fieldListScanRunning = false;
+                rescan = fieldListDirty; // changed while we were scanning
+            }
+            FieldInterface::instance()->set_field_list(fieldList);
+            if (rescan) field_update_list();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void FormGPS::invalidateFieldListCache()
+{
+    QMutexLocker locker(&fieldListCacheMutex);
+    fieldListDirty = true;
 }
 
 void FormGPS::toggleTramDisplay()
@@ -158,10 +190,11 @@ void FormGPS::field_new(QString field_name) {
     FileCreateRecPath();
     FileCreateContour();
     FileCreateElevation();
-    FileSaveFlags();
+    fileSaveFlagsNow();
     FileCreateBoundary();
     FileSaveTram();
     lock.unlock();
+    invalidateFieldListCache();
 }
 
 void FormGPS::field_new_from(QString existing, QString field_name, int flags) {
@@ -196,12 +229,15 @@ void FormGPS::field_new_from(QString existing, QString field_name, int flags) {
     FileCreateField();
     FileCreateSections();
     FileCreateElevation();
-    FileSaveFlags();
+    fileSaveFlagsNow();
     FileSaveABLines();
     FileSaveCurveLines();
 
-    contourSaveList.clear();
-    contourSaveList.append(ct.ptList);
+    {
+        QMutexLocker locker(&saveBuffersMutex);
+        contourSaveList.clear();
+        contourSaveList.append(ct.ptList);
+    }
     FileSaveContour();
 
     FileSaveRecPath();
@@ -210,11 +246,15 @@ void FormGPS::field_new_from(QString existing, QString field_name, int flags) {
     //some how we have to write the existing patches to the disk.
     //FileSaveSections only write pending triangles
 
-    for(QSharedPointer<PatchTriangleList> &l: tool.triStrip[0].patchList) {
-        tool.patchSaveList.append(l);
+    {
+        QMutexLocker locker(&saveBuffersMutex);
+        for(QSharedPointer<PatchTriangleList> &l: tool.triStrip[0].patchList) {
+            tool.patchSaveList.append(l);
+        }
     }
     FileSaveSections();
     lock.unlock();
+    invalidateFieldListCache();
     qDebug() << "field_new_from completed successfully";
 }
 
@@ -471,7 +511,7 @@ void FormGPS::field_new_from_KML(QString field_name, QString file_name) {
     FileCreateRecPath();
     FileCreateContour();
     FileCreateElevation();
-    FileSaveFlags();
+    fileSaveFlagsNow();
     FileSaveABLines();     // Create empty AB lines files
     FileSaveCurveLines();  // Create empty curve lines files
     FileCreateBoundary();
@@ -479,6 +519,7 @@ void FormGPS::field_new_from_KML(QString field_name, QString file_name) {
     FileSaveHeadland();    // Create empty Headland.txt to prevent load errors
 
     LoadKMLBoundary(file_name);
+    invalidateFieldListCache();
     //lock.unlock();
 }
 
@@ -542,7 +583,7 @@ void FormGPS::field_new_from_server(QString field_name, QString json_data) {
     FileCreateRecPath();
     FileCreateContour();
     FileCreateElevation();
-    FileSaveFlags();
+    fileSaveFlagsNow();
     FileSaveABLines();
     FileSaveCurveLines();
     FileCreateBoundary();
@@ -550,6 +591,7 @@ void FormGPS::field_new_from_server(QString field_name, QString json_data) {
     FileSaveHeadland();
 
     LoadGeoJsonBoundary(points);
+    invalidateFieldListCache();
 }
 
 void FormGPS::LoadGeoJsonBoundary(const QJsonArray &points) {
@@ -620,6 +662,7 @@ void FormGPS::field_delete(QString field_name) {
     if(!QFile::moveToTrash(directoryName)){
         fieldDir.removeRecursively();
     }
+    invalidateFieldListCache();
     field_update_list();
 }
 
@@ -1605,7 +1648,7 @@ bool FormGPS::importFieldFromJson(const QString &fieldName, const QString &jsonD
     };
 
     // ===== Field.txt =====
-    QFile fieldFile(dir + "/Field.txt");
+    QSaveFile fieldFile(dir + "/Field.txt");
     if (fieldFile.open(QIODevice::WriteOnly)) {
         QTextStream w(&fieldFile);
         w.setLocale(QLocale::C);
@@ -1627,14 +1670,15 @@ bool FormGPS::importFieldFromJson(const QString &fieldName, const QString &jsonD
             w << "$ActiveTrackIndex" << Qt::endl;
             w << field["activeTrackIndex"].toInt() << Qt::endl;
         }
-        fieldFile.close();
+        w.flush();
+        fieldFile.commit();
     }
 
     // ===== Boundary.txt =====
     QJsonObject boundary = root["boundary"].toObject();
     QJsonArray bndPolygons = boundary["polygons"].toArray();
     if (!bndPolygons.isEmpty()) {
-        QFile bndFile(dir + "/Boundary.txt");
+        QSaveFile bndFile(dir + "/Boundary.txt");
         if (bndFile.open(QIODevice::WriteOnly)) {
             QTextStream w(&bndFile);
             w.setLocale(QLocale::C);
@@ -1665,14 +1709,15 @@ bool FormGPS::importFieldFromJson(const QString &fieldName, const QString &jsonD
                       << qSetRealNumberPrecision(5) << height << Qt::endl;
                 }
             }
-            bndFile.close();
+            w.flush();
+            bndFile.commit();
         }
     }
 
     // ===== Flags.txt =====
     QJsonArray flags = root["flags"].toArray();
     if (!flags.isEmpty()) {
-        QFile flFile(dir + "/Flags.txt");
+        QSaveFile flFile(dir + "/Flags.txt");
         if (flFile.open(QIODevice::WriteOnly)) {
             QTextStream w(&flFile);
             w.setLocale(QLocale::C);
@@ -1690,14 +1735,15 @@ bool FormGPS::importFieldFromJson(const QString &fieldName, const QString &jsonD
                   << fl["id"].toInt() << ","
                   << fl["notes"].toString() << Qt::endl;
             }
-            flFile.close();
+            w.flush();
+            flFile.commit();
         }
     }
 
     // ===== TrackLines.txt =====
     QJsonArray tracks = root["tracks"].toArray();
     if (!tracks.isEmpty()) {
-        QFile trFile(dir + "/TrackLines.txt");
+        QSaveFile trFile(dir + "/TrackLines.txt");
         if (trFile.open(QIODevice::WriteOnly)) {
             QTextStream w(&trFile);
             w.setLocale(QLocale::C);
@@ -1749,14 +1795,15 @@ bool FormGPS::importFieldFromJson(const QString &fieldName, const QString &jsonD
                       << qSetRealNumberPrecision(3) << heading << Qt::endl;
                 }
             }
-            trFile.close();
+            w.flush();
+            trFile.commit();
         }
     }
 
     // ===== Contour.txt =====
     QJsonArray contour = root["contour"].toArray();
     if (!contour.isEmpty()) {
-        QFile coFile(dir + "/Contour.txt");
+        QSaveFile coFile(dir + "/Contour.txt");
         if (coFile.open(QIODevice::WriteOnly)) {
             QTextStream w(&coFile);
             w.setLocale(QLocale::C);
@@ -1777,14 +1824,15 @@ bool FormGPS::importFieldFromJson(const QString &fieldName, const QString &jsonD
                       << qSetRealNumberPrecision(5) << heading << Qt::endl;
                 }
             }
-            coFile.close();
+            w.flush();
+            coFile.commit();
         }
     }
 
     // ===== Headland.txt =====
     QJsonArray headland = root["headland"].toArray();
     if (!headland.isEmpty()) {
-        QFile hdFile(dir + "/Headland.txt");
+        QSaveFile hdFile(dir + "/Headland.txt");
         if (hdFile.open(QIODevice::WriteOnly)) {
             QTextStream w(&hdFile);
             w.setLocale(QLocale::C);
@@ -1805,14 +1853,15 @@ bool FormGPS::importFieldFromJson(const QString &fieldName, const QString &jsonD
                       << qSetRealNumberPrecision(5) << heading << Qt::endl;
                 }
             }
-            hdFile.close();
+            w.flush();
+            hdFile.commit();
         }
     }
 
     // ===== HeadLines.txt =====
     QJsonArray headLines = root["headLines"].toArray();
     if (!headLines.isEmpty()) {
-        QFile hlFile(dir + "/HeadLines.txt");
+        QSaveFile hlFile(dir + "/HeadLines.txt");
         if (hlFile.open(QIODevice::WriteOnly)) {
             QTextStream w(&hlFile);
             w.setLocale(QLocale::C);
@@ -1837,7 +1886,8 @@ bool FormGPS::importFieldFromJson(const QString &fieldName, const QString &jsonD
                       << qSetRealNumberPrecision(5) << heading << Qt::endl;
                 }
             }
-            hlFile.close();
+            w.flush();
+            hlFile.commit();
         }
     }
 
@@ -1845,7 +1895,7 @@ bool FormGPS::importFieldFromJson(const QString &fieldName, const QString &jsonD
     QJsonObject sections = root["sections"].toObject();
     QJsonArray sectionsArr = sections["sections"].toArray();
     if (!sectionsArr.isEmpty()) {
-        QFile seFile(dir + "/Sections.txt");
+        QSaveFile seFile(dir + "/Sections.txt");
         if (seFile.open(QIODevice::WriteOnly)) {
             QTextStream w(&seFile);
             w.setLocale(QLocale::C);
@@ -1861,7 +1911,8 @@ bool FormGPS::importFieldFromJson(const QString &fieldName, const QString &jsonD
                       << qSetRealNumberPrecision(3) << tri[2].toDouble() << Qt::endl;
                 }
             }
-            seFile.close();
+            w.flush();
+            seFile.commit();
         }
     }
 
@@ -1869,7 +1920,7 @@ bool FormGPS::importFieldFromJson(const QString &fieldName, const QString &jsonD
     QJsonObject yieldData = root["yieldData"].toObject();
     QJsonArray yRecords = yieldData["records"].toArray();
     if (!yRecords.isEmpty()) {
-        QFile ydFile(dir + "/YieldData.txt");
+        QSaveFile ydFile(dir + "/YieldData.txt");
         if (ydFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
             QTextStream w(&ydFile);
             w.setLocale(QLocale::C);
@@ -1903,7 +1954,8 @@ bool FormGPS::importFieldFromJson(const QString &fieldName, const QString &jsonD
                       << cmd[10].toVariant().toUInt() << Qt::endl;
                 }
             }
-            ydFile.close();
+            w.flush();
+            ydFile.commit();
         }
     }
 
@@ -1913,7 +1965,7 @@ bool FormGPS::importFieldFromJson(const QString &fieldName, const QString &jsonD
     QJsonArray tramInner = tram["inner"].toArray();
     QJsonArray tramLines = tram["lines"].toArray();
     if (!tramOuter.isEmpty() || !tramInner.isEmpty()) {
-        QFile tmFile(dir + "/Tram.txt");
+        QSaveFile tmFile(dir + "/Tram.txt");
         if (tmFile.open(QIODevice::WriteOnly)) {
             QTextStream w(&tmFile);
             w.setLocale(QLocale::C);
@@ -1950,7 +2002,8 @@ bool FormGPS::importFieldFromJson(const QString &fieldName, const QString &jsonD
                       << qSetRealNumberPrecision(3) << northing << Qt::endl;
                 }
             }
-            tmFile.close();
+            w.flush();
+            tmFile.commit();
         }
     }
 
@@ -1959,7 +2012,7 @@ bool FormGPS::importFieldFromJson(const QString &fieldName, const QString &jsonD
     QJsonArray recPts = recPath["points"].toArray();
     if (!recPts.isEmpty()) {
         auto writeRecFile = [&](const QString &filename, const QJsonArray &pts) {
-            QFile rf(dir + "/" + filename);
+            QSaveFile rf(dir + "/" + filename);
             if (!rf.open(QIODevice::WriteOnly)) return;
             QTextStream w(&rf);
             w.setLocale(QLocale::C);
@@ -1977,7 +2030,8 @@ bool FormGPS::importFieldFromJson(const QString &fieldName, const QString &jsonD
                   << qSetRealNumberPrecision(2) << pt[3].toDouble() << ","
                   << (pt[4].toBool() ? "True" : "False") << Qt::endl;
             }
-            rf.close();
+            w.flush();
+            rf.commit();
         };
         writeRecFile("RecPath.txt", recPts);
     }
@@ -1989,7 +2043,7 @@ bool FormGPS::importFieldFromJson(const QString &fieldName, const QString &jsonD
         if (!pts.isEmpty()) {
             // Need writeRecFile from above; it's in the same scope so it's fine
             auto writeRecFile2 = [&](const QString &filename, const QJsonArray &pts) {
-                QFile rf(dir + "/" + filename);
+                QSaveFile rf(dir + "/" + filename);
                 if (!rf.open(QIODevice::WriteOnly)) return;
                 QTextStream w(&rf);
                 w.setLocale(QLocale::C);
@@ -2007,7 +2061,8 @@ bool FormGPS::importFieldFromJson(const QString &fieldName, const QString &jsonD
                       << qSetRealNumberPrecision(2) << pt[3].toDouble() << ","
                       << (pt[4].toBool() ? "True" : "False") << Qt::endl;
                 }
-                rf.close();
+                w.flush();
+                rf.commit();
             };
             writeRecFile2(it.key(), pts);
         }
@@ -2017,7 +2072,7 @@ bool FormGPS::importFieldFromJson(const QString &fieldName, const QString &jsonD
     QJsonObject elevation = root["elevation"].toObject();
     QJsonArray elevRows = elevation["rows"].toArray();
     if (!elevRows.isEmpty()) {
-        QFile elFile(dir + "/Elevation.txt");
+        QSaveFile elFile(dir + "/Elevation.txt");
         if (elFile.open(QIODevice::WriteOnly)) {
             QTextStream w(&elFile);
             w.setLocale(QLocale::C);
@@ -2047,11 +2102,13 @@ bool FormGPS::importFieldFromJson(const QString &fieldName, const QString &jsonD
                   << qSetRealNumberPrecision(5) << ((row.size() > 6) ? row[6].toDouble() : 0.0) << ","
                   << qSetRealNumberPrecision(5) << ((row.size() > 7) ? row[7].toDouble() : 0.0) << Qt::endl;
             }
-            elFile.close();
+            w.flush();
+            elFile.commit();
         }
     }
 
     // Update field list
+    invalidateFieldListCache();
     field_update_list();
 
     return true;

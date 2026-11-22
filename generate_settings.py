@@ -270,7 +270,7 @@ void SettingsManager::{setter_name}(const QVector<int>& value) {{
     for (int i : value) strList << QString::number(i);
     m_{prop["name"]}.setValue(value);
     m_qsettings->setValue("{prop["iniKey"]}", strList);
-    m_qsettings->sync();
+    scheduleIniSync();
     emit {iniGroup}GroupChanged();
 }}
 QBindable<QVector<int>> SettingsManager::bindable{prop["name"]}() {{

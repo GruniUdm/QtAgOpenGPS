@@ -1341,14 +1341,17 @@ void FormGPS::TheRest()
         }
         double relativeElevation = currentElevation - firstElevation;
 
-        sbGrid.append(
-            QString::number(pn.fix.easting, 'f', 2).toUtf8() + ","
-            + QString::number(pn.fix.northing, 'f', 2).toUtf8() + ","
-            + QString::number(relativeElevation, 'f', 2).toUtf8() + ","
-            + QString::number(pn.fixQuality).toUtf8() + ","
-            + QString::number(CVehicle::instance()->pivotAxlePos.heading, 'f', 3).toUtf8() + ","
-            + QString::number(ahrs.imuRoll, 'f', 3).toUtf8()
-            + "\r\n");
+        {
+            QMutexLocker locker(&saveBuffersMutex);
+            sbGrid.append(
+                QString::number(pn.fix.easting, 'f', 2).toUtf8() + ","
+                + QString::number(pn.fix.northing, 'f', 2).toUtf8() + ","
+                + QString::number(relativeElevation, 'f', 2).toUtf8() + ","
+                + QString::number(pn.fixQuality).toUtf8() + ","
+                + QString::number(CVehicle::instance()->pivotAxlePos.heading, 'f', 3).toUtf8() + ","
+                + QString::number(ahrs.imuRoll, 'f', 3).toUtf8()
+                + "\r\n");
+        }
 
         prevGridPos.easting = CVehicle::instance()->pivotAxlePos.easting;
         prevGridPos.northing = CVehicle::instance()->pivotAxlePos.northing;
@@ -1442,12 +1445,35 @@ void FormGPS::processSectionLookahead() {
         //don't save if no gps
         if (Backend::instance()->isJobStarted())
         {
-            //auto save the field patches, contours accumulated so far
-            FileSaveSections();  // Now < 50ms with buffering
-            FileSaveContour();   // Now < 50ms with buffering
+            // Phase 0.4: swap pending buffers out under the mutex and write
+            // them on a pool thread so the GUI thread never blocks on disk.
+            QVector<QSharedPointer<PatchTriangleList>> patches;
+            QVector<QSharedPointer<QVector<Vec3>>> strips;
+            QByteArray grid;
+            {
+                QMutexLocker locker(&saveBuffersMutex);
+                patches.swap(tool.patchSaveList);
+                strips.swap(contourSaveList);
+                if (isLogElevation) grid.swap(sbGrid);
+            }
 
-            //NMEA log file
-            if (isLogElevation && !sbGrid.isEmpty()) FileSaveElevation();
+            if (!patches.isEmpty() || !strips.isEmpty() || !grid.isEmpty())
+            {
+                //serialize with any previous autosave still writing
+                flushPendingFieldAutoSave();
+
+#ifdef __ANDROID__
+                QString directoryName = androidDirectory + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
+#else
+                QString directoryName = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
+                                        + "/" + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
+#endif
+                pendingFieldAutoSave = QtConcurrent::run([directoryName, patches, strips, grid]() {
+                    FormGPS::writeSectionsBuffer(directoryName, patches);
+                    FormGPS::writeContourBuffer(directoryName, strips);
+                    FormGPS::writeElevationBuffer(directoryName, grid);
+                });
+            }
             //ExportFieldAs_KML(;
         }
 
@@ -1805,7 +1831,10 @@ void FormGPS::AddContourPoints()
         else
         {
             if (ct.isContourOn)
-            { ct.StopContourLine(contourSaveList); }
+            {
+                QMutexLocker locker(&saveBuffersMutex);
+                ct.StopContourLine(contourSaveList);
+            }
         }
 
         //Build contour line if close enough to a patch
@@ -1859,10 +1888,13 @@ void FormGPS::AddSectionOrPathPoints()
                 Backend::instance()->set_isPatchesChangingColor(false);
             }
 
-            tool.triStrip[j].AddMappingPoint(tool.secColors[j],
-                                             tool.section[tool.triStrip[j].currentStartSectionNum].leftPoint,
-                                             tool.section[tool.triStrip[j].currentEndSectionNum].rightPoint,
-                                             tool.patchSaveList);
+            {
+                QMutexLocker locker(&saveBuffersMutex);
+                tool.triStrip[j].AddMappingPoint(tool.secColors[j],
+                                                 tool.section[tool.triStrip[j].currentStartSectionNum].leftPoint,
+                                                 tool.section[tool.triStrip[j].currentEndSectionNum].rightPoint,
+                                                 tool.patchSaveList);
+            }
 
             int startSection = tool.triStrip[j].currentStartSectionNum;
             int endSection = tool.triStrip[j].currentEndSectionNum;

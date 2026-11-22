@@ -658,7 +658,9 @@ void CTrack::select(int index)
     ABLine.lastHowManyPathsAway = 98888;  // Phase 6.0.43: Reset sentinel for conditional reconstruction
     curve.desList.clear();
 
-    emit saveTracks(); //Do we really need to do this here?
+    // Phase 0.3: selection changes no persistent track data; saving here
+    // rewrote TrackLines/ABLines/CurveLines on every track switch. Saves
+    // happen on actual edits (ctrackdrawer) and delete_track instead.
 
     //We assume that QML will always pass us a valid index that is
     //visible, or -1

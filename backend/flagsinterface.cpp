@@ -172,8 +172,8 @@ int FlagsInterface::flag(double latitude, double longitude,
     //the caller know what the index was and they can
     //select it if that's appropriate.
     setCount(flagModel()->count());
-    //persist to disk right away, matching flagAtLatLon() behavior
-    //(prevents losing flags on crashes and keeps Flags.txt in sync)
+    //schedule a debounced save (prevents losing flags on crashes,
+    //coalesces bursts of flag edits into one Flags.txt write)
     emit saveFlags();
     updateFlagProperties();
     return count; //return index of the added flag.
@@ -187,7 +187,7 @@ int FlagsInterface::flagAtLatLon(double latitude, double longitude, Color color)
     pn.ConvertWGS84ToLocal(latitude, longitude, northing, easting);
 
     int idx = flag(latitude, longitude, easting, northing, 0, color, QString());
-    emit saveFlags(); //persist to disk right away, like C# does
+    // flag() already emitted saveFlags; no second save needed here
     updateFlagProperties();
     return idx;
 }

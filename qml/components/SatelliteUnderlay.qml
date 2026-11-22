@@ -29,15 +29,9 @@ Loader {
     active: shown && metersPerPixel > 0
             && (Backend.pn.latStart !== 0 || Backend.pn.lonStart !== 0)
 
-    Plugin {
+    // Phase 0.7: shared plugin config (same tile cache as all other map views)
+    SatelliteMapPlugin {
         id: satellitePlugin
-        name: "osm"
-        parameters: [
-            PluginParameter {
-                name: "osm.mapping.host"
-                value: "http://mt1.google.com/vt/lyrs=s&x=%x&y=%y&z=%z"
-            }
-        ]
     }
 
     sourceComponent: Map {

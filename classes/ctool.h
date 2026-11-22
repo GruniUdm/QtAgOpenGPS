@@ -8,6 +8,7 @@
 #include <QColor>
 #include <QElapsedTimer>
 #include <QImage>
+#include <QMutex>
 #include "vec3.h"
 #include "sectionstate.h"
 
@@ -103,6 +104,10 @@ public:
 
     //list of patches to save to disk at next opportunity
     QVector<QSharedPointer<PatchTriangleList>> patchSaveList;
+
+    // Phase 0.4: shared with FormGPS (set in its ctor); guards patchSaveList
+    // against concurrent appends (GPS thread) and swaps (save paths)
+    QMutex *saveBuffersMutex = nullptr;
 
     //list of patches, one per section.  each one has a list of
     //individual patches.

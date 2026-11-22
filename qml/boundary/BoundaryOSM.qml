@@ -17,18 +17,9 @@ Popup{
     property bool isInitialized: false
     property int currentPointsCount: 0
 
-    Plugin {
+    // Phase 0.7: shared plugin config (same tile cache as all other map views)
+    SatelliteMapPlugin {
         id: osmSatellitePlugin
-        name: "osm"
-        parameters: [
-            PluginParameter {
-                name: "osm.mapping.host"
-                //value: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/%z/%y/%x"
-                //value: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
-                //value: "https://tiles.arcgis.com/tiles/nGt4QxSblgDfeJn9/arcgis/rest/services/WorldImagery/MapServer/tile/%z/%y/%x"
-                value: "http://mt1.google.com/vt/lyrs=s&x=%x&y=%y&z=%z"
-            }
-        ]
     }
 
     function show(){

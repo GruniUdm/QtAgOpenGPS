@@ -6,6 +6,7 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QFile>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <QDir>
 #include <QDataStream>
@@ -44,8 +45,9 @@ SettingsManager::SettingsManager(QObject *parent) : QObject(parent), m_disableAu
 SettingsManager::~SettingsManager()
 {
     if (m_qsettings) {
-        // Qt6 architecture: Properties save automatically in setters
-        // No manual save needed - QSettings sync() called in every setter
+        // Phase 0.6: setters only schedule a debounced sync; flush pending
+        // INI changes here (QSettings dtor would sync too, be explicit)
+        m_qsettings->sync();
         delete m_qsettings;
     }
 }
@@ -147,7 +149,8 @@ bool SettingsManager::saveJson(QString filename)
     qDebug() << "saveJson: Mutex released, starting file operations";
 
     // File I/O operations OUTSIDE mutex scope (no thread conflict)
-    QFile savefile(filename);
+    // Phase 0.5: atomic write so a crash mid-save cannot corrupt the profile
+    QSaveFile savefile(filename);
     qDebug() << "saveJson: Attempting to open file" << filename;
     if (!savefile.open(QIODevice::WriteOnly)) {
         qWarning() << "SettingsManager: Could not save json settings file" << filename;
@@ -156,9 +159,11 @@ bool SettingsManager::saveJson(QString filename)
     qDebug() << "saveJson: File opened successfully, writing JSON";
 
     savefile.write(QJsonDocument(jsonData).toJson());
-    qDebug() << "saveJson: JSON written, closing file";
-    savefile.close();
-    qDebug() << "saveJson: File closed, operation completed successfully";
+    if (!savefile.commit()) {
+        qWarning() << "SettingsManager: Could not commit json settings file" << filename;
+        return false;
+    }
+    qDebug() << "saveJson: File committed, operation completed successfully";
     return true;
 }
 
@@ -324,6 +329,7 @@ void SettingsManager::initDebounceTimers()
     connect(m_vehicleDebounceTimer, &QTimer::timeout, this, [this]() {
         QString profilePath = getActiveVehicleProfile();
         if (!profilePath.isEmpty()) {
+            m_qsettings->sync();
             saveJson(profilePath);
             qDebug() << "SettingsManager: Debounced auto-save to vehicle profile completed:" << profilePath;
         }
@@ -335,10 +341,24 @@ void SettingsManager::initDebounceTimers()
     connect(m_fieldDebounceTimer, &QTimer::timeout, this, [this]() {
         QString profilePath = getActiveFieldProfile();
         if (!profilePath.isEmpty()) {
+            m_qsettings->sync();
             saveJson(profilePath);
             qDebug() << "SettingsManager: Debounced auto-save to field profile completed:" << profilePath;
         }
     });
+
+    // Phase 0.6: coalesce INI writes instead of sync() in every setter
+    m_iniSyncTimer = new QTimer(this);
+    m_iniSyncTimer->setSingleShot(true);
+    m_iniSyncTimer->setInterval(2000);
+    connect(m_iniSyncTimer, &QTimer::timeout, this, [this]() {
+        m_qsettings->sync();
+    });
+}
+
+void SettingsManager::scheduleIniSync()
+{
+    m_iniSyncTimer->start(); // Restart timer, cancels previous
 }
 
 void SettingsManager::saveToActiveProfile()

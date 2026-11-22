@@ -42,6 +42,10 @@ FormGPS::FormGPS(QWidget *parent) : QQmlApplicationEngine(parent)
     s_instance = this;
     qDebug() << "FormGPS constructor START";
 
+    // Phase 0.4: CTool appends to patchSaveList from the GUI thread
+    // (ProcessLookAhead) while the GPS thread appends too; share the mutex
+    tool.saveBuffersMutex = &saveBuffersMutex;
+
     // PHASE 6.0.33: Initialize raw GPS position (two-buffer pattern)
     m_rawGpsPosition = {0.0, 0.0};   // Will be updated when first NMEA packet arrives
 
@@ -532,7 +536,10 @@ void FormGPS::JobClose()
     RecordedPath::instance()->m_recordedPathProperties->set_menuOpen(false);
     RecordedPath::instance()->m_recordedPathProperties->set_visible(false);
 
-    sbGrid.clear();
+    {
+        QMutexLocker locker(&saveBuffersMutex);
+        sbGrid.clear();
+    }
 
     //reset field offsets
     // Offset Fix: keep offset when feature_isKeepOffsetFixOn is enabled (matches C# isKeepOffsetsOn)
@@ -758,10 +765,17 @@ void FormGPS::FileSaveEverythingBeforeClosingField(bool saveVehicle)
 
     if (! Backend::instance()->isJobStarted()) return;
 
+    // Phase 0.4: let any background autosave finish before we append to the
+    // same files synchronously
+    flushPendingFieldAutoSave();
+
     qDebug() << "Test3";
     lock.lockForWrite();
     //turn off contour line if on
-    if (ct.isContourOn) ct.StopContourLine(contourSaveList);
+    if (ct.isContourOn) {
+        QMutexLocker locker(&saveBuffersMutex);
+        ct.StopContourLine(contourSaveList);
+    }
 
     //turn off all the sections
     for (int j = 0; j < tool.numOfSections; j++)
@@ -771,13 +785,16 @@ void FormGPS::FileSaveEverythingBeforeClosingField(bool saveVehicle)
     }
 
     //turn off patching
-    for (int j = 0; j < tool.triStrip.count(); j++)
     {
-        if (tool.triStrip[j].isDrawing)
-            tool.triStrip[j].TurnMappingOff(tool.secColors[j],
-                                       tool.section[tool.triStrip[j].currentStartSectionNum].leftPoint,
-                                       tool.section[tool.triStrip[j].currentEndSectionNum].rightPoint,
-                                       tool.patchSaveList);
+        QMutexLocker locker(&saveBuffersMutex);
+        for (int j = 0; j < tool.triStrip.count(); j++)
+        {
+            if (tool.triStrip[j].isDrawing)
+                tool.triStrip[j].TurnMappingOff(tool.secColors[j],
+                                           tool.section[tool.triStrip[j].currentStartSectionNum].leftPoint,
+                                           tool.section[tool.triStrip[j].currentEndSectionNum].rightPoint,
+                                           tool.patchSaveList);
+        }
     }
     lock.unlock();
     qDebug() << "Test4";
@@ -792,7 +809,7 @@ void FormGPS::FileSaveEverythingBeforeClosingField(bool saveVehicle)
     qDebug() << "Starting FileSaveTracks()";
     FileSaveTracks();
     qDebug() << "Starting FileSaveFlags()";
-    FileSaveFlags();
+    fileSaveFlagsNow();
     qDebug() << "Starting Yield::saveYieldData()";
     Yield::instance()->saveYieldData(currentFieldDirectory);
     qDebug() << "Starting ExportFieldAs_KML()";

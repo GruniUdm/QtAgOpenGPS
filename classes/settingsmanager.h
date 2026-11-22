@@ -589,7 +589,9 @@ private:
     // Debouncing system for multiple rapid saves
     QTimer* m_vehicleDebounceTimer;
     QTimer* m_fieldDebounceTimer;
+    QTimer* m_iniSyncTimer;
     void initDebounceTimers();
+    void scheduleIniSync();
 
     // Flag to disable auto-save during profile loading
     bool m_disableAutoSave;

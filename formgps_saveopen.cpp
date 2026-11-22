@@ -4,6 +4,7 @@
 // Main event loop save/load files from file manager to QtAOG
 #include "formgps.h"
 #include <QDir>
+#include <QSaveFile>
 #include <algorithm>
 #include "cboundarylist.h"
 #include "classes/settingsmanager.h"
@@ -71,7 +72,7 @@ void FormGPS::FileSaveHeadLines()
 
     QString filename = directoryName + "/" + caseInsensitiveFilename(directoryName, "HeadLines.txt");
 
-    QFile headfile(filename);
+    QSaveFile headfile(filename);
     if (!headfile.open(QIODevice::WriteOnly))
     {
         qWarning() << "couldn't open " << filename << "for writing!";
@@ -118,12 +119,16 @@ void FormGPS::FileSaveHeadLines()
     else
     {
         writer << "$HeadLines" << Qt::endl;
+        writer.flush();
+        headfile.commit();
         return;
     }
 
     if (hdl.idx > (hdl.tracksArr.count() - 1)) hdl.idx = hdl.tracksArr.count() - 1;
 
-    headfile.close();
+    writer.flush();
+    if (!headfile.commit())
+        qWarning() << "couldn't commit " << filename;
 }
 
 void FormGPS::FileLoadHeadLines()
@@ -249,7 +254,7 @@ void FormGPS::FileSaveTracks()
 
     int cnt = track.gArr.count();
 
-    QFile curveFile(filename);
+    QSaveFile curveFile(filename);
     if (!curveFile.open(QIODevice::WriteOnly))
     {
         qWarning() << "couldn't open " << filename << "for writing!";
@@ -309,7 +314,9 @@ void FormGPS::FileSaveTracks()
     FileSaveABLines();
     FileSaveCurveLines();
 
-    curveFile.close();
+    writer.flush();
+    if (!curveFile.commit())
+        qWarning() << "couldn't commit " << filename;
 }
 
 void FormGPS::FileLoadTracks()
@@ -475,7 +482,7 @@ void FormGPS::FileSaveCurveLines()
 
     int cnt = track.gArr.count();
 
-    QFile curveFile(filename);
+    QSaveFile curveFile(filename);
     if (!curveFile.open(QIODevice::WriteOnly))
     {
         qWarning() << "couldn't open " << filename << "for writing!";
@@ -511,7 +518,9 @@ void FormGPS::FileSaveCurveLines()
         }
     }
 
-    curveFile.close();
+    writer.flush();
+    if (!curveFile.commit())
+        qWarning() << "couldn't commit " << filename;
 }
 
 void FormGPS::FileLoadCurveLines()
@@ -651,7 +660,7 @@ void FormGPS::FileSaveABLines()
 
     QString filename = directoryName + "/" + caseInsensitiveFilename(directoryName, "ABLines.txt" );
 
-    QFile lineFile(filename);
+    QSaveFile lineFile(filename);
     if (!lineFile.open(QIODevice::WriteOnly))
     {
         qWarning() << "Couldn't open " << filename << "for writing!";
@@ -679,7 +688,9 @@ void FormGPS::FileSaveABLines()
         }
     }
 
-    lineFile.close();
+    writer.flush();
+    if (!lineFile.commit())
+        qWarning() << "couldn't commit " << filename;
 }
 
 void FormGPS::FileLoadABLines()
@@ -759,7 +770,7 @@ void FormGPS::FileLoadABLines()
     linesFile.close();
 }
 
-QMap<QString,QVariant> FormGPS::FileFieldInfo(QString filename)
+QMap<QString,QVariant> FormGPS::FileFieldInfo(QString filename, bool showErrors)
 {
     QMap<QString,QVariant> field_info;
 
@@ -769,7 +780,8 @@ QMap<QString,QVariant> FormGPS::FileFieldInfo(QString filename)
     QFile fieldFile(filename);
     if (!fieldFile.open(QIODevice::ReadOnly))
     {
-        TimedMessageBox(5000, tr("Field Error"), (fieldDir + tr(" is missing Field.txt! It will be ignored and should probably be deleted.")));
+        if (showErrors)
+            TimedMessageBox(5000, tr("Field Error"), (fieldDir + tr(" is missing Field.txt! It will be ignored and should probably be deleted.")));
         return field_info;
     }
 
@@ -1805,7 +1817,7 @@ void FormGPS::FileCreateField()
     }
 
     myFilename = directoryName + "/" + caseInsensitiveFilename(directoryName, "Field.txt");
-    QFile fieldFile(myFilename);
+    QSaveFile fieldFile(myFilename);
     if (!fieldFile.open(QIODevice::WriteOnly))
     {
         qWarning() << "Couldn't open " << myFilename << "for writing!";
@@ -1841,7 +1853,9 @@ void FormGPS::FileCreateField()
     writer << "$ActiveTrackIndex" << Qt::endl;
     writer << track.idx() << Qt::endl;
 
-    fieldFile.close();
+    writer.flush();
+    if (!fieldFile.commit())
+        qWarning() << "couldn't commit " << myFilename;
 }
 
 void FormGPS::FileCreateElevation()
@@ -1875,7 +1889,7 @@ void FormGPS::FileCreateElevation()
     }
 
     myFilename = directoryName + "/" + caseInsensitiveFilename(directoryName, "Elevation.txt");
-    QFile fieldFile(myFilename);
+    QSaveFile fieldFile(myFilename);
     if (!fieldFile.open(QIODevice::WriteOnly))
     {
         qWarning() << "Couldn't open " << myFilename << "for writing!";
@@ -1905,17 +1919,22 @@ void FormGPS::FileCreateElevation()
     writer << pn.latitude << "," << pn.longitude << Qt::endl;
     writer << "Easting,Northing,Elevation,Quality,Heading,Roll" << Qt::endl;
 
-    fieldFile.close();
+    writer.flush();
+    if (!fieldFile.commit())
+        qWarning() << "couldn't commit " << myFilename;
 }
 
 //save field Patches
 void FormGPS::FileSaveSections()
 {
-    if (tool.patchSaveList.count() == 0) return;
-
-    QString myFilename;
-
-    //get the directory and make sure it exists, create if not
+    // Phase 0.4: swap the pending list out under the mutex so the GPS
+    // thread can keep appending while we serialize/write
+    QVector<QSharedPointer<PatchTriangleList>> patches;
+    {
+        QMutexLocker locker(&saveBuffersMutex);
+        patches.swap(tool.patchSaveList);
+    }
+    if (patches.isEmpty()) return;
 
 #ifdef __ANDROID__
     QString directoryName = androidDirectory + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
@@ -1924,14 +1943,21 @@ void FormGPS::FileSaveSections()
                             + "/" + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
 #endif
 
-    myFilename = directoryName + "/" + caseInsensitiveFilename(directoryName, "Sections.txt");
+    writeSectionsBuffer(directoryName, patches);
+}
+
+void FormGPS::writeSectionsBuffer(const QString &directoryName, const QVector<QSharedPointer<PatchTriangleList>> &patches)
+{
+    if (patches.isEmpty()) return;
+
+    QString myFilename = directoryName + "/" + caseInsensitiveFilename(directoryName, "Sections.txt");
 
     // Phase 2.1: Build buffer in RAM, single disk write
     QString buffer;
-    buffer.reserve(tool.patchSaveList.count() * 500);  // Pre-allocate ~500 bytes per patch
+    buffer.reserve(patches.count() * 500);  // Pre-allocate ~500 bytes per patch
 
     //for each patch, write out the list of triangles to the buffer
-    for(const QSharedPointer<QVector<QVector3D>> &triList: std::as_const(tool.patchSaveList))
+    for(const QSharedPointer<PatchTriangleList> &triList: patches)
     {
         int count2 = triList->count();
         buffer += QString::number(count2) + '\n';
@@ -1955,9 +1981,6 @@ void FormGPS::FileSaveSections()
 
     sectionFile.write(buffer.toUtf8());
     sectionFile.close();
-
-    //clear out that patchList and begin adding new ones for next save
-    tool.patchSaveList.clear();
 }
 
 void FormGPS::FileCreateSections()
@@ -1975,14 +1998,15 @@ void FormGPS::FileCreateSections()
 #endif
 
     myFilename = directoryName + "/" + caseInsensitiveFilename(directoryName, "Sections.txt");
-    QFile sectionFile(myFilename);
+    QSaveFile sectionFile(myFilename);
     if (!sectionFile.open(QIODevice::WriteOnly))
     {
         qWarning() << "Couldn't open " << myFilename << "for appending!";
         return;
     }
     //file should now exist; we can close it.
-    sectionFile.close();
+    if (!sectionFile.commit())
+        qWarning() << "couldn't commit " << myFilename;
 
 }
 
@@ -2007,7 +2031,7 @@ void FormGPS::FileCreateBoundary()
 
     QString filename = directoryName + "/" + caseInsensitiveFilename(directoryName, "Boundary.txt");
 
-    QFile boundfile(filename);
+    QSaveFile boundfile(filename);
     if (!boundfile.open(QIODevice::WriteOnly))
     {
         qWarning() << "Couldn't open " << filename << "for writing!";
@@ -2018,6 +2042,10 @@ void FormGPS::FileCreateBoundary()
     writer.setLocale(QLocale::C);
     writer.setRealNumberNotation(QTextStream::FixedNotation);
     writer << "$Boundary" << Qt::endl;
+    writer.flush();
+    if (!boundfile.commit())
+        qWarning() << "couldn't commit " << filename;
+    invalidateFieldListCache();
 }
 
 void FormGPS::FileCreateContour()
@@ -2034,7 +2062,7 @@ void FormGPS::FileCreateContour()
 #endif
 
     myFilename = directoryName + "/" + caseInsensitiveFilename(directoryName, "Contour.txt");
-    QFile contourFile(myFilename);
+    QSaveFile contourFile(myFilename);
     if (!contourFile.open(QIODevice::WriteOnly))
     {
         qWarning() << "Couldn't open " << myFilename << "for appending!";
@@ -2046,15 +2074,20 @@ void FormGPS::FileCreateContour()
     writer.setRealNumberNotation(QTextStream::FixedNotation);
 
     writer << "$Contour" << Qt::endl;
+    writer.flush();
+    if (!contourFile.commit())
+        qWarning() << "couldn't commit " << myFilename;
 }
 
 void FormGPS::FileSaveContour()
 {
-    if (contourSaveList.count() == 0) return;
-
-    QString myFilename;
-
-    //get the directory and make sure it exists, create if not
+    // Phase 0.4: swap under mutex, see FileSaveSections
+    QVector<QSharedPointer<QVector<Vec3>>> strips;
+    {
+        QMutexLocker locker(&saveBuffersMutex);
+        strips.swap(contourSaveList);
+    }
+    if (strips.isEmpty()) return;
 
 #ifdef __ANDROID__
     QString directoryName = androidDirectory + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
@@ -2063,13 +2096,20 @@ void FormGPS::FileSaveContour()
                             + "/" + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
 #endif
 
-    myFilename = directoryName + "/" + caseInsensitiveFilename(directoryName, "Contour.txt");
+    writeContourBuffer(directoryName, strips);
+}
+
+void FormGPS::writeContourBuffer(const QString &directoryName, const QVector<QSharedPointer<QVector<Vec3>>> &strips)
+{
+    if (strips.isEmpty()) return;
+
+    QString myFilename = directoryName + "/" + caseInsensitiveFilename(directoryName, "Contour.txt");
 
     // Phase 2.3: Build buffer in RAM, single disk write
     QString buffer;
-    buffer.reserve(contourSaveList.count() * 300);  // Pre-allocate ~300 bytes per contour strip
+    buffer.reserve(strips.count() * 300);  // Pre-allocate ~300 bytes per contour strip
 
-    for (QSharedPointer<QVector<Vec3>> &triList: contourSaveList)
+    for (const QSharedPointer<QVector<Vec3>> &triList: strips)
     {
         int count2 = triList->count();
         buffer += QString::number(count2) + '\n';
@@ -2093,8 +2133,12 @@ void FormGPS::FileSaveContour()
 
     contourFile.write(buffer.toUtf8());
     contourFile.close();
+}
 
-    contourSaveList.clear();
+void FormGPS::flushPendingFieldAutoSave()
+{
+    if (pendingFieldAutoSave.isRunning())
+        pendingFieldAutoSave.waitForFinished();
 }
 
 void FormGPS::FileSaveBoundary()
@@ -2143,8 +2187,8 @@ void FormGPS::FileSaveBoundary()
         }
     }
 
-    // Single disk write (no intermediate flushes)
-    QFile boundfile(filename);
+    // Single disk write (no intermediate flushes), atomic commit
+    QSaveFile boundfile(filename);
     if (!boundfile.open(QIODevice::WriteOnly))
     {
         qWarning() << "Couldn't open " << filename << "for writing!";
@@ -2152,8 +2196,11 @@ void FormGPS::FileSaveBoundary()
     }
 
     boundfile.write(buffer.toUtf8());
-    boundfile.close();
+    if (!boundfile.commit())
+        qWarning() << "couldn't commit " << filename;
 
+    // Phase 0.1: cached boundary area in the field list is now stale
+    invalidateFieldListCache();
 }
 
 void FormGPS::FileSaveTram()
@@ -2176,7 +2223,7 @@ void FormGPS::FileSaveTram()
 
     QString filename = directoryName + "/" + caseInsensitiveFilename(directoryName, "Tram.txt");
 
-    QFile tramFile(filename);
+    QSaveFile tramFile(filename);
     if (!tramFile.open(QIODevice::WriteOnly))
     {
         qWarning() << "Couldn't open " << filename << "for writing!";
@@ -2234,6 +2281,10 @@ void FormGPS::FileSaveTram()
             }
         }
     }
+
+    writer.flush();
+    if (!tramFile.commit())
+        qWarning() << "couldn't commit " << filename;
 }
 
 void FormGPS::FileSaveHeadland()
@@ -2256,7 +2307,7 @@ void FormGPS::FileSaveHeadland()
 
     QString filename = directoryName + "/" + caseInsensitiveFilename(directoryName, "Headland.txt");
 
-    QFile headfile(filename);
+    QSaveFile headfile(filename);
     if (!headfile.open(QIODevice::WriteOnly))
     {
         qWarning() << "Couldn't open " << filename << "for writing!";
@@ -2283,7 +2334,9 @@ void FormGPS::FileSaveHeadland()
         }
     }
 
-    headfile.close();
+    writer.flush();
+    if (!headfile.commit())
+        qWarning() << "couldn't commit " << filename;
 
 }
 
@@ -2307,7 +2360,7 @@ void FormGPS::FileCreateRecPath()
 
     QString filename = directoryName + "/" + caseInsensitiveFilename(directoryName, "RecPath.txt");
 
-    QFile recpathfile(filename);
+    QSaveFile recpathfile(filename);
     if (!recpathfile.open(QIODevice::WriteOnly))
     {
         qWarning() << "Couldn't open " << filename << "for writing!";
@@ -2321,7 +2374,9 @@ void FormGPS::FileCreateRecPath()
     writer << "$RecPath" << Qt::endl;
     writer << "0" << Qt::endl;
 
-    recpathfile.close();
+    writer.flush();
+    if (!recpathfile.commit())
+        qWarning() << "couldn't commit " << filename;
 
 }
 
@@ -2345,7 +2400,7 @@ void FormGPS::FileSaveRecPath()
 
     QString filename = directoryName + "/" + caseInsensitiveFilename(directoryName, "RecPath.txt");
 
-    QFile recpathfile(filename);
+    QSaveFile recpathfile(filename);
     if (!recpathfile.open(QIODevice::WriteOnly))
     {
         qWarning() << "Couldn't open " << filename << "for writing!";
@@ -2372,7 +2427,9 @@ void FormGPS::FileSaveRecPath()
 
     }
 
-    recpathfile.close();
+    writer.flush();
+    if (!recpathfile.commit())
+        qWarning() << "couldn't commit " << filename;
 
 }
 
@@ -2396,7 +2453,7 @@ void FormGPS::FileSaveRecPath(const QString &filename)
 
     QString filepath = directoryName + "/" + filename;
 
-    QFile recpathfile(filepath);
+    QSaveFile recpathfile(filepath);
     if (!recpathfile.open(QIODevice::WriteOnly))
     {
         qWarning() << "Couldn't open " << filepath << "for writing!";
@@ -2422,7 +2479,9 @@ void FormGPS::FileSaveRecPath(const QString &filename)
                    << RecordedPath::instance()->recList[j].autoBtnState << Qt::endl;
     }
 
-    recpathfile.close();
+    writer.flush();
+    if (!recpathfile.commit())
+        qWarning() << "couldn't commit " << filepath;
     qDebug() << "Path saved to:" << filepath;
 }
 
@@ -2561,6 +2620,15 @@ void FormGPS::FileLoadRecPath(const QString &filename)
 
 void FormGPS::FileSaveFlags()
 {
+    // Phase 0.2: debounce bursts of flag add/delete/edit into a single write.
+    // Field close/creation paths call fileSaveFlagsNow() to flush immediately.
+    flagsSaveTimer.start();
+}
+
+void FormGPS::fileSaveFlagsNow()
+{
+    flagsSaveTimer.stop();
+
     //Saturday, February 11, 2017  -->  7:26:52 AM
     //$FlagsDir
     //Bob_Feb11
@@ -2585,7 +2653,7 @@ void FormGPS::FileSaveFlags()
 
     QString filename = directoryName + "/" + caseInsensitiveFilename(directoryName, "Flags.txt");
 
-    QFile flagsfile(filename);
+    QSaveFile flagsfile(filename);
     if (!flagsfile.open(QIODevice::WriteOnly))
     {
         qWarning() << "Couldn't open " << filename << "for writing!";
@@ -2615,7 +2683,9 @@ void FormGPS::FileSaveFlags()
                << flag.notes << Qt::endl;
     }
 
-    flagsfile.close();
+    writer.flush();
+    if (!flagsfile.commit())
+        qWarning() << "couldn't commit " << filename;
 
 }
 
@@ -2660,7 +2730,13 @@ void FormGPS::FileSaveNMEA()
 
 void FormGPS::FileSaveElevation()
 {
-    CNMEA &pn = *Backend::instance()->pn();
+    // Phase 0.4: swap under mutex, see FileSaveSections
+    QByteArray grid;
+    {
+        QMutexLocker locker(&saveBuffersMutex);
+        grid.swap(sbGrid);
+    }
+    if (grid.isEmpty()) return;
 
 #ifdef __ANDROID__
     QString directoryName = androidDirectory + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
@@ -2668,6 +2744,13 @@ void FormGPS::FileSaveElevation()
     QString directoryName = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
                             + "/" + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
 #endif
+
+    writeElevationBuffer(directoryName, grid);
+}
+
+void FormGPS::writeElevationBuffer(const QString &directoryName, const QByteArray &grid)
+{
+    if (grid.isEmpty()) return;
 
     QDir saveDir(directoryName);
     if (!saveDir.exists()) {
@@ -2687,13 +2770,7 @@ void FormGPS::FileSaveElevation()
         return;
     }
 
-    QTextStream writer(&elevfile);
-    writer.setLocale(QLocale::C);
-
-    writer << sbGrid;
-
-    sbGrid.clear();
-
+    elevfile.write(grid);
     elevfile.close();
 }
 
@@ -2717,7 +2794,7 @@ void FormGPS::ExportFieldAs_KML()
 
     QString filename = directoryName + "/" + caseInsensitiveFilename(directoryName, "Field.kml");
 
-    QFile kmlFile(filename);
+    QSaveFile kmlFile(filename);
     if (!kmlFile.open(QIODevice::WriteOnly)) {
         qWarning() << "Couldn't open " << filename << "for writing!";
         return;
@@ -2773,7 +2850,9 @@ void FormGPS::ExportFieldAs_KML()
     kml << "</Document>" << Qt::endl;
     kml << "</kml>" << Qt::endl;
 
-    kmlFile.close();
+    kml.flush();
+    if (!kmlFile.commit())
+        qWarning() << "couldn't commit " << filename;
 }
 
 QString FormGPS::GetBoundaryPointsLatLon(int bndNum)

@@ -11,6 +11,7 @@
 #include <QMutexLocker>
 #include <QLoggingCategory>
 #include <QFile>
+#include <QSaveFile>
 #include <QTextStream>
 #include <QDir>
 #include <QStandardPaths>
@@ -633,7 +634,7 @@ void Yield::saveYieldData(const QString &fieldDir)
 #endif
 
     QString filePath = dirPath + "/YieldData.txt";
-    QFile file(filePath);
+    QSaveFile file(filePath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         qWarning(yield_log) << "saveYieldData: cannot open" << filePath;
         return;
@@ -666,7 +667,11 @@ void Yield::saveYieldData(const QString &fieldDir)
         }
     }
 
-    file.close();
+    out.flush();
+    if (!file.commit()) {
+        qWarning(yield_log) << "saveYieldData: cannot commit" << filePath;
+        return;
+    }
     m_savedRecordCount = m_records.size();
     qCDebug(yield_log) << "saveYieldData saved" << m_records.size() << "records to" << filePath;
     //writeDiagnostics(QStringLiteral("saveYieldData: %1 records -> %2").arg(m_records.size()).arg(filePath));

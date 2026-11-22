@@ -272,6 +272,9 @@ void FormGPS::on_qml_created(QObject *object, const QUrl &url)
     QDEBUG << "🎯 Connected FieldInterface signals.";
 
     connect(FlagsInterface::instance(), &FlagsInterface::saveFlags, this, &FormGPS::FileSaveFlags);
+    flagsSaveTimer.setSingleShot(true);
+    flagsSaveTimer.setInterval(500);
+    connect(&flagsSaveTimer, &QTimer::timeout, this, &FormGPS::fileSaveFlagsNow);
 
 
     //connect qml button signals to callbacks (it's not automatic with qml)
@@ -632,9 +635,16 @@ void FormGPS::deleteAppliedArea() {
 
     if (Backend::instance()->isJobStarted())
     {
+        // Phase 0.4: finish any background autosave before truncating the
+        // coverage files it may be appending to
+        flushPendingFieldAutoSave();
+
         LayerService::instance()->clearAllLayers();
         //clear out the contour Lists
-        ct.StopContourLine(contourSaveList);
+        {
+            QMutexLocker locker(&saveBuffersMutex);
+            ct.StopContourLine(contourSaveList);
+        }
         ct.ResetContour();
 
         Backend::instance()->currentField_setWorkedAreaTotal(0);
@@ -649,7 +659,10 @@ void FormGPS::deleteAppliedArea() {
 
         tool.patchesBufferDirty=true;
         //patchSaveList.clear();
-        tool.patchSaveList.clear();
+        {
+            QMutexLocker locker(&saveBuffersMutex);
+            tool.patchSaveList.clear();
+        }
 
         // Clear yield data too
         Yield::instance()->clearRecords();

@@ -47,6 +47,8 @@
 #include <QVector>
 #include <QDateTime>
 #include <QDebug>
+#include <QMutex>
+#include <QFuture>
 
 //forward declare classes referred to below, to break circular
 //references in the code
@@ -104,6 +106,7 @@ public:
     QSignalMapper *sectionButtonsSignalMapper;
     QTimer *tmrWatchdog;
     QTimer timerGPS;  // Phase 6.0.24: Fixed 40 Hz timer for real GPS mode (like timerSim for simulation)
+    QTimer flagsSaveTimer;  // Phase 0.2: debounce Flags.txt rewrites
 
     /***************************
      * Qt and QML GUI elements *
@@ -448,7 +451,7 @@ public:
     void FileSaveABLines();
     void FileLoadABLines();
     bool FileOpenField(QString fieldDir, int flags = -1);
-    QMap<QString, QVariant> FileFieldInfo(QString fieldDir);
+    QMap<QString, QVariant> FileFieldInfo(QString fieldDir, bool showErrors = true);
     void FileCreateField();
     void FileCreateElevation();
     void FileSaveSections();
@@ -465,8 +468,26 @@ public:
     void FileLoadRecPath();
     void FileLoadRecPath(const QString &filename);
     void FileSaveFlags();
+    void fileSaveFlagsNow();
     void FileSaveNMEA();
     void FileSaveElevation();
+
+    // Phase 0.4: background coverage autosave. The GPS thread appends to
+    // tool.patchSaveList / contourSaveList / sbGrid; saveBuffersMutex guards
+    // all three. Writers swap the buffers out and serialize them off-thread.
+    QMutex saveBuffersMutex;
+    QFuture<void> pendingFieldAutoSave;
+    void flushPendingFieldAutoSave();
+    static void writeSectionsBuffer(const QString &directoryName, const QVector<QSharedPointer<PatchTriangleList>> &patches);
+    static void writeContourBuffer(const QString &directoryName, const QVector<QSharedPointer<QVector<Vec3>>> &strips);
+    static void writeElevationBuffer(const QString &directoryName, const QByteArray &grid);
+
+    // Phase 0.1: cached field list; rescan happens off the GUI thread and
+    // only after invalidation (create/delete/import/boundary save)
+    QMutex fieldListCacheMutex;
+    QList<QVariant> cachedFieldList;
+    bool fieldListDirty = true;
+    bool fieldListScanRunning = false;
     Q_INVOKABLE void ExportFieldAs_KML();
     QString GetBoundaryPointsLatLon(int bndNum);
 
@@ -674,6 +695,7 @@ public slots:
 
     //field callbacks
     void field_update_list();
+    void invalidateFieldListCache();
     void field_close();
     void field_open(QString field_name);
     void field_new(QString field_name);

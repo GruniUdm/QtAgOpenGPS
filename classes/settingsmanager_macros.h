@@ -48,9 +48,8 @@
     void SettingsManager::setterName(const type& value) { \
         m_##name.setValue(value); \
         m_qsettings->setValue(iniKey, QVariant::fromValue(value)); \
-        m_qsettings->sync(); \
+        scheduleIniSync(); \
         emit iniGroup##GroupChanged(); \
-        qDebug() << "SettingsManager: save" << iniKey << value; \
         saveToActiveProfile(); \
     } \
     QBindable<type> SettingsManager::bindable##name() { \
