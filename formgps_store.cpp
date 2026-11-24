@@ -1,0 +1,1111 @@
+// Copyright (C) 2024 Michael Torrie and the QtAgOpenGPS Dev Team
+// SPDX-License-Identifier: GNU General Public License v3.0 or later
+//
+// Phase 1 (plan 3.4): GeoPackage-backed field open/save. When the current
+// field lives in the shared GeoPackage (m_storeFieldId > 0) the FileOpen/
+// FileSave entry points in formgps_saveopen.cpp delegate here instead of
+// touching the legacy txt files.
+#include "formgps.h"
+#include "backend.h"
+#include "backendaccess.h"
+#include "backend/fieldstore.h"
+#include "cnmea.h"
+#include "flagsinterface.h"
+#include "boundaryinterface.h"
+#include "recordedpath.h"
+#include "worldgrid.h"
+#include "siminterface.h"
+#include "camera.h"
+#include "mainwindowstate.h"
+#include "backend/layerservice.h"
+#include "scenegraph/layertypes.h"
+#include "backend/yield.h"
+#include "classes/settingsmanager.h"
+#include "classes/ctram.h"
+#include "classes/cheadline.h"
+#include "classes/cboundarylist.h"
+#include "glm.h"
+
+#include <QColor>
+#include <QtMath>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <cmath>
+
+namespace {
+
+StorePt toStore(const Vec3 &v) { return StorePt{ v.easting, v.northing, v.heading }; }
+Vec3 fromStore(const StorePt &p) { return Vec3(p.e, p.n, p.h); }
+
+QVector<StorePt> toStorePts(const QVector<Vec3> &in)
+{
+    QVector<StorePt> out;
+    out.reserve(in.size());
+    for (const Vec3 &v : in) out.append(toStore(v));
+    return out;
+}
+
+QVector<Vec3> fromStorePts(const QVector<StorePt> &in)
+{
+    QVector<Vec3> out;
+    out.reserve(in.size());
+    for (const StorePt &p : in) out.append(fromStore(p));
+    return out;
+}
+
+QVector<QPointF> vec2ToPts(const QVector<Vec2> &in)
+{
+    QVector<QPointF> out;
+    out.reserve(in.size());
+    for (const Vec2 &v : in) out.append(QPointF(v.easting, v.northing));
+    return out;
+}
+
+QVector<Vec2> ptsToVec2(const QVector<QPointF> &in)
+{
+    QVector<Vec2> out;
+    out.reserve(in.size());
+    for (const QPointF &p : in) out.append(Vec2(p.x(), p.y()));
+    return out;
+}
+
+quint32 colorToRgb(const QColor &c) { return c.rgba(); }
+
+// rebuild the ear-clipped polygon exactly like FileOpenField does
+void buildFenceLineEar(CBoundaryList &b)
+{
+    double delta = 0;
+    b.fenceLineEar.clear();
+    b.fenceLineEar.reserve(b.fenceLine.count());
+    for (int i = 0; i < b.fenceLine.count(); i++) {
+        if (i == 0) {
+            b.fenceLineEar.append(Vec2(b.fenceLine[i].easting, b.fenceLine[i].northing));
+            continue;
+        }
+        delta += (b.fenceLine[i - 1].heading - b.fenceLine[i].heading);
+        if (std::fabs(delta) > 0.005) {
+            b.fenceLineEar.append(Vec2(b.fenceLine[i].easting, b.fenceLine[i].northing));
+            delta = 0;
+        }
+    }
+}
+
+} // namespace
+
+// ===========================================================================
+// Open
+// ===========================================================================
+bool FormGPS::fileOpenFieldFromStore(int fieldId, int flags)
+{
+    CNMEA &pn = *Backend::instance()->pn();
+    WorldGrid &worldGrid = *WorldGrid::instance();
+    BACKEND_TRACK(track);
+    CContour &ct = track.contour;
+    Camera &camera = *Camera::instance();
+    FieldStore *store = FieldStore::instance();
+
+    FieldRecord rec;
+    if (!store->fieldById(fieldId, rec))
+        return false;
+
+    JobClose();
+    JobNew();
+    bnd.loadSettings();
+
+    currentFieldDirectory = rec.name;
+    SettingsManager::instance()->setF_currentDir(currentFieldDirectory);
+
+    pn.setLatStart(rec.originLat);
+    pn.setLonStart(rec.originLon);
+    track.setIdx(rec.activeTrackIndex);
+
+    if (SimInterface::instance()->isRunning()) {
+        pn.latitude = pn.latStart();
+        pn.longitude = pn.lonStart();
+        SettingsManager::instance()->setGps_simLatitude(pn.latStart());
+        SettingsManager::instance()->setGps_simLongitude(pn.lonStart());
+        SimInterface::instance()->reset();
+    }
+    pn.SetLocalMetersPerDegree();
+
+    // ---- tracks ----
+    if (flags & LOAD_LINES) {
+        int savedIdx = track.idx();
+        track.gArr.clear();
+        const QList<TrackRec> trs = store->loadTracks(fieldId);
+        for (const TrackRec &t : trs) {
+            CTrk k;
+            k.name = t.name;
+            k.heading = t.heading;
+            k.ptA = Vec2(t.ptA.e, t.ptA.n);
+            k.ptB = Vec2(t.ptB.e, t.ptB.n);
+            k.nudgeDistance = t.nudge;
+            k.mode = t.mode;
+            k.isVisible = t.visible;
+            k.curvePts = fromStorePts(t.curvePts);
+            track.gArr.append(k);
+        }
+        track.reloadModel();
+        if (savedIdx >= 0 && savedIdx < track.gArr.count()) track.setIdx(savedIdx);
+        else if (track.gArr.count() > 0) track.setIdx(0);
+        else track.setIdx(-1);
+    }
+
+    // ---- coverage patches ----
+    if (flags & LOAD_MAPPING) {
+        const QList<PatchRec> patches = store->loadPatches(fieldId);
+        QVector<QSharedPointer<PatchTriangleList>> localPatchList;
+        QVector<QSharedPointer<PatchBoundingBox>> localBB;
+        double workedArea = 0;
+        QVector<CoverageTriangle> layerTriangles;
+        bool dayMode = SettingsManager::instance()->display_isDayMode();
+
+        for (const PatchRec &p : patches) {
+            auto tl = QSharedPointer<PatchTriangleList>::create();
+            auto bb = QSharedPointer<PatchBoundingBox>::create();
+            QColor col = QColor::fromRgba(p.color);
+            tl->append(QVector3D(col.redF(), col.greenF(), col.blueF()));
+            if (!p.strip.isEmpty()) {
+                bb->minx = bb->maxx = (float)p.strip[0].x();
+                bb->miny = bb->maxy = (float)p.strip[0].y();
+            }
+            for (const QPointF &pt : p.strip) {
+                tl->append(QVector3D(pt.x(), pt.y(), 0));
+                bb->minx = qMin(bb->minx, (float)pt.x());
+                bb->maxx = qMax(bb->maxx, (float)pt.x());
+                bb->miny = qMin(bb->miny, (float)pt.y());
+                bb->maxy = qMax(bb->maxy, (float)pt.y());
+            }
+            localPatchList.append(tl);
+            localBB.append(bb);
+
+            // worked area + render triangles from the strip
+            QColor drawCol = col;
+            drawCol.setAlpha(dayMode ? 152 : 76);
+            int n = p.strip.size();
+            for (int i = 0; i + 2 < n; i++) {
+                const QPointF &a = p.strip[i];
+                const QPointF &b = p.strip[i + 1];
+                const QPointF &c = p.strip[i + 2];
+                double cross = a.x() * (b.y() - c.y()) + b.x() * (c.y() - a.y())
+                             + c.x() * (a.y() - b.y());
+                workedArea += std::fabs(cross * 0.5);
+                QVector3D v0(a.x(), a.y(), 0), v1(b.x(), b.y(), 0), v2(c.x(), c.y(), 0);
+                if (i % 2 == 0) layerTriangles.append(CoverageTriangle(v0, v1, v2, drawCol));
+                else layerTriangles.append(CoverageTriangle(v1, v0, v2, drawCol));
+            }
+        }
+
+        lock.lockForWrite();
+        Backend::instance()->currentField_setDistanceUser(0.0);
+        tool.triStrip[0].triangleList = localPatchList.isEmpty()
+            ? QSharedPointer<PatchTriangleList>::create() : localPatchList.last();
+        tool.triStrip[0].patchList = localPatchList;
+        tool.triStrip[0].patchBoundingBoxList = localBB;
+        tool.patchesBufferDirty = true;
+        Backend::instance()->currentField_addWorkedAreaTotal(workedArea);
+        lock.unlock();
+
+        LayerService::instance()->clearAllLayers();
+        if (!layerTriangles.isEmpty())
+            LayerService::instance()->addTrianglesToDefault(layerTriangles);
+    }
+
+    // ---- yield ----
+    Yield::instance()->loadYieldDataFromStore(fieldId);
+    Yield::instance()->recalculateAll();
+
+    // ---- contour ----
+    {
+        const QList<ContourRec> cs = store->loadContours(fieldId);
+        QVector<QSharedPointer<QVector<Vec3>>> localStripList;
+        for (const ContourRec &c : cs) {
+            auto ptList = QSharedPointer<QVector<Vec3>>::create();
+            *ptList = fromStorePts(c.pts);
+            localStripList.append(ptList);
+        }
+        lock.lockForWrite();
+        ct.ptList = localStripList.isEmpty() ? QSharedPointer<QVector<Vec3>>::create() : localStripList.last();
+        ct.stripList = localStripList;
+        lock.unlock();
+    }
+
+    // ---- flags ----
+    if (flags & LOAD_FLAGS) {
+        FlagsInterface::instance()->flagModel()->clear();
+        const QList<FlagRec> fls = store->loadFlags(fieldId);
+        lock.lockForWrite();
+        for (const FlagRec &f : fls) {
+            FlagModel::Flag flagPt({ f.flagId, f.color, f.lat, f.lon, f.heading, f.e, f.n, f.notes });
+            FlagsInterface::instance()->flagModel()->addFlag(flagPt);
+        }
+        lock.unlock();
+        FlagsInterface::instance()->syncCount();
+    }
+
+    // ---- boundaries ----
+    {
+        const QList<BoundaryRec> bs = store->loadBoundaries(fieldId);
+        QVector<CBoundaryList> localBndList;
+        int k = 0;
+        for (const BoundaryRec &b : bs) {
+            CBoundaryList nb;
+            nb.isDriveThru = b.driveThru;
+            nb.fenceLine = fromStorePts(b.pts);
+            nb.CalculateFenceArea(k);
+            buildFenceLineEar(nb);
+            localBndList.append(nb);
+            k++;
+        }
+        lock.lockForWrite();
+        bnd.bndList = localBndList;
+        calculateMinMax();
+        bnd.BuildTurnLines();
+        BoundaryInterface::instance()->set_count(bnd.bndList.count());
+        lock.unlock();
+    }
+
+    // ---- headland ----
+    if (flags & LOAD_HEADLAND) {
+        const QList<HeadlandRec> hs = store->loadHeadlands(fieldId);
+        lock.lockForWrite();
+        for (const HeadlandRec &h : hs) {
+            if (bnd.bndList.count() > h.boundaryIndex)
+                bnd.bndList[h.boundaryIndex].hdLine = fromStorePts(h.pts);
+        }
+        lock.unlock();
+        MainWindowState::instance()->set_isHeadlandOn(
+            bnd.bndList.count() > 0 && bnd.bndList[0].hdLine.count() > 0);
+    }
+
+    // ---- tram ----
+    {
+        TramRec tr = store->loadTram(fieldId);
+        lock.lockForWrite();
+        tram.tramBndOuterArr = ptsToVec2(tr.outer);
+        tram.tramBndInnerArr = ptsToVec2(tr.inner);
+        tram.tramList.clear();
+        tram.displayMode = tr.outer.isEmpty() ? 0 : 1;
+        for (const QVector<QPointF> &line : tr.lines) {
+            tram.tramArr = QSharedPointer<QVector<Vec2>>::create();
+            *tram.tramArr = ptsToVec2(line);
+            tram.tramList.append(tram.tramArr);
+        }
+        FixTramModeButton();
+        camera.SetZoom();
+        lock.unlock();
+    }
+
+    // ---- recorded path (the unnamed "RecPath" record) ----
+    {
+        const QList<RecPathRec> rps = store->loadRecPaths(fieldId);
+        RecordedPath::instance()->recList.clear();
+        for (const RecPathRec &rp : rps) {
+            if (rp.name != QLatin1String("RecPath")) continue;
+            for (const RecPathPtRec &p : rp.pts)
+                RecordedPath::instance()->recList.append(
+                    CRecPathPt(p.e, p.n, p.heading, p.speed, p.work));
+        }
+        if (RecordedPath::instance()->recList.count() > 0)
+            RecordedPath::instance()->updateInterface();
+    }
+
+    // ---- head lines ----
+    {
+        const QList<HeadlineRec> hls = store->loadHeadlines(fieldId);
+        hdl.tracksArr.clear();
+        for (const HeadlineRec &h : hls) {
+            CHeadPath hp;
+            hp.name = h.name;
+            hp.moveDistance = h.moveDistance;
+            hp.mode = h.mode;
+            hp.a_point = h.aPoint;
+            hp.trackPts = fromStorePts(h.pts);
+            hdl.tracksArr.append(hp);
+        }
+    }
+
+    // ---- settings profile ----
+    SettingsManager::instance()->setActiveStoreFieldProfile(fieldId);
+
+    worldGrid.set_isGeoMap(false);
+    BoundaryInterface::instance()->set_count(bnd.bndList.count());
+    track.updateInterface();
+    return true;
+}
+
+// ===========================================================================
+// Create
+// ===========================================================================
+int FormGPS::storeCreateField()
+{
+    CNMEA &pn = *Backend::instance()->pn();
+    FieldRecord rec;
+    rec.name = currentFieldDirectory;
+    rec.originLat = pn.latStart();
+    rec.originLon = pn.lonStart();
+    rec.startFixLat = pn.latStart();
+    rec.startFixLon = pn.lonStart();
+    BACKEND_TRACK(track);
+    rec.activeTrackIndex = track.idx();
+    int id = FieldStore::instance()->createField(rec);
+    m_storeFieldId = id;
+    return id;
+}
+
+// ===========================================================================
+// Save (live state -> store)
+// ===========================================================================
+void FormGPS::storeSaveBoundary()
+{
+    QList<BoundaryRec> recs;
+    for (int i = 0; i < bnd.bndList.count(); i++) {
+        BoundaryRec r;
+        r.driveThru = bnd.bndList[i].isDriveThru;
+        r.pts = toStorePts(bnd.bndList[i].fenceLine);
+        recs.append(r);
+    }
+    FieldStore::instance()->saveBoundaries(m_storeFieldId, recs);
+    if (!recs.isEmpty()) {
+        // recompute area from the first boundary (shoelace)
+        const QVector<StorePt> &pts = recs[0].pts;
+        double area = -10;
+        if (pts.size() >= 4) {
+            double a = 0;
+            int j = pts.size() - 1;
+            for (int i = 0; i < pts.size(); j = i++)
+                a += (pts[j].e + pts[i].e) * (pts[j].n - pts[i].n);
+            area = std::fabs(a) / 2.0;
+        }
+        FieldStore::instance()->setFieldArea(m_storeFieldId, area);
+    }
+    invalidateFieldListCache();
+}
+
+void FormGPS::storeSaveTracks()
+{
+    BACKEND_TRACK(track);
+    QList<TrackRec> recs;
+    for (const CTrk &k : track.gArr) {
+        TrackRec r;
+        r.name = k.name;
+        r.mode = k.mode;
+        r.heading = k.heading;
+        r.ptA = StorePt{ k.ptA.easting, k.ptA.northing, 0 };
+        r.ptB = StorePt{ k.ptB.easting, k.ptB.northing, 0 };
+        r.nudge = k.nudgeDistance;
+        r.visible = k.isVisible;
+        r.curvePts = toStorePts(k.curvePts);
+        recs.append(r);
+    }
+    FieldStore::instance()->saveTracks(m_storeFieldId, recs);
+}
+
+void FormGPS::storeSaveFlags()
+{
+    QList<FlagRec> recs;
+    FlagModel *m = FlagsInterface::instance()->flagModel();
+    for (int i = 1; i <= m->count(); i++) {
+        FlagModel::Flag f = m->flagAt(i);
+        FlagRec r;
+        r.lat = f.latitude; r.lon = f.longitude;
+        r.e = f.easting; r.n = f.northing;
+        r.heading = f.heading;
+        r.color = f.color; r.flagId = f.id;
+        r.notes = f.notes;
+        recs.append(r);
+    }
+    FieldStore::instance()->saveFlags(m_storeFieldId, recs);
+}
+
+void FormGPS::storeSaveSections()
+{
+    QVector<QSharedPointer<PatchTriangleList>> pending;
+    {
+        QMutexLocker locker(&saveBuffersMutex);
+        pending.swap(tool.patchSaveList);
+    }
+    if (pending.isEmpty()) return;
+    QList<PatchRec> recs;
+    for (const QSharedPointer<PatchTriangleList> &tl : pending) {
+        if (tl->count() < 4) continue;
+        PatchRec r;
+        const QVector3D &cv = (*tl)[0];
+        r.color = QColor::fromRgbF(cv.x(), cv.y(), cv.z()).rgba();
+        r.strip.reserve(tl->count() - 1);
+        for (int i = 1; i < tl->count(); i++)
+            r.strip.append(QPointF((*tl)[i].x(), (*tl)[i].y()));
+        recs.append(r);
+    }
+    FieldStore::instance()->appendPatches(m_storeFieldId, recs);
+}
+
+void FormGPS::storeSaveContour()
+{
+    QVector<QSharedPointer<QVector<Vec3>>> pending;
+    {
+        QMutexLocker locker(&saveBuffersMutex);
+        pending.swap(contourSaveList);
+    }
+    if (pending.isEmpty()) return;
+    QList<ContourRec> recs;
+    for (const QSharedPointer<QVector<Vec3>> &s : pending) {
+        ContourRec r;
+        r.pts = toStorePts(*s);
+        recs.append(r);
+    }
+    FieldStore::instance()->appendContours(m_storeFieldId, recs);
+}
+
+void FormGPS::storeSaveHeadland()
+{
+    QList<HeadlandRec> recs;
+    for (int i = 0; i < bnd.bndList.count(); i++) {
+        if (bnd.bndList[i].hdLine.isEmpty()) continue;
+        HeadlandRec r;
+        r.boundaryIndex = i;
+        r.pts = toStorePts(bnd.bndList[i].hdLine);
+        recs.append(r);
+    }
+    FieldStore::instance()->saveHeadlands(m_storeFieldId, recs);
+}
+
+void FormGPS::storeSaveHeadLines()
+{
+    QList<HeadlineRec> recs;
+    for (const CHeadPath &h : hdl.tracksArr) {
+        HeadlineRec r;
+        r.name = h.name;
+        r.mode = h.mode;
+        r.moveDistance = h.moveDistance;
+        r.aPoint = h.a_point;
+        r.pts = toStorePts(h.trackPts);
+        recs.append(r);
+    }
+    FieldStore::instance()->saveHeadlines(m_storeFieldId, recs);
+}
+
+void FormGPS::storeSaveTram()
+{
+    TramRec r;
+    r.outer = vec2ToPts(tram.tramBndOuterArr);
+    r.inner = vec2ToPts(tram.tramBndInnerArr);
+    for (const QSharedPointer<QVector<Vec2>> &line : tram.tramList)
+        r.lines.append(vec2ToPts(*line));
+    FieldStore::instance()->saveTram(m_storeFieldId, r);
+}
+
+void FormGPS::storeSaveRecPath()
+{
+    RecPathRec r;
+    r.name = QStringLiteral("RecPath");
+    for (const CRecPathPt &p : RecordedPath::instance()->recList)
+        r.pts.append(RecPathPtRec{ p.easting, p.northing, p.heading, p.speed, p.autoBtnState });
+    FieldStore::instance()->saveRecPaths(m_storeFieldId, { r });
+}
+
+void FormGPS::storeSaveElevation()
+{
+    QByteArray grid;
+    {
+        QMutexLocker locker(&saveBuffersMutex);
+        grid.swap(sbGrid);
+    }
+    if (grid.isEmpty()) return;
+    QList<ElevationRowRec> recs;
+    const QStringList lines = QString::fromUtf8(grid).split('\n', Qt::SkipEmptyParts);
+    for (const QString &line : lines) {
+        QStringList parts = line.split(',');
+        if (parts.size() < 6) continue;
+        ElevationRowRec r;
+        r.e = parts[0].toDouble(); r.n = parts[1].toDouble();
+        r.elev = parts[2].toDouble(); r.quality = parts[3].toInt();
+        r.heading = parts[4].toDouble(); r.roll = parts[5].toDouble();
+        recs.append(r);
+    }
+    FieldStore::instance()->appendElevation(m_storeFieldId, recs);
+}
+
+void FormGPS::storeSaveSettings()
+{
+    if (m_storeFieldId <= 0) return;
+    FieldStore::instance()->setFieldSettingsJson(m_storeFieldId, SettingsManager::instance()->toJsonString());
+    FieldRecord rec;
+    if (FieldStore::instance()->fieldById(m_storeFieldId, rec)) {
+        BACKEND_TRACK(track);
+        rec.activeTrackIndex = track.idx();
+        FieldStore::instance()->updateField(rec);
+    }
+}
+// ===========================================================================
+// AgShare JSON export (store -> JSON, same schema as getFieldFullJson)
+// ===========================================================================
+QString FormGPS::storeFieldFullJson(int fieldId)
+{
+    FieldStore *store = FieldStore::instance();
+    FieldRecord rec;
+    if (!store->fieldById(fieldId, rec))
+        return QStringLiteral("{}");
+
+    gpkg::GeoRef ref = gpkg::makeGeoRef(rec.originLat, rec.originLon);
+    auto wgsPt = [&ref](double e, double n, double h) {
+        QPointF p = gpkg::toWgs(ref, e, n);
+        QJsonArray a;
+        a.append(p.y());   // lat
+        a.append(p.x());   // lon
+        a.append(h);
+        return a;
+    };
+    auto wgsPt2 = [&ref](double e, double n) {
+        QPointF p = gpkg::toWgs(ref, e, n);
+        QJsonArray a;
+        a.append(p.y());
+        a.append(p.x());
+        return a;
+    };
+
+    QJsonObject root;
+    root["name"] = rec.name;
+
+    // field metadata
+    QJsonObject field;
+    field["date"] = rec.created;
+    QJsonObject offs;
+    offs["easting"] = rec.offsetE;
+    offs["northing"] = rec.offsetN;
+    field["offsets"] = offs;
+    field["convergence"] = rec.convergence;
+    QJsonObject fix;
+    fix["lat"] = rec.startFixLat;
+    fix["lon"] = rec.startFixLon;
+    field["startFix"] = fix;
+    field["activeTrackIndex"] = rec.activeTrackIndex;
+    root["field"] = field;
+
+    // boundary
+    const QList<BoundaryRec> bs = store->loadBoundaries(fieldId);
+    if (!bs.isEmpty()) {
+        QJsonObject boundary;
+        QJsonArray polygons;
+        bool first = true;
+        for (const BoundaryRec &b : bs) {
+            QJsonArray pts;
+            for (const StorePt &p : b.pts) pts.append(wgsPt(p.e, p.n, p.h));
+            if (pts.isEmpty()) continue;
+            QJsonObject poly;
+            poly["points"] = pts;
+            poly["isDriveThru"] = b.driveThru;
+            polygons.append(poly);
+            if (first) { boundary["isDriveThru"] = b.driveThru; first = false; }
+        }
+        if (!polygons.isEmpty()) {
+            boundary["polygons"] = polygons;
+            root["boundary"] = boundary;
+        }
+    }
+
+    // flags
+    const QList<FlagRec> fls = store->loadFlags(fieldId);
+    if (!fls.isEmpty()) {
+        QJsonArray flags;
+        for (const FlagRec &f : fls) {
+            QJsonObject flag;
+            flag["lat"] = f.lat;
+            flag["lon"] = f.lon;
+            flag["easting"] = f.e;
+            flag["northing"] = f.n;
+            flag["heading"] = f.heading;
+            flag["color"] = f.color;
+            flag["id"] = f.flagId;
+            flag["notes"] = f.notes;
+            flags.append(flag);
+        }
+        root["flags"] = flags;
+    }
+
+    // tracks
+    {
+        QJsonArray tracks;
+        const QList<TrackRec> trs = store->loadTracks(fieldId);
+        for (const TrackRec &t : trs) {
+            QJsonObject track;
+            track["name"] = t.name;
+            track["heading"] = t.heading;
+            QJsonObject pta; pta["easting"] = t.ptA.e; pta["northing"] = t.ptA.n;
+            QJsonObject ptb; ptb["easting"] = t.ptB.e; ptb["northing"] = t.ptB.n;
+            track["ptA"] = pta;
+            track["ptB"] = ptb;
+            track["nudgeDistance"] = t.nudge;
+            track["mode"] = t.mode;
+            track["isVisible"] = t.visible;
+            QJsonArray curvePts;
+            for (const StorePt &p : t.curvePts) curvePts.append(wgsPt(p.e, p.n, p.h));
+            track["curvePts"] = curvePts;
+            tracks.append(track);
+        }
+        root["tracks"] = tracks;
+    }
+
+    // sections (local coords, color vertex first)
+    {
+        const QList<PatchRec> ps = store->loadPatches(fieldId);
+        if (!ps.isEmpty()) {
+            QJsonArray sectionsArray;
+            for (const PatchRec &p : ps) {
+                QJsonArray section;
+                QColor c = QColor::fromRgba(p.color);
+                QJsonArray cv;
+                cv.append(c.redF()); cv.append(c.greenF()); cv.append(c.blueF());
+                section.append(cv);
+                for (const QPointF &pt : p.strip) {
+                    QJsonArray v;
+                    v.append(pt.x()); v.append(pt.y()); v.append(0.0);
+                    section.append(v);
+                }
+                sectionsArray.append(section);
+            }
+            QJsonObject sections;
+            sections["sections"] = sectionsArray;
+            root["sections"] = sections;
+        }
+    }
+
+    // yield
+    {
+        const QList<YieldRecordRec> yrs = store->loadYieldRecords(fieldId);
+        if (!yrs.isEmpty()) {
+            QJsonArray records;
+            for (const YieldRecordRec &r : yrs) {
+                QJsonObject recj;
+                recj["pulseCount"] = r.pulseCount;
+                recj["periodMs"] = r.periodMs;
+                recj["lowTimeMs"] = r.lowTimeMs;
+                recj["speedKph"] = r.speedKph;
+                recj["captureMs"] = r.captureMs;
+                recj["yieldCenHa"] = r.yieldCenHa;
+                recj["patchAreaM2"] = r.patchAreaM2;
+                QJsonArray cmds;
+                for (const YieldCmdRec &c : r.cmds) {
+                    QJsonArray cmd;
+                    cmd.append(c.type); cmd.append(c.index);
+                    cmd.append(c.startSection); cmd.append(c.endSection);
+                    cmd.append(c.lx); cmd.append(c.ly); cmd.append(c.lz);
+                    cmd.append(c.rx); cmd.append(c.ry); cmd.append(c.rz);
+                    cmd.append((qint64)c.color);
+                    cmds.append(cmd);
+                }
+                recj["cmds"] = cmds;
+                records.append(recj);
+            }
+            QJsonObject yieldData;
+            yieldData["records"] = records;
+            root["yieldData"] = yieldData;
+        }
+    }
+
+    // contour
+    {
+        const QList<ContourRec> cs = store->loadContours(fieldId);
+        if (!cs.isEmpty()) {
+            QJsonArray arr;
+            for (const ContourRec &c : cs) {
+                QJsonArray pts;
+                for (const StorePt &p : c.pts) pts.append(wgsPt(p.e, p.n, p.h));
+                QJsonObject strip;
+                strip["numPoints"] = (int)c.pts.size();
+                strip["points"] = pts;
+                arr.append(strip);
+            }
+            root["contour"] = arr;
+        }
+    }
+
+    // headland
+    {
+        const QList<HeadlandRec> hs = store->loadHeadlands(fieldId);
+        if (!hs.isEmpty()) {
+            QJsonArray arr;
+            for (const HeadlandRec &h : hs) {
+                QJsonArray pts;
+                for (const StorePt &p : h.pts) pts.append(wgsPt(p.e, p.n, p.h));
+                QJsonObject poly;
+                poly["points"] = pts;
+                arr.append(poly);
+            }
+            root["headland"] = arr;
+        }
+    }
+
+    // headLines
+    {
+        const QList<HeadlineRec> hls = store->loadHeadlines(fieldId);
+        if (!hls.isEmpty()) {
+            QJsonArray arr;
+            for (const HeadlineRec &h : hls) {
+                QJsonObject hl;
+                hl["name"] = h.name;
+                hl["moveDistance"] = h.moveDistance;
+                hl["mode"] = h.mode;
+                hl["aPoint"] = h.aPoint;
+                QJsonArray pts;
+                for (const StorePt &p : h.pts) pts.append(wgsPt(p.e, p.n, p.h));
+                hl["points"] = pts;
+                arr.append(hl);
+            }
+            root["headLines"] = arr;
+        }
+    }
+
+    // tram
+    {
+        TramRec tr = store->loadTram(fieldId);
+        if (!tr.outer.isEmpty() || !tr.inner.isEmpty()) {
+            QJsonObject tram;
+            auto arr2 = [&wgsPt2](const QVector<QPointF> &pts) {
+                QJsonArray a;
+                for (const QPointF &p : pts) a.append(wgsPt2(p.x(), p.y()));
+                return a;
+            };
+            tram["outer"] = arr2(tr.outer);
+            tram["inner"] = arr2(tr.inner);
+            QJsonArray lines;
+            for (const QVector<QPointF> &line : tr.lines) lines.append(arr2(line));
+            tram["lines"] = lines;
+            root["tram"] = tram;
+        }
+    }
+
+    // recPath + recFiles
+    {
+        const QList<RecPathRec> rps = store->loadRecPaths(fieldId);
+        QJsonObject recFilesObj;
+        for (const RecPathRec &rp : rps) {
+            QJsonArray pts;
+            for (const RecPathPtRec &p : rp.pts) {
+                QJsonArray pt;
+                QPointF w = gpkg::toWgs(ref, p.e, p.n);
+                pt.append(w.y()); pt.append(w.x());
+                pt.append(p.heading); pt.append(p.speed); pt.append(p.work);
+                pts.append(pt);
+            }
+            QJsonObject obj;
+            obj["points"] = pts;
+            if (rp.name == QLatin1String("RecPath")) {
+                if (!pts.isEmpty()) root["recPath"] = obj;
+            } else {
+                recFilesObj[rp.name + ".rec"] = obj;
+            }
+        }
+        if (!recFilesObj.isEmpty()) root["recFiles"] = recFilesObj;
+    }
+
+    // elevation
+    {
+        const QList<ElevationRowRec> ers = store->loadElevation(fieldId);
+        if (!ers.isEmpty()) {
+            QJsonObject elevation;
+            QJsonArray hdr;
+            hdr << "Latitude" << "Longitude" << "Elevation" << "Quality"
+                << "Easting" << "Northing" << "Heading" << "Roll";
+            elevation["header"] = hdr;
+            QJsonArray rows;
+            for (const ElevationRowRec &r : ers) {
+                QPointF w = gpkg::toWgs(ref, r.e, r.n);
+                QJsonArray row;
+                row.append(w.y()); row.append(w.x()); row.append(r.elev);
+                row.append(r.quality); row.append(r.e); row.append(r.n);
+                row.append(r.heading); row.append(r.roll);
+                rows.append(row);
+            }
+            elevation["rows"] = rows;
+            root["elevation"] = elevation;
+        }
+    }
+
+    return QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Compact));
+}
+
+// ===========================================================================
+// AgShare JSON import (JSON -> store, same schema as importFieldFromJson)
+// ===========================================================================
+bool FormGPS::storeImportFieldFromJson(const QString &fieldName, const QJsonObject &root)
+{
+    FieldStore *store = FieldStore::instance();
+
+    QJsonObject field = root["field"].toObject();
+    QJsonObject startFix = field["startFix"].toObject();
+    double latStart = startFix["lat"].toDouble();
+    double lonStart = startFix["lon"].toDouble();
+    gpkg::GeoRef ref = gpkg::makeGeoRef(latStart, lonStart);
+    auto toLocal = [&ref](double lat, double lon, double &e, double &n) {
+        gpkg::toLocal(ref, lat, lon, e, n);
+    };
+
+    FieldRecord rec;
+    rec.name = fieldName;
+    rec.originLat = latStart;
+    rec.originLon = lonStart;
+    rec.startFixLat = latStart;
+    rec.startFixLon = lonStart;
+    rec.convergence = field["convergence"].toDouble();
+    QJsonObject offs = field["offsets"].toObject();
+    rec.offsetE = offs["easting"].toDouble();
+    rec.offsetN = offs["northing"].toDouble();
+    rec.created = field["date"].toString();
+    rec.activeTrackIndex = field["activeTrackIndex"].toInt(-1);
+
+    int existing = store->fieldIdByName(fieldName);
+    if (existing > 0) store->deleteField(existing);
+    int id = store->createField(rec);
+    if (id <= 0) return false;
+
+    // boundary
+    QJsonObject boundary = root["boundary"].toObject();
+    QJsonArray bndPolygons = boundary["polygons"].toArray();
+    QList<BoundaryRec> bs;
+    for (const auto &pv : bndPolygons) {
+        QJsonObject poly = pv.toObject();
+        BoundaryRec b;
+        b.driveThru = poly.contains("isDriveThru") ? poly["isDriveThru"].toBool()
+                                                   : boundary["isDriveThru"].toBool();
+        for (const auto &ptv : poly["points"].toArray()) {
+            QJsonArray pt = ptv.toArray();
+            if (pt.size() < 2) continue;
+            StorePt sp;
+            toLocal(pt[0].toDouble(), pt[1].toDouble(), sp.e, sp.n);
+            sp.h = pt.size() > 2 ? pt[2].toDouble() : 0;
+            b.pts.append(sp);
+        }
+        if (!b.pts.isEmpty()) bs.append(b);
+    }
+    store->saveBoundaries(id, bs);
+    if (!bs.isEmpty()) {
+        const QVector<StorePt> &pts = bs[0].pts;
+        double area = -10;
+        if (pts.size() >= 4) {
+            double a = 0; int j = pts.size() - 1;
+            for (int i = 0; i < pts.size(); j = i++)
+                a += (pts[j].e + pts[i].e) * (pts[j].n - pts[i].n);
+            area = std::fabs(a) / 2.0;
+        }
+        store->setFieldArea(id, area);
+    }
+
+    // flags
+    QList<FlagRec> fls;
+    for (const auto &fv : root["flags"].toArray()) {
+        QJsonObject fl = fv.toObject();
+        FlagRec f;
+        f.lat = fl["lat"].toDouble(); f.lon = fl["lon"].toDouble();
+        f.e = fl["easting"].toDouble(); f.n = fl["northing"].toDouble();
+        f.heading = fl["heading"].toDouble();
+        f.color = fl["color"].toInt(); f.flagId = fl["id"].toInt();
+        f.notes = fl["notes"].toString();
+        fls.append(f);
+    }
+    store->saveFlags(id, fls);
+
+    // tracks
+    QList<TrackRec> trs;
+    for (const auto &tv : root["tracks"].toArray()) {
+        QJsonObject tk = tv.toObject();
+        TrackRec t;
+        t.name = tk["name"].toString();
+        t.heading = tk["heading"].toDouble();
+        QJsonObject pta = tk["ptA"].toObject();
+        QJsonObject ptb = tk["ptB"].toObject();
+        t.ptA = StorePt{ pta["easting"].toDouble(), pta["northing"].toDouble(), 0 };
+        t.ptB = StorePt{ ptb["easting"].toDouble(), ptb["northing"].toDouble(), 0 };
+        t.nudge = tk["nudgeDistance"].toDouble();
+        t.mode = tk["mode"].toInt();
+        t.visible = tk["isVisible"].toBool();
+        for (const auto &cpv : tk["curvePts"].toArray()) {
+            QJsonArray cp = cpv.toArray();
+            if (cp.size() < 2) continue;
+            StorePt sp;
+            toLocal(cp[0].toDouble(), cp[1].toDouble(), sp.e, sp.n);
+            sp.h = cp.size() > 2 ? cp[2].toDouble() : 0;
+            t.curvePts.append(sp);
+        }
+        trs.append(t);
+    }
+    store->saveTracks(id, trs);
+
+    // sections (local coords, color vertex first)
+    QList<PatchRec> ps;
+    QJsonObject sections = root["sections"].toObject();
+    for (const auto &sv : sections["sections"].toArray()) {
+        QJsonArray section = sv.toArray();
+        if (section.size() < 4) continue;
+        PatchRec p;
+        QJsonArray cv = section[0].toArray();
+        auto toByte = [](double c) { return c > 1.0 ? qBound(0, (int)std::lround(c), 255)
+                                                   : qBound(0, (int)std::lround(c * 255.0), 255); };
+        p.color = 0xFF000000u | (toByte(cv[0].toDouble()) << 16)
+                | (toByte(cv[1].toDouble()) << 8) | toByte(cv[2].toDouble());
+        for (int i = 1; i < section.size(); i++) {
+            QJsonArray tri = section[i].toArray();
+            if (tri.size() < 2) continue;
+            p.strip.append(QPointF(tri[0].toDouble(), tri[1].toDouble()));
+        }
+        if (!p.strip.isEmpty()) ps.append(p);
+    }
+    store->appendPatches(id, ps);
+
+    // yield
+    QList<YieldRecordRec> yrs;
+    QJsonObject yieldData = root["yieldData"].toObject();
+    for (const auto &rv : yieldData["records"].toArray()) {
+        QJsonObject rj = rv.toObject();
+        YieldRecordRec r;
+        r.pulseCount = rj["pulseCount"].toInt();
+        r.periodMs = rj["periodMs"].toDouble();
+        r.lowTimeMs = rj["lowTimeMs"].toDouble();
+        r.speedKph = rj["speedKph"].toDouble();
+        r.captureMs = rj["captureMs"].toVariant().toLongLong();
+        r.yieldCenHa = rj["yieldCenHa"].toDouble();
+        r.patchAreaM2 = rj["patchAreaM2"].toDouble();
+        for (const auto &cv : rj["cmds"].toArray()) {
+            QJsonArray cmd = cv.toArray();
+            if (cmd.size() < 11) continue;
+            YieldCmdRec c;
+            c.type = cmd[0].toInt(); c.index = cmd[1].toInt();
+            c.startSection = cmd[2].toInt(); c.endSection = cmd[3].toInt();
+            c.lx = cmd[4].toDouble(); c.ly = cmd[5].toDouble(); c.lz = cmd[6].toDouble();
+            c.rx = cmd[7].toDouble(); c.ry = cmd[8].toDouble(); c.rz = cmd[9].toDouble();
+            c.color = (quint32)cmd[10].toVariant().toUInt();
+            r.cmds.append(c);
+        }
+        yrs.append(r);
+    }
+    store->appendYieldRecords(id, yrs);
+
+    // contour
+    QList<ContourRec> cs;
+    for (const auto &sv : root["contour"].toArray()) {
+        QJsonObject strip = sv.toObject();
+        ContourRec c;
+        for (const auto &ptv : strip["points"].toArray()) {
+            QJsonArray pt = ptv.toArray();
+            if (pt.size() < 2) continue;
+            StorePt sp;
+            toLocal(pt[0].toDouble(), pt[1].toDouble(), sp.e, sp.n);
+            sp.h = pt.size() > 2 ? pt[2].toDouble() : 0;
+            c.pts.append(sp);
+        }
+        if (!c.pts.isEmpty()) cs.append(c);
+    }
+    store->appendContours(id, cs);
+
+    // headland
+    QList<HeadlandRec> hs;
+    int hidx = 0;
+    for (const auto &pv : root["headland"].toArray()) {
+        QJsonObject poly = pv.toObject();
+        HeadlandRec h;
+        h.boundaryIndex = hidx++;
+        for (const auto &ptv : poly["points"].toArray()) {
+            QJsonArray pt = ptv.toArray();
+            if (pt.size() < 2) continue;
+            StorePt sp;
+            toLocal(pt[0].toDouble(), pt[1].toDouble(), sp.e, sp.n);
+            sp.h = pt.size() > 2 ? pt[2].toDouble() : 0;
+            h.pts.append(sp);
+        }
+        if (!h.pts.isEmpty()) hs.append(h);
+    }
+    store->saveHeadlands(id, hs);
+
+    // headLines
+    QList<HeadlineRec> hls;
+    for (const auto &hv : root["headLines"].toArray()) {
+        QJsonObject hl = hv.toObject();
+        HeadlineRec h;
+        h.name = hl["name"].toString();
+        h.moveDistance = hl["moveDistance"].toDouble();
+        h.mode = hl["mode"].toInt();
+        h.aPoint = hl["aPoint"].toInt();
+        for (const auto &ptv : hl["points"].toArray()) {
+            QJsonArray pt = ptv.toArray();
+            if (pt.size() < 2) continue;
+            StorePt sp;
+            toLocal(pt[0].toDouble(), pt[1].toDouble(), sp.e, sp.n);
+            sp.h = pt.size() > 2 ? pt[2].toDouble() : 0;
+            h.pts.append(sp);
+        }
+        hls.append(h);
+    }
+    store->saveHeadlines(id, hls);
+
+    // tram
+    QJsonObject tram = root["tram"].toObject();
+    TramRec tr;
+    auto pts2 = [&toLocal](const QJsonArray &arr) {
+        QVector<QPointF> out;
+        for (const auto &ptv : arr) {
+            QJsonArray pt = ptv.toArray();
+            if (pt.size() < 2) continue;
+            double e, n;
+            toLocal(pt[0].toDouble(), pt[1].toDouble(), e, n);
+            out.append(QPointF(e, n));
+        }
+        return out;
+    };
+    tr.outer = pts2(tram["outer"].toArray());
+    tr.inner = pts2(tram["inner"].toArray());
+    for (const auto &lv : tram["lines"].toArray())
+        tr.lines.append(pts2(lv.toArray()));
+    store->saveTram(id, tr);
+
+    // recPath + recFiles
+    QList<RecPathRec> rps;
+    auto parseRec = [&toLocal](const QJsonObject &obj, const QString &name) {
+        RecPathRec rp;
+        rp.name = name;
+        for (const auto &ptv : obj["points"].toArray()) {
+            QJsonArray pt = ptv.toArray();
+            if (pt.size() < 5) continue;
+            RecPathPtRec p;
+            toLocal(pt[0].toDouble(), pt[1].toDouble(), p.e, p.n);
+            p.heading = pt[2].toDouble();
+            p.speed = pt[3].toDouble();
+            p.work = pt[4].toBool();
+            rp.pts.append(p);
+        }
+        return rp;
+    };
+    QJsonObject recPath = root["recPath"].toObject();
+    if (!recPath.isEmpty()) rps.append(parseRec(recPath, QStringLiteral("RecPath")));
+    QJsonObject recFiles = root["recFiles"].toObject();
+    for (auto it = recFiles.begin(); it != recFiles.end(); ++it) {
+        QString key = it.key();
+        if (key.endsWith(".rec")) key.chop(4);
+        rps.append(parseRec(it.value().toObject(), key));
+    }
+    store->saveRecPaths(id, rps);
+
+    // elevation
+    QList<ElevationRowRec> ers;
+    QJsonObject elevation = root["elevation"].toObject();
+    for (const auto &rv : elevation["rows"].toArray()) {
+        QJsonArray row = rv.toArray();
+        if (row.size() < 6) continue;
+        ElevationRowRec r;
+        // rows are [lat, lon, elev, quality, easting, northing, heading, roll]
+        r.e = row[4].toDouble();
+        r.n = row[5].toDouble();
+        r.elev = row[2].toDouble();
+        r.quality = row[3].toInt();
+        r.heading = row.size() > 6 ? row[6].toDouble() : 0;
+        r.roll = row.size() > 7 ? row[7].toDouble() : 0;
+        ers.append(r);
+    }
+    store->appendElevation(id, ers);
+
+    // Do NOT set m_storeFieldId here: the currently open field must keep its
+    // id so field_open() saves it correctly before switching. FileOpenField
+    // sets m_storeFieldId when the imported field is actually opened.
+    invalidateFieldListCache();
+    return true;
+}

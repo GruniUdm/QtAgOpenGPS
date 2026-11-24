@@ -1,4 +1,5 @@
 #include "settingsmanager.h"
+#include "backend/fieldstore.h"
 #include <QCoreApplication>
 #include <QMutexLocker>
 #include <QDebug>
@@ -169,21 +170,25 @@ bool SettingsManager::saveJson(QString filename)
 
 bool SettingsManager::loadJson(QString filename)
 {
-    // CRITICAL: Disable auto-save during loading to prevent vehicleName corruption
-    m_disableAutoSave = true;
-    qDebug() << "SettingsManager: Auto-save disabled for loading" << filename;
-
-    // Read JSON file OUTSIDE mutex scope (conforming to THREADING_PLAN pattern)
-
     QFile loadfile(filename);
     if (!loadfile.open(QIODevice::ReadOnly)) {
         qWarning() << "SettingsManager: Could not load json settings file" << filename;
-        m_disableAutoSave = false; // Re-enable auto-save
         return false;
     }
+    return loadJsonString(QString::fromUtf8(loadfile.readAll()));
+}
 
-    QByteArray loadedjson = loadfile.readAll();
-    QJsonDocument loaded(QJsonDocument::fromJson(loadedjson));
+QString SettingsManager::toJsonString()
+{
+    return QString::fromUtf8(QJsonDocument(toJson()).toJson(QJsonDocument::Compact));
+}
+
+bool SettingsManager::loadJsonString(const QString &json)
+{
+    // CRITICAL: Disable auto-save during loading to prevent vehicleName corruption
+    m_disableAutoSave = true;
+
+    QJsonDocument loaded = QJsonDocument::fromJson(json.toUtf8());
     QJsonObject j = loaded.object();
     QString new_value;
     QVariant v;
@@ -222,15 +227,33 @@ bool SettingsManager::loadJson(QString filename)
     }  // Mutex unlocked here
 
     // CRITICAL: Synchronize Qt6 properties with QSettings values (without defaults)
-    // This loads the JSON values from QSettings into Qt6 properties
     syncPropertiesFromQSettings();
-    qDebug() << "loadJson: Qt6 properties synchronized with loaded JSON data";
 
     // Re-enable auto-save after loading is complete
     m_disableAutoSave = false;
-    qDebug() << "SettingsManager: Auto-save re-enabled after loading" << filename;
 
     return true;
+}
+
+void SettingsManager::setActiveStoreFieldProfile(int fieldId)
+{
+    m_activeStoreFieldId = fieldId;
+    m_activeFieldProfilePath.clear();
+    if (fieldId > 0) {
+        FieldRecord rec;
+        if (FieldStore::instance()->fieldById(fieldId, rec) && !rec.settingsJson.isEmpty())
+            loadJsonString(rec.settingsJson);
+    }
+}
+
+int SettingsManager::activeStoreFieldProfile() const
+{
+    return m_activeStoreFieldId;
+}
+
+void SettingsManager::clearActiveStoreFieldProfile()
+{
+    m_activeStoreFieldId = -1;
 }
 
 // ===== ACTIVE VEHICLE PROFILE SYSTEM =====
@@ -339,6 +362,12 @@ void SettingsManager::initDebounceTimers()
     m_fieldDebounceTimer->setSingleShot(true);
     m_fieldDebounceTimer->setInterval(500); // 500ms debounce
     connect(m_fieldDebounceTimer, &QTimer::timeout, this, [this]() {
+        // Phase 1: GeoPackage-backed field profile takes precedence over file
+        if (m_activeStoreFieldId > 0) {
+            m_qsettings->sync();
+            FieldStore::instance()->setFieldSettingsJson(m_activeStoreFieldId, toJsonString());
+            return;
+        }
         QString profilePath = getActiveFieldProfile();
         if (!profilePath.isEmpty()) {
             m_qsettings->sync();
@@ -375,7 +404,7 @@ void SettingsManager::saveToActiveProfile()
         m_vehicleDebounceTimer->start(); // Restart timer, cancels previous
     }
 
-    if (!m_activeFieldProfilePath.isEmpty()) {
+    if (!m_activeFieldProfilePath.isEmpty() || m_activeStoreFieldId > 0) {
         qDebug() << "SettingsManager: Debouncing auto-save to field profile:" << m_activeFieldProfilePath;
         m_fieldDebounceTimer->start(); // Restart timer, cancels previous
     }

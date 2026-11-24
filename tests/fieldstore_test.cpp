@@ -1,0 +1,454 @@
+// Copyright (C) 2024 Michael Torrie and the QtAgOpenGPS Dev Team
+// SPDX-License-Identifier: GNU General Public License v3.0 or later
+//
+// Unit test for the GeoPackage field store (phase 1). Plain executable,
+// returns non-zero on failure: cmake -DAOG_BUILD_TESTS=ON, then ctest.
+
+#include "fieldstore.h"
+#include "legacyfieldimport.h"
+
+#include <QCoreApplication>
+#include <QTemporaryDir>
+#include <QSqlQuery>
+#include <QSqlError>
+#include <QDir>
+#include <QFile>
+#include <QTextStream>
+#include <cmath>
+#include <cstdio>
+
+namespace {
+
+int failures = 0;
+
+void check(bool ok, const char *name, const char *what)
+{
+    std::printf("%s %-28s %s\n", ok ? "  ok  " : "FAILED", name, what);
+    if (!ok) failures++;
+}
+
+bool near(double a, double b, double eps) { return std::fabs(a - b) <= eps; }
+
+void testCodec()
+{
+    using namespace gpkg;
+    GeomType t; QVector<QVector<QPointF>> rings; int srs = 0;
+
+    QByteArray pt = encodePoint(12.5, -7.25, 4326);
+    check(decode(pt, t, rings, srs) && t == Point && srs == 4326
+          && rings.size() == 1 && rings[0].size() == 1
+          && near(rings[0][0].x(), 12.5, 1e-12) && near(rings[0][0].y(), -7.25, 1e-12),
+          "codec", "point round-trip");
+
+    QVector<QPointF> line = { {0, 0}, {1.5, 2.5}, {-3, 4} };
+    QByteArray ls = encodeLineString(line, 4326);
+    check(decode(ls, t, rings, srs) && t == LineString && rings.size() == 1
+          && rings[0] == line, "codec", "linestring round-trip");
+
+    QVector<QPointF> ring = { {0, 0}, {10, 0}, {10, 10}, {0, 10} }; // not closed
+    QVector<QPointF> hole = { {2, 2}, {4, 2}, {4, 4}, {2, 4}, {2, 2} };
+    QByteArray pg = encodePolygon({ ring, hole }, 4326);
+    bool ok = decode(pg, t, rings, srs) && t == Polygon && rings.size() == 2;
+    ok = ok && rings[0].size() == 5 && rings[0].first() == rings[0].last(); // auto-closed
+    ok = ok && rings[1] == hole;
+    check(ok, "codec", "polygon round-trip + closure");
+
+    check(!decode(QByteArray("garbage"), t, rings, srs), "codec", "rejects invalid blob");
+}
+
+void testGeoRef()
+{
+    using namespace gpkg;
+    // same formulas as CNMEA; verify round-trip at a few latitudes
+    const double lats[] = { 0.0, 45.0, 53.5, -33.0, 68.0 };
+    bool ok = true;
+    for (double lat : lats) {
+        GeoRef ref = makeGeoRef(lat, -111.0);
+        for (double e = -500; e <= 500; e += 250) {
+            for (double n = -500; n <= 500; n += 250) {
+                QPointF wgs = toWgs(ref, e, n);
+                double e2, n2;
+                toLocal(ref, wgs.y(), wgs.x(), e2, n2);
+                if (!near(e2, e, 1e-6) || !near(n2, n, 1e-6)) ok = false;
+            }
+        }
+    }
+    check(ok, "georef", "local<->WGS84 round-trip < 1e-6 m");
+
+    // independent sanity: 1 deg latitude ~ 111 km
+    GeoRef ref = makeGeoRef(53.5, -111.0);
+    QPointF w = toWgs(ref, 0, ref.mPerDegreeLat);
+    check(near(w.y(), 54.5, 1e-9), "georef", "1 deg northing = 1 deg lat");
+}
+
+void testStore(FieldStore &fs)
+{
+    // spec tables present
+    bool specOk = fs.withReadDb([](QSqlDatabase &db) {
+        const QStringList tables = {
+            "gpkg_spatial_ref_sys", "gpkg_contents", "gpkg_geometry_columns",
+            "gpkg_tile_matrix_set", "gpkg_tile_matrix", "tiles",
+            "fields", "boundaries", "patches", "flags", "tracks" };
+        for (const QString &t : tables) {
+            QSqlQuery q(db);
+            q.prepare("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?");
+            q.addBindValue(t);
+            if (!q.exec() || !q.next() || q.value(0).toInt() != 1) return false;
+        }
+        QSqlQuery srs(db);
+        if (!srs.exec("SELECT count(*) FROM gpkg_spatial_ref_sys WHERE srs_id IN (-1,0,4326,3857)")
+            || !srs.next() || srs.value(0).toInt() != 4) return false;
+        QSqlQuery reg(db);
+        if (!reg.exec("SELECT count(*) FROM gpkg_contents WHERE table_name='tiles' AND data_type='tiles'")
+            || !reg.next() || reg.value(0).toInt() != 1) return false;
+        QSqlQuery tm(db);
+        if (!tm.exec("SELECT count(*) FROM gpkg_tile_matrix WHERE table_name='tiles'")
+            || !tm.next() || tm.value(0).toInt() != 23) return false;
+        return true;
+    });
+    check(specOk, "schema", "GPKG spec tables + registrations");
+
+    // application_id / user_version
+    bool idOk = fs.withReadDb([](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.exec("PRAGMA application_id;");
+        if (!q.next() || q.value(0).toInt() != 0x47504B47) return false;
+        q.exec("PRAGMA user_version;");
+        if (!q.next() || q.value(0).toInt() != 10300) return false;
+        return true;
+    });
+    check(idOk, "schema", "application_id GPKG / version 1.3");
+
+    // fields CRUD
+    FieldRecord rec;
+    rec.name = "TestField";
+    rec.originLat = 53.5; rec.originLon = -111.0;
+    rec.startFixLat = 53.501; rec.startFixLon = -111.001;
+    rec.convergence = 0.123;
+    int id = fs.createField(rec);
+    check(id > 0, "fields", "createField returns id");
+    check(fs.fieldIdByName("TestField") == id, "fields", "fieldIdByName");
+    check(fs.fieldIdByName("NoSuchField") == -1, "fields", "absent field -> -1");
+
+    FieldRecord got;
+    bool readOk = fs.fieldById(id, got)
+        && got.name == "TestField"
+        && near(got.originLat, 53.5, 1e-12)
+        && near(got.convergence, 0.123, 1e-12);
+    check(readOk, "fields", "fieldById round-trip");
+
+    check(fs.setFieldArea(id, 12345.6), "fields", "setFieldArea");
+    QList<FieldSummary> sums = fs.fieldSummaries();
+    check(sums.size() == 1 && sums[0].hasBoundary && near(sums[0].area, 12345.6, 1e-9)
+          && near(sums[0].latitude, 53.501, 1e-12), "fields", "fieldSummaries");
+
+    check(fs.setFieldSettingsJson(id, "{\"a\":1}"), "fields", "setFieldSettingsJson");
+    check(fs.fieldById(id, got) && got.settingsJson == "{\"a\":1}", "fields", "settings persisted");
+
+    check(fs.setMeta("legacy_imported", "1") && fs.meta("legacy_imported") == "1",
+          "meta", "set/get");
+    check(fs.setMeta("legacy_imported", "2") && fs.meta("legacy_imported") == "2",
+          "meta", "upsert");
+
+    // cascade delete: child rows must vanish with the field
+    bool childOk = fs.submitWriteSync([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare("INSERT INTO flags(field_id,sort_order,color) VALUES(?,?,?)");
+        q.addBindValue(id); q.addBindValue(1); q.addBindValue(0);
+        return q.exec();
+    });
+    check(childOk, "cascade", "insert child flag");
+    check(fs.deleteField(id), "cascade", "deleteField");
+    bool gone = fs.withReadDb([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare("SELECT count(*) FROM flags WHERE field_id=?");
+        q.addBindValue(id);
+        return q.exec() && q.next() && q.value(0).toInt() == 0;
+    });
+    check(gone, "cascade", "children removed by FK cascade");
+    check(fs.fieldSummaries().isEmpty(), "cascade", "field list empty after delete");
+}
+
+bool ptsNear(const QVector<StorePt> &a, const QVector<StorePt> &b, double eps)
+{
+    if (a.size() != b.size()) return false;
+    for (int i = 0; i < a.size(); i++)
+        if (!near(a[i].e, b[i].e, eps) || !near(a[i].n, b[i].n, eps) || !near(a[i].h, b[i].h, 1e-12))
+            return false;
+    return true;
+}
+
+void testEntities(FieldStore &fs)
+{
+    FieldRecord fr;
+    fr.name = "Entities";
+    fr.originLat = 53.5; fr.originLon = -111.0;
+    int fid = fs.createField(fr);
+    check(fid > 0, "entities", "create field");
+
+    // boundaries: closed and open rings, headings, driveThru
+    BoundaryRec b1;
+    b1.driveThru = true;
+    b1.pts = { {0, 0, 0.1}, {100, 0, 0.2}, {100, 80, 0.3}, {0, 80, 0.4}, {0, 0, 0.1} };
+    BoundaryRec b2; // open ring
+    b2.pts = { {5, 5, 1.0}, {20, 5, 1.1}, {20, 20, 1.2} };
+    check(fs.saveBoundaries(fid, { b1, b2 }), "entities", "saveBoundaries");
+    QList<BoundaryRec> bs = fs.loadBoundaries(fid);
+    check(bs.size() == 2 && bs[0].driveThru && !bs[1].driveThru
+          && ptsNear(bs[0].pts, b1.pts, 1e-6) && ptsNear(bs[1].pts, b2.pts, 1e-6),
+          "entities", "boundaries round-trip (closed+open)");
+
+    // tracks
+    TrackRec t1;
+    t1.name = "AB1"; t1.mode = 0; t1.heading = 1.23;
+    t1.ptA = { 10, 20, 0 }; t1.ptB = { 30, 40, 0 };
+    t1.nudge = 0.5; t1.visible = true;
+    TrackRec t2;
+    t2.name = "Curve1"; t2.mode = 2; t2.visible = false;
+    t2.curvePts = { {0, 0, 0.5}, {10, 3, 0.6}, {20, 9, 0.7} };
+    check(fs.saveTracks(fid, { t1, t2 }), "entities", "saveTracks");
+    QList<TrackRec> ts = fs.loadTracks(fid);
+    bool tracksOk = ts.size() == 2 && ts[0].name == "AB1" && near(ts[0].nudge, 0.5, 1e-12)
+        && near(ts[0].ptA.e, 10, 1e-9) && ts[1].name == "Curve1" && !ts[1].visible
+        && ptsNear(ts[1].curvePts, t2.curvePts, 1e-6);
+    check(tracksOk, "entities", "tracks round-trip");
+
+    // flags
+    FlagRec f1;
+    f1.lat = 53.501; f1.lon = -111.002; f1.heading = 0.9;
+    f1.color = 2; f1.flagId = 7; f1.notes = "rock";
+    gpkg::toLocal(gpkg::makeGeoRef(fr.originLat, fr.originLon), f1.lat, f1.lon, f1.e, f1.n);
+    check(fs.saveFlags(fid, { f1 }), "entities", "saveFlags");
+    QList<FlagRec> fs1 = fs.loadFlags(fid);
+    check(fs1.size() == 1 && near(fs1[0].lat, f1.lat, 1e-12) && near(fs1[0].lon, f1.lon, 1e-12)
+          && fs1[0].color == 2 && fs1[0].flagId == 7 && fs1[0].notes == "rock"
+          && near(fs1[0].e, f1.e, 1e-6) && near(fs1[0].n, f1.n, 1e-6),
+          "entities", "flags round-trip");
+
+    // patches: append twice, lossless local strips
+    PatchRec p1; p1.color = 0xFFFF0000u;
+    p1.strip = { {0, 0}, {0, 5}, {10, 0}, {10, 5}, {20, 0}, {20, 5} };
+    PatchRec p2; p2.color = 0xFF00FF00u;
+    p2.strip = { {30, 0}, {30, 5}, {40, 0}, {40, 5} };
+    check(fs.appendPatches(fid, { p1, p2 }), "entities", "appendPatches");
+    PatchRec p3; p3.color = 0xFF0000FFu;
+    p3.strip = { {50, 0}, {50, 5}, {60, 0}, {60, 5} };
+    check(fs.appendPatches(fid, { p3 }), "entities", "appendPatches again");
+    QList<PatchRec> ps = fs.loadPatches(fid);
+    check(ps.size() == 3 && ps[0].strip == p1.strip && ps[1].strip == p2.strip
+          && ps[2].strip == p3.strip && ps[0].color == p1.color && ps[2].color == p3.color,
+          "entities", "patches lossless + incremental");
+
+    // contours
+    ContourRec c1; c1.pts = { {0, 0, 0.1}, {5, 5, 0.2}, {10, 10, 0.3} };
+    check(fs.appendContours(fid, { c1 }), "entities", "appendContours");
+    QList<ContourRec> cs = fs.loadContours(fid);
+    check(cs.size() == 1 && ptsNear(cs[0].pts, c1.pts, 1e-6), "entities", "contours round-trip");
+
+    // headlands + headlines
+    HeadlandRec h1; h1.boundaryIndex = 0;
+    h1.pts = { {2, 2, 0}, {98, 2, 0}, {98, 78, 0}, {2, 78, 0}, {2, 2, 0} };
+    check(fs.saveHeadlands(fid, { h1 }), "entities", "saveHeadlands");
+    QList<HeadlandRec> hs = fs.loadHeadlands(fid);
+    check(hs.size() == 1 && hs[0].boundaryIndex == 0 && ptsNear(hs[0].pts, h1.pts, 1e-6),
+          "entities", "headlands round-trip");
+
+    HeadlineRec hl; hl.name = "HL1"; hl.mode = 1; hl.moveDistance = 3.5; hl.aPoint = 2;
+    hl.pts = { {0, 0, 0}, {10, 0, 0} };
+    check(fs.saveHeadlines(fid, { hl }), "entities", "saveHeadlines");
+    QList<HeadlineRec> hls = fs.loadHeadlines(fid);
+    check(hls.size() == 1 && hls[0].name == "HL1" && near(hls[0].moveDistance, 3.5, 1e-12)
+          && hls[0].aPoint == 2 && ptsNear(hls[0].pts, hl.pts, 1e-6),
+          "entities", "headlines round-trip");
+
+    // tram
+    TramRec tr;
+    tr.outer = { {0, 0}, {100, 0}, {100, 80}, {0, 80}, {0, 0} };
+    tr.inner = { {5, 5}, {95, 5}, {95, 75}, {5, 75}, {5, 5} };
+    tr.lines = { { {10, 10}, {10, 70} }, { {20, 10}, {20, 70} } };
+    check(fs.saveTram(fid, tr), "entities", "saveTram");
+    TramRec tr2 = fs.loadTram(fid);
+    bool tramOk = tr2.outer.size() == tr.outer.size() && tr2.inner.size() == tr.inner.size()
+        && tr2.lines.size() == 2;
+    if (tramOk) {
+        for (int i = 0; i < tr.outer.size(); i++)
+            if (!near(tr2.outer[i].x(), tr.outer[i].x(), 1e-6) || !near(tr2.outer[i].y(), tr.outer[i].y(), 1e-6))
+                tramOk = false;
+        for (int i = 0; i < tr.lines[1].size(); i++)
+            if (!near(tr2.lines[1][i].x(), tr.lines[1][i].x(), 1e-6)) tramOk = false;
+    }
+    check(tramOk, "entities", "tram round-trip");
+
+    // recpaths
+    RecPathRec rp; rp.name = "mission1";
+    rp.pts = { {0, 0, 0.1, 5.5, true}, {10, 0, 0.1, 6.0, false}, {20, 5, 0.3, 4.0, true} };
+    check(fs.saveRecPaths(fid, { rp }), "entities", "saveRecPaths");
+    QList<RecPathRec> rps = fs.loadRecPaths(fid);
+    bool rpOk = rps.size() == 1 && rps[0].name == "mission1" && rps[0].pts.size() == 3;
+    if (rpOk) {
+        for (int i = 0; i < 3; i++) {
+            const RecPathPtRec &a = rps[0].pts[i]; const RecPathPtRec &b = rp.pts[i];
+            if (!near(a.e, b.e, 1e-6) || !near(a.n, b.n, 1e-6) || !near(a.heading, b.heading, 1e-12)
+                || !near(a.speed, b.speed, 1e-12) || a.work != b.work) rpOk = false;
+        }
+    }
+    check(rpOk, "entities", "recpaths round-trip");
+
+    // yield
+    YieldRecordRec yr;
+    yr.pulseCount = 42; yr.periodMs = 100.5; yr.lowTimeMs = 20.25; yr.speedKph = 7.7;
+    yr.captureMs = 123456789; yr.yieldCenHa = 3.14; yr.patchAreaM2 = 12.5;
+    YieldCmdRec yc; yc.type = 1; yc.index = 2; yc.startSection = 0; yc.endSection = 3;
+    yc.lx = 1; yc.ly = 2; yc.lz = 3; yc.rx = 4; yc.ry = 5; yc.rz = 6; yc.color = 0xAABBCCDD;
+    yr.cmds = { yc };
+    check(fs.appendYieldRecords(fid, { yr }), "entities", "appendYieldRecords");
+    QList<YieldRecordRec> yrs = fs.loadYieldRecords(fid);
+    check(yrs.size() == 1 && yrs[0].pulseCount == 42 && yrs[0].captureMs == 123456789
+          && near(yrs[0].yieldCenHa, 3.14, 1e-12) && yrs[0].cmds.size() == 1
+          && yrs[0].cmds[0].color == 0xAABBCCDD && near(yrs[0].cmds[0].rx, 4, 1e-12),
+          "entities", "yield round-trip");
+
+    // elevation
+    ElevationRowRec er; er.e = 1; er.n = 2; er.elev = 3.5; er.quality = 4; er.heading = 0.5; er.roll = 0.1;
+    check(fs.appendElevation(fid, { er }), "entities", "appendElevation");
+    QList<ElevationRowRec> ers = fs.loadElevation(fid);
+    check(ers.size() == 1 && near(ers[0].elev, 3.5, 1e-12) && ers[0].quality == 4,
+          "entities", "elevation round-trip");
+
+    fs.deleteField(fid);
+}
+
+void writeFile(const QString &path, const QString &content)
+{
+    QFile f(path);
+    f.open(QIODevice::WriteOnly | QIODevice::Truncate);
+    QTextStream s(&f);
+    s.setLocale(QLocale::C);
+    s << content;
+}
+
+void testImport(FieldStore &fs, const QString &root)
+{
+    QString fd = root + "/LegacyField";
+    QDir().mkpath(fd);
+
+    writeFile(fd + "/Field.txt",
+        "2024-January-01 10:00:00 AM\n$FieldDir\nLegacyField\n$Offsets\n0,0\n"
+        "Convergence\n0.5\nStartFix\n53.5,-111.0\n$ActiveTrackIndex\n1\n");
+    writeFile(fd + "/Boundary.txt",
+        "$Boundary\nFalse\n5\n0,0,0.1\n100,0,0.2\n100,80,0.3\n0,80,0.4\n0,0,0.1\n");
+    writeFile(fd + "/Flags.txt",
+        "$Flags\n1\n53.501,-111.002,100,111,0.9,2,7,rock\n");
+    writeFile(fd + "/TrackLines.txt",
+        "$TrackLines\nAB1\n1.23\n10,20,\n30,40,\n0.5\n0\nTrue\n0\n");
+    writeFile(fd + "/Sections.txt",
+        "4\n0.5,0.25,0.125\n0,0,0\n0,5,0\n10,0,0\n");
+    writeFile(fd + "/Contour.txt", "$Contour\n3\n0,0,0.1\n5,5,0.2\n10,10,0.3\n");
+    writeFile(fd + "/Headland.txt", "$Headland\n5\n2,2,0\n98,2,0\n98,78,0\n2,78,0\n2,2,0\n");
+    writeFile(fd + "/Tram.txt",
+        "$Tram\n5\n0,0\n100,0\n100,80\n0,80\n0,0\n5\n5,5\n95,5\n95,75\n5,75\n5,5\n"
+        "1\n2\n10,10\n10,70\n");
+    writeFile(fd + "/RecPath.txt",
+        "$RecPath\n2\n0,0,0.1,5.5,True\n10,0,0.1,6.0,False\n");
+    writeFile(fd + "/mission.rec",
+        "$RecPath\n1\n5,5,0.2,4.0,True\n");
+    writeFile(fd + "/YieldData.txt",
+        "$YieldData\n1\n42,100.5,20.25,7.7,123456789,3.14,12.5,1\n"
+        "1,2,0,3,1,2,3,4,5,6,12345\n");
+    writeFile(fd + "/Elevation.txt",
+        "2024\n$FieldDir\nLegacyField\n$Offsets\n0,0\nConvergence\n0\nStartFix\n53.5,-111.0\n"
+        "Easting,Northing,Elevation,Quality,Heading,Roll\n1,2,3.5,4,0.5,0.1\n");
+    writeFile(root + "/LegacyField_settings.json", "{\"vehicle\":{\"toolWidth\":6}}");
+
+    legacyimport::ImportResult r = legacyimport::importField(fs, fd);
+    check(r.ok(), "import", "importField succeeds");
+    int id = r.fieldId;
+
+    FieldRecord rec;
+    bool gotRec = fs.fieldById(id, rec);
+    check(gotRec && rec.name == "LegacyField", "import", "field name");
+    check(near(rec.convergence, 0.5, 1e-12), "import", "convergence");
+    check(rec.activeTrackIndex == 1, "import", "activeTrackIndex");
+    check(rec.settingsJson.contains("toolWidth"), "import", "settings json");
+    check(rec.area > 7000 && rec.area < 9000, "import", "boundary area ~8000 m^2");
+
+    check(fs.loadBoundaries(id).size() == 1, "import", "boundary imported");
+    check(fs.loadFlags(id).size() == 1, "import", "flag imported");
+    QList<TrackRec> tr = fs.loadTracks(id);
+    check(tr.size() == 1 && tr[0].name == "AB1" && near(tr[0].nudge, 0.5, 1e-12), "import", "track imported");
+    QList<PatchRec> pa = fs.loadPatches(id);
+    check(pa.size() == 1 && pa[0].strip.size() == 3, "import", "patch strip (color removed)");
+    // color 0.5,0.25,0.125 -> 128,64,32
+    check(((pa[0].color >> 16) & 0xFF) == 128 && ((pa[0].color >> 8) & 0xFF) == 64
+          && (pa[0].color & 0xFF) == 32, "import", "patch float color -> RGB");
+    check(fs.loadContours(id).size() == 1, "import", "contour imported");
+    check(fs.loadHeadlands(id).size() == 1, "import", "headland imported");
+    TramRec tram = fs.loadTram(id);
+    check(tram.outer.size() == 5 && tram.inner.size() == 5 && tram.lines.size() == 1, "import", "tram imported");
+    QList<RecPathRec> rp = fs.loadRecPaths(id);
+    check(rp.size() == 2, "import", "RecPath + .rec imported");
+    check(fs.loadYieldRecords(id).size() == 1, "import", "yield imported");
+    check(fs.loadElevation(id).size() == 1, "import", "elevation imported");
+
+    // idempotent: re-import returns same id, no duplicates
+    legacyimport::ImportResult r2 = legacyimport::importField(fs, fd);
+    check(r2.fieldId == id && fs.fieldSummaries().size() == 1, "import", "idempotent re-import");
+
+    // importAll scans and skips already-imported
+    int n = legacyimport::importAll(fs, root);
+    check(n == 0, "import", "importAll skips existing");
+
+    fs.deleteField(id);
+}
+
+} // namespace
+
+int main(int argc, char **argv)
+{
+    QCoreApplication app(argc, argv);
+
+    testCodec();
+    testGeoRef();
+
+    QTemporaryDir dir;
+    if (!dir.isValid()) { std::printf("FAILED temp dir\n"); return 1; }
+    const QString path = dir.path() + "/fields.gpkg";
+
+    FieldStore fs;
+    if (!fs.open(path)) { std::printf("FAILED open gpkg\n"); return 1; }
+    check(fs.isOpen(), "open", "gpkg created and open");
+    testStore(fs);
+    testEntities(fs);
+    testImport(fs, dir.path() + "/legacy");
+    fs.close();
+
+    // reopen: data must persist
+    FieldStore fs2;
+    check(fs2.open(path), "reopen", "open existing gpkg");
+    FieldRecord r;
+    r.name = "Persisted";
+    r.originLat = 10; r.originLon = 20;
+    int id = fs2.createField(r);
+    fs2.close();
+
+    FieldStore fs3;
+    fs3.open(path);
+    check(fs3.fieldIdByName("Persisted") == id, "reopen", "data persists across open/close");
+    fs3.close();
+
+    // backup + integrity (3.7)
+    FieldStore fs4;
+    fs4.open(path);
+    check(fs4.integrityOk(), "backup", "integrityOk on healthy db");
+    const QString backupPath = dir.path() + "/fields.backup.gpkg";
+    check(fs4.backupTo(backupPath), "backup", "backupTo succeeds");
+    check(fs4.backupTo(backupPath), "backup", "backupTo overwrites existing");
+    fs4.close();
+    FieldStore fs5;
+    check(fs5.open(backupPath), "backup", "backup opens as gpkg");
+    check(fs5.fieldIdByName("Persisted") == id, "backup", "backup contains data");
+    fs5.close();
+
+    std::printf("\n%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);
+    return failures ? 1 : 0;
+}

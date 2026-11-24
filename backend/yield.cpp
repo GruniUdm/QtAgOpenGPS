@@ -1,6 +1,7 @@
 #include "yield.h"
 #include "agioservice.h"
 #include "backend/backend.h"
+#include "backend/fieldstore.h"
 #include "settingsmanager.h"
 #include "layerservice.h"
 #include "cvehicle.h"
@@ -769,6 +770,83 @@ void Yield::loadYieldData(const QString &fieldDir)
         m_lastRecordedPulseCount = m_records.last().pulseCount;
     m_savedRecordCount = m_records.size();
     //writeDiagnostics(QStringLiteral("loadYieldData: %1 records <- %2").arg(m_records.size()).arg(filePath));
+}
+
+void Yield::loadYieldDataFromStore(int fieldId)
+{
+    m_records.clear();
+    m_lastRecordedPulseCount = -1;
+    m_windowCount = 0;
+    m_windowHead = 0;
+    m_lastDrawnSections.clear();
+
+    const QList<YieldRecordRec> recs = FieldStore::instance()->loadYieldRecords(fieldId);
+    m_records.reserve(recs.size());
+    for (const YieldRecordRec &r : recs) {
+        YieldRecord rec;
+        rec.pulseCount = r.pulseCount;
+        rec.periodMs = r.periodMs;
+        rec.lowTimeMs = r.lowTimeMs;
+        rec.speedKph = r.speedKph;
+        rec.captureMs = r.captureMs;
+        rec.yieldCenHa = r.yieldCenHa;
+        rec.patchAreaM2 = r.patchAreaM2;
+        rec.cmds.reserve(r.cmds.size());
+        for (const YieldCmdRec &c : r.cmds) {
+            YieldDrawCmd cmd;
+            cmd.type = c.type;
+            cmd.index = c.index;
+            cmd.startSection = c.startSection;
+            cmd.endSection = c.endSection;
+            cmd.left = QVector3D(c.lx, c.ly, c.lz);
+            cmd.right = QVector3D(c.rx, c.ry, c.rz);
+            cmd.color = QColor::fromRgba(c.color);
+            rec.cmds.append(cmd);
+        }
+        m_records.append(rec);
+    }
+    if (!m_records.isEmpty())
+        m_lastRecordedPulseCount = m_records.last().pulseCount;
+    m_savedRecordCount = m_records.size();
+}
+
+void Yield::saveYieldDataToStore(int fieldId)
+{
+    if (m_records.isEmpty())
+        return;
+    // m_savedRecordCount is -1 after clearRecords(); clamp so we never index
+    // m_records with a negative value (crash on closing a freshly created field)
+    const int start = qMax(0, m_savedRecordCount);
+    if (m_records.size() <= start)
+        return;
+    QList<YieldRecordRec> recs;
+    recs.reserve(m_records.size() - start);
+    for (int i = start; i < m_records.size(); i++) {
+        const YieldRecord &r = m_records[i];
+        YieldRecordRec rec;
+        rec.pulseCount = r.pulseCount;
+        rec.periodMs = r.periodMs;
+        rec.lowTimeMs = r.lowTimeMs;
+        rec.speedKph = r.speedKph;
+        rec.captureMs = r.captureMs;
+        rec.yieldCenHa = r.yieldCenHa;
+        rec.patchAreaM2 = r.patchAreaM2;
+        rec.cmds.reserve(r.cmds.size());
+        for (const YieldDrawCmd &c : r.cmds) {
+            YieldCmdRec cmd;
+            cmd.type = c.type;
+            cmd.index = c.index;
+            cmd.startSection = c.startSection;
+            cmd.endSection = c.endSection;
+            cmd.lx = c.left.x(); cmd.ly = c.left.y(); cmd.lz = c.left.z();
+            cmd.rx = c.right.x(); cmd.ry = c.right.y(); cmd.rz = c.right.z();
+            cmd.color = c.color.rgba();
+            rec.cmds.append(cmd);
+        }
+        recs.append(rec);
+    }
+    if (FieldStore::instance()->appendYieldRecords(fieldId, recs))
+        m_savedRecordCount = m_records.size();
 }
 
 void Yield::recalculateAll()

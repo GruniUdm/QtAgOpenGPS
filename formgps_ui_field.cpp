@@ -3,6 +3,7 @@
 //
 // GUI to backend field interface
 #include "formgps.h"
+#include "backend/fieldstore.h"
 #include "qmlutil.h"
 #include "classes/settingsmanager.h"
 #include "classes/ctram.h"
@@ -15,6 +16,7 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QDir>
+#include <QSet>
 #include <QFile>
 #include <QSaveFile>
 #include <QTextStream>
@@ -60,14 +62,29 @@ void FormGPS::field_update_list() {
     QtConcurrent::run([this, directoryName]() {
         QList<QVariant> fieldList;
         int index = 0;
+        QSet<QString> storeNames;
 
+        // Phase 1: the GeoPackage is the primary source (one indexed query)
+        const QList<FieldSummary> sums = FieldStore::instance()->fieldSummaries();
+        for (const FieldSummary &s : sums) {
+            QMap<QString, QVariant> field;
+            field["name"] = s.name;
+            field["latitude"] = s.latitude;
+            field["longitude"] = s.longitude;
+            field["hasBoundary"] = s.hasBoundary;
+            field["boundaryArea"] = s.area;
+            field["index"] = index++;
+            fieldList.append(field);
+            storeNames.insert(s.name);
+        }
+
+        // Legacy fallback: txt fields not yet imported (during migration)
         QDirIterator it(directoryName, QStringList() << "Field.txt", QDir::Files, QDirIterator::Subdirectories);
         while (it.hasNext()) {
             QMap<QString, QVariant> field = FileFieldInfo(it.next(), false);
-            if (field.contains("latitude")) {
-                field["index"] = index;
+            if (field.contains("latitude") && !storeNames.contains(field["name"].toString())) {
+                field["index"] = index++;
                 fieldList.append(field);
-                index++;
             }
         }
 
@@ -128,7 +145,7 @@ void FormGPS::field_close() {
 
     // Get current field name and set active field profile for saving
     QString currentField = SettingsManager::instance()->f_currentDir();
-    if (!currentField.isEmpty() && currentField != "Default") {
+    if (!currentField.isEmpty() && currentField != "Default" && m_storeFieldId <= 0) {
         QString jsonFilename;
 #ifdef __ANDROID__
         jsonFilename = androidDirectory + QCoreApplication::applicationName() + "/Fields/" + currentField + "_settings.json";
@@ -146,6 +163,7 @@ void FormGPS::field_close() {
 
     // Clear field profile after saving
     SettingsManager::instance()->clearActiveFieldProfile();
+    SettingsManager::instance()->clearActiveStoreFieldProfile();
     qDebug() << "field_close: Cleared field profile after saving";
 }
 
@@ -163,8 +181,10 @@ void FormGPS::field_open(QString field_name) {
 
         SettingsManager::instance()->setF_currentDir("Default");
     } else {
-        // Field opened successfully, try to load JSON profile if it exists
-        field_load_json(field_name);
+        // Field opened successfully. GeoPackage fields load their settings
+        // profile inside fileOpenFieldFromStore; legacy fields use the file.
+        if (m_storeFieldId <= 0)
+            field_load_json(field_name);
     }
 }
 
@@ -185,13 +205,16 @@ void FormGPS::field_new(QString field_name) {
     // Phase 6.3.1: Use PropertyWrapper for safe QObject access
     pn.SetLocalMetersPerDegree();
 
-    FileCreateField();
-    FileCreateSections();
-    FileCreateRecPath();
-    FileCreateContour();
-    FileCreateElevation();
+    storeCreateField();   // Phase 1: new field lives in the GeoPackage
+    if (m_storeFieldId <= 0) {   // legacy fallback only if the store is unavailable
+        FileCreateField();
+        FileCreateSections();
+        FileCreateRecPath();
+        FileCreateContour();
+        FileCreateElevation();
+        FileCreateBoundary();
+    }
     fileSaveFlagsNow();
-    FileCreateBoundary();
     FileSaveTram();
     lock.unlock();
     invalidateFieldListCache();
@@ -226,12 +249,15 @@ void FormGPS::field_new_from(QString existing, QString field_name, int flags) {
     SettingsManager::instance()->setF_currentDir(currentFieldDirectory);
     qDebug() << "After SettingsManager setValue";
 
-    FileCreateField();
-    FileCreateSections();
-    FileCreateElevation();
+    storeCreateField();   // Phase 1: new field lives in the GeoPackage
+    if (m_storeFieldId <= 0) {   // legacy fallback only if the store is unavailable
+        FileCreateField();
+        FileCreateSections();
+        FileCreateElevation();
+        FileSaveABLines();
+        FileSaveCurveLines();
+    }
     fileSaveFlagsNow();
-    FileSaveABLines();
-    FileSaveCurveLines();
 
     {
         QMutexLocker locker(&saveBuffersMutex);
@@ -506,19 +532,23 @@ void FormGPS::field_new_from_KML(QString field_name, QString file_name) {
     pn.SetLocalMetersPerDegree();
 
 
-    FileCreateField();
-    FileCreateSections();
-    FileCreateRecPath();
-    FileCreateContour();
-    FileCreateElevation();
+    storeCreateField();   // Phase 1: new field lives in the GeoPackage
+    if (m_storeFieldId <= 0) {   // legacy fallback only if the store is unavailable
+        FileCreateField();
+        FileCreateSections();
+        FileCreateRecPath();
+        FileCreateContour();
+        FileCreateElevation();
+        FileSaveABLines();     // Create empty AB lines files
+        FileSaveCurveLines();  // Create empty curve lines files
+        FileCreateBoundary();
+    }
     fileSaveFlagsNow();
-    FileSaveABLines();     // Create empty AB lines files
-    FileSaveCurveLines();  // Create empty curve lines files
-    FileCreateBoundary();
     FileSaveTram();
-    FileSaveHeadland();    // Create empty Headland.txt to prevent load errors
+    FileSaveHeadland();
 
     LoadKMLBoundary(file_name);
+    if (m_storeFieldId > 0) storeSaveBoundary();   // persist the loaded boundary now
     invalidateFieldListCache();
     //lock.unlock();
 }
@@ -578,19 +608,23 @@ void FormGPS::field_new_from_server(QString field_name, QString json_data) {
     }
     pn.SetLocalMetersPerDegree();
 
-    FileCreateField();
-    FileCreateSections();
-    FileCreateRecPath();
-    FileCreateContour();
-    FileCreateElevation();
+    storeCreateField();   // Phase 1: new field lives in the GeoPackage
+    if (m_storeFieldId <= 0) {   // legacy fallback only if the store is unavailable
+        FileCreateField();
+        FileCreateSections();
+        FileCreateRecPath();
+        FileCreateContour();
+        FileCreateElevation();
+        FileSaveABLines();
+        FileSaveCurveLines();
+        FileCreateBoundary();
+    }
     fileSaveFlagsNow();
-    FileSaveABLines();
-    FileSaveCurveLines();
-    FileCreateBoundary();
     FileSaveTram();
     FileSaveHeadland();
 
     LoadGeoJsonBoundary(points);
+    if (m_storeFieldId > 0) storeSaveBoundary();   // persist the loaded boundary now
     invalidateFieldListCache();
 }
 
@@ -654,13 +688,20 @@ void FormGPS::field_delete(QString field_name) {
 #endif
 
     QDir fieldDir(directoryName);
+    bool hadTxt = fieldDir.exists();
 
-    if(! fieldDir.exists()) {
+    // Phase 1: remove from the GeoPackage (and the legacy folder if present)
+    int sid = FieldStore::instance()->fieldIdByName(field_name);
+    if (sid > 0)
+        FieldStore::instance()->deleteField(sid);
+
+    if (hadTxt) {
+        if(!QFile::moveToTrash(directoryName)){
+            fieldDir.removeRecursively();
+        }
+    } else if (sid <= 0) {
         TimedMessageBox(8000,tr("Cannot find saved field"),QString(tr("Cannot find saved field to delete.")) + " " + field_name);
         return;
-    }
-    if(!QFile::moveToTrash(directoryName)){
-        fieldDir.removeRecursively();
     }
     invalidateFieldListCache();
     field_update_list();
@@ -1436,6 +1477,11 @@ static QJsonObject readElevation(const QString &dir)
 
 QString FormGPS::getFieldFullJson(const QString &fieldName)
 {
+    // Phase 1 (3.6): export from the GeoPackage when the field lives there
+    int sid = FieldStore::instance()->fieldIdByName(fieldName);
+    if (sid > 0)
+        return storeFieldFullJson(sid);
+
     QString dir = fieldDirPath(fieldName, androidDirectory);
     QDir fieldDir(dir);
     if (!fieldDir.exists()) return "{}";
@@ -1584,6 +1630,10 @@ bool FormGPS::importFieldFromJson(const QString &fieldName, const QString &jsonD
         return false;
     }
     QJsonObject root = doc.object();
+
+    // Phase 1 (3.6): import straight into the GeoPackage
+    if (FieldStore::instance()->isOpen())
+        return storeImportFieldFromJson(fieldName, root);
 
     // File log: import coordinates
     {

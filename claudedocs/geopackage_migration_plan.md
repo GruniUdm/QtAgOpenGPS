@@ -16,6 +16,90 @@
    Поля должны открываться в QGIS и любом GIS-софте.
 4. **Сначала этап 0** — быстрые победы без смены формата отдельным шагом.
 
+## Статус выполнения
+
+| Этап | Статус | Коммит |
+|---|---|---|
+| 0. Быстрые победы (0.1-0.7) | ✅ **Выполнено** (2026-11-21) | `96aa2f42` |
+| 1. Хранилище GeoPackage (поля) | 🟩 **Готово** (слой данных, миграция, проводка, AgShare, бэкапы); остался ручной прогон с симулятором | — |
+| 2. Тайлы в GeoPackage | ⬜ Не начато | — |
+
+Проверка этапа 0: сборка Qt 6.9.3 Debug — успешно (576/576 целей);
+тест `coverageplanner` — Passed; smoke-запуск (offscreen) — QML грузится
+без ошибок, приложение стабильно. Ручной прогон с симулятором и реальными
+полями (замеры до/после) — ещё предстоит.
+
+### Прогресс этапа 1 (2026-11-22)
+
+Готово и покрыто юнит-тестами (`tests/fieldstore_test.cpp`, 66 проверок,
+`ctest` — Passed):
+- **3.1 Инфраструктура** ✅ — `Qt6::Sql` подключён (`CMakeLists.txt`),
+  `backend/fieldstore.{h,cpp}`: единственный поток-писатель (очередь задач,
+  транзакции), per-thread read-соединения, WAL/synchronous=NORMAL/
+  foreign_keys/busy_timeout, `application_id=0x47504B47`, `user_version=10300`.
+- **3.2 Служебные таблицы** ✅ — `gpkg_spatial_ref_sys` (−1/0/4326/3857),
+  `gpkg_contents`, `gpkg_geometry_columns`, `gpkg_tile_matrix_set`,
+  `gpkg_tile_matrix` (z0..22), `tiles`, `aog_meta`.
+- **3.3 Feature-таблицы** ✅ — fields/boundaries/headlands/headlines/tracks/
+  flags/tram/tram_lines/patches/contours/recpaths/yield_records/elevation,
+  FK `ON DELETE CASCADE`, индексы по `field_id`.
+- **Гео-кодек** ✅ — namespace `gpkg`: GPKG-binary+WKB (Point/LineString/
+  Polygon), `GeoRef` local↔WGS84 (формулы CNMEA, round-trip < 1e-6 м).
+  Границы — POLYGON + `npts` для round-trip без потерь; патчи — POLYGON-контур +
+  lossless local-strip blob (без повторной триангуляции при загрузке).
+- **Entity API** ✅ — save/load всех сущностей (replace в транзакции для
+  редактируемых, append для покрытия/контура/yield/elevation).
+- **3.5 Миграция** ✅ — `backend/legacyfieldimport.{h,cpp}`: парс всех txt
+  форматов → store; `FormGPS::setupFieldStore()` открывает
+  `<Documents>/QtAgOpenGPS/fields.gpkg` при старте и запускает фоновый
+  `importAll`. **Проверено на реальных данных: 54 поля, 45 границ, 95 треков,
+  55121 патч, 2902 контура, 20158 записей yield — без ошибок импорта.**
+  txt-папки не тронуты.
+- **3.4 Проводка** ✅ — `formgps_store.cpp`: `fileOpenFieldFromStore`
+  (загрузка всех сущностей в живое состояние, повторение логики
+  `FileOpenField`), `storeCreateField`, `storeSave*` для всех сущностей.
+  `FileOpenField`/`FileSave*`/автосейв покрытия маршрутизируются на store
+  при `m_storeFieldId > 0`; список полей — из store (+ легаси-фолбэк на
+  время миграции); создание/удаление полей — в store. Настройки поля —
+  store-профиль (`SettingsManager::setActiveStoreFieldProfile`, дебаунс
+  пишет в gpkg). Yield — `loadYieldDataFromStore`/`saveYieldDataToStore`.
+  **Проверено end-to-end на реальном поле: store-открытие даёт те же
+  сущности, что и исходный txt (2 границы, 5 треков, 1 патч-полоса).**
+
+- **3.6 AgShare** ✅ — `storeFieldFullJson` (экспорт store→JSON, та же схема,
+  что `getFieldFullJson`) и `storeImportFieldFromJson` (импорт JSON→store);
+  `getFieldFullJson`/`importFieldFromJson` маршрутизируются на store.
+  **Проверено end-to-end: экспорт+импорт поля «Сосна ячмень» даёт точное
+  совпадение (1 трек, 66 патчей, 4785 записей yield).**
+- **3.7 Бэкапы** ✅ — `FieldStore::backupTo` (`VACUUM INTO`, консистентная
+  копия) при штатном закрытии → `fields.backup.gpkg`; `integrityOk`
+  (`PRAGMA quick_check`) при открытии существующей БД. Покрыто юнит-тестом.
+
+Осталось по этапу 1:
+- Ручной прогон с симулятором: полный цикл движения/автосейва/закрытия
+  store-поля, сверка покрытия и площади до/после.
+
+### Исправленные баги проводки (2026-11-23)
+
+- **Краш при закрытии поля, импортированного с сервера** (`QList::operator[]
+  index out of range`, `Yield::saveYieldDataToStore`): после `clearRecords()`
+  `m_savedRecordCount = -1`, guard `size() <= savedCount` (0 <= -1) не
+  срабатывал и цикл шёл с `i = -1` → `m_records[-1]`. Исправлено: guard
+  `isEmpty()` + `start = qMax(0, m_savedRecordCount)`. Воспроизведено под gdb
+  (импорт с сервера при открытом поле → закрытие), после фикса — чисто.
+- **Затирание данных при импорте поверх открытого поля**:
+  `storeImportFieldFromJson` выставлял `m_storeFieldId = id`, из-за чего
+  `field_open()` сохранял живое состояние СТАРОГО поля в запись НОВОГО.
+  Исправлено: импорт не трогает `m_storeFieldId` (его ставит `FileOpenField`
+  при открытии). Проверено: данные открытого поля остаются целы.
+- **Новые поля создавали пустые txt-папки в `Fields/`**: легаси `FileCreate*`
+  и авто-KML при закрытии продолжали писать скелеты. Исправлено: `FileCreate*`
+  no-op при открытом store; `field_new*` не вызывают txt-создание; авто-KML
+  при закрытии только для легаси-полей; граница из KML/сервера сохраняется в
+  store сразу (`storeSaveBoundary`); `deleteAppliedArea` чистит покрытие в
+  store (`clearCoverage`). Проверено: `field_new` и `field_new_from_server`
+  больше не создают папок, поля и граница сразу в gpkg.
+
 ---
 
 ## 1. Аудит текущего состояния
@@ -210,12 +294,14 @@ Location). **Qt Sql нет.** thirdparty: только clipper2 (576-580) и ffm
 
 ---
 
-## 2. Этап 0 — быстрые победы (без смены формата)
+## 2. Этап 0 — быстрые победы (без смены формата) — ✅ ВЫПОЛНЕНО
 
-Отдельный коммит/PR. Не меняет формат данных, снижает нагрузку на GUI-поток
-и диск уже сейчас. На этом очищенном коде строятся этапы 1-2.
+Коммит `96aa2f42` «Performance: phase 0 of GeoPackage plan - faster field
+saves and tile cache» (21 файл, +1111/−244). Не меняет формат данных,
+снижает нагрузку на GUI-поток и диск. На этом очищенном коде строятся
+этапы 1-2.
 
-### 0.1. Кэш списка полей + фоновый скан
+### 0.1. Кэш списка полей + фоновый скан — ✅
 - Файлы: `formgps_ui_field.cpp:35-60` (`field_update_list`),
   `formgps_saveopen.cpp:762-840` (`FileFieldInfo`).
 - Ввести кэш сводок полей (имя, площадь, дата, путь) в памяти `FormGPS`
@@ -227,8 +313,13 @@ Location). **Qt Sql нет.** thirdparty: только clipper2 (576-580) и ffm
   (не парсить Boundary.txt при каждом показе списка).
 - Критерий: повторный показ списка полей — без файловых операций;
   первый показ не блокирует UI.
+- **Сделано:** `cachedFieldList` + `fieldListDirty`/`fieldListScanRunning`
+  в `FormGPS`, скан в `QtConcurrent::run`, публикация queued-лямбдой;
+  `invalidateFieldListCache()` вызывается при create/delete/import и в
+  `FileSaveBoundary`/`FileCreateBoundary`; `FileFieldInfo(path, false)`
+  без message box для фонового потока.
 
-### 0.2. Флаги: убрать двойной сейв + дебаунс
+### 0.2. Флаги: убрать двойной сейв + дебаунс — ✅
 - Файлы: `backend/flagsinterface.cpp:177,190,242,253`,
   `formgps_ui.cpp:274`, `formgps_saveopen.cpp:2562-2620`.
 - Удалить повторный `emit saveFlags()` в `flagAtLatLon` (190) — `flag()`
@@ -237,8 +328,12 @@ Location). **Qt Sql нет.** thirdparty: только clipper2 (576-580) и ffm
   single-shot restart): серия флагов подряд = одна запись. При закрытии
   поля/выходе — принудительный flush (таймер stop + немедленный сейв).
 - Критерий: N флагов подряд → 1 перезапись Flags.txt вместо 2N.
+- **Сделано:** повторный emit в `flagAtLatLon` удалён; `FileSaveFlags()`
+  стал дебаунс-входом (`flagsSaveTimer`, 500 мс), реальная запись —
+  `fileSaveFlagsNow()`; немедленный flush при закрытии поля
+  (`FileSaveEverythingBeforeClosingField`) и создании (`field_new*`).
 
-### 0.3. Треки: не сохранять при выделении
+### 0.3. Треки: не сохранять при выделении — ✅
 - Файлы: `classes/ctrack.cpp:661` (`select`), `classes/ctrackdrawer.cpp`
   (10 точек эмитa), `formgps_saveopen.cpp:228-313`.
 - Убрать эмит `saveTracks` из `CTrack::select` (сохранение только при
@@ -246,8 +341,11 @@ Location). **Qt Sql нет.** thirdparty: только clipper2 (576-580) и ffm
   обновляется отдельным лёгким путём при закрытии поля (уже есть в
   `FileSaveEverythingBeforeClosingField`).
 - Критерий: переключение треков не вызывает файловых записей.
+- **Сделано:** эмит `saveTracks` из `CTrack::select` удалён. Проверено:
+  `$ActiveTrackIndex` пишется только при создании/импорте поля,
+  `FileSaveTracks` его не сохраняет — потери состояния нет.
 
-### 0.4. Автосейв покрытия — реально в фон
+### 0.4. Автосейв покрытия — реально в фон — ✅
 - Файлы: `formgps_position.cpp:1437-1452`, `formgps_saveopen.cpp:1912-1961`
   (`FileSaveSections`), 2051-2098 (`FileSaveContour`), 2661-2698
   (`FileSaveElevation`); буферы `tool.patchSaveList`
@@ -261,16 +359,29 @@ Location). **Qt Sql нет.** thirdparty: только clipper2 (576-580) и ffm
   копии без блокировки продюсера.
 - Критерий: 31-секундный автосейв не выполняет файловый I/O на GUI-потоке;
   при краше теряется не больше одного интервала (как сейчас).
+- **Сделано:** общий `saveBuffersMutex` (в `FormGPS`, указатель продублирован
+  в `CTool` для `ProcessLookAhead`); все продюсеры (GPS-поток:
+  `AddSectionOrPathPoints`, `AddContourPoints`, `sbGrid.append`; GUI:
+  `ProcessLookAhead`, close/deleteAppliedArea) под мьютексом. Запись
+  вынесена в статические `writeSectionsBuffer/writeContourBuffer/
+  writeElevationBuffer`, автосейв делает swap + `QtConcurrent::run`
+  (`pendingFieldAutoSave`); `flushPendingFieldAutoSave()` перед
+  синхронными сейвами при закрытии поля и `deleteAppliedArea`.
 
-### 0.5. Атомарная запись
+### 0.5. Атомарная запись — ✅
 - Файл: `formgps_saveopen.cpp` — все полные перезаписи (Boundary, Headland,
   HeadLines, Tracks, Flags, Tram, RecPath, YieldData в `backend/yield.cpp`).
 - Заменить `QFile(WriteOnly|Truncate)` на `QSaveFile` + `commit()`
   (атомарный rename). Append-only файлы (Sections, Contour, Elevation,
   NMEA) не трогаем — append атомарен на уровне одной write-операции.
 - Критерий: краш посреди сейва не оставляет обрезанный файл.
+- **Сделано:** `QSaveFile`+`commit()` во всех полных перезаписях
+  `formgps_saveopen.cpp` (включая FileCreate*), в `Yield::saveYieldData`,
+  `SettingsManager::saveJson` и во всех 12 файловых блоках
+  `importFieldFromJson` (`formgps_ui_field.cpp`). Append-only файлы не
+  тронуты.
 
-### 0.6. Настройки: убрать sync() на каждый сеттер
+### 0.6. Настройки: убрать sync() на каждый сеттер — ✅
 - Файлы: `classes/settingsmanager_macros.h:44-58` (макрос
   `SETTINGS_PROPERTY_IMPL`), `classes/settingsmanager.cpp:318-362`.
 - Убрать `m_qsettings->sync()` из макроса (QSettings и так сбрасывает
@@ -280,8 +391,14 @@ Location). **Qt Sql нет.** thirdparty: только clipper2 (576-580) и ffm
   (385 сеттеров × логирование).
 - Критерий: движение ползунков в настройках не вызывает перезапись INI на
   каждый тик; итоговые значения сохраняются (проверить после перезапуска).
+- **Сделано:** в макросе `SETTINGS_PROPERTY_IMPL` `sync()` заменён на
+  `scheduleIniSync()` (новый дебаунс-таймер `m_iniSyncTimer`, 2 с),
+  per-setter `qDebug` убран; синхронно обновлены 10 ручных
+  `QVector<int>`-сеттеров в `settingsmanager_implementations.cpp` и шаблон
+  в `generate_settings.py`; принудительный `sync()` в JSON-дебаунсах и
+  деструкторе.
 
-### 0.7. Тайлы: единый кэш и увеличенные лимиты (QML)
+### 0.7. Тайлы: единый кэш и увеличенные лимиты (QML) — ✅
 - Файлы: `qml/boundary/BoundaryOSM.qml:20-32`,
   `qml/components/SatelliteUnderlay.qml:32-41`,
   `qml/dock/YieldDock.qml:135-170` (+ `mapCacheDir()` 61-68).
@@ -297,11 +414,17 @@ Location). **Qt Sql нет.** thirdparty: только clipper2 (576-580) и ffm
   загрузок нет.
 - Критерий: тайл, загруженный в BoundaryOSM, виден офлайн в
   HeadlandDesigner/TramLineDesigner/YieldDock без повторной загрузки.
+- **Сделано:** новый общий компонент `qml/components/SatelliteMapPlugin.qml`
+  (единый каталог `<CacheLocation>/sat-tiles`, providers repository
+  отключён, диск 512 MiB / память 32 MiB / текстуры 64 MiB, host/useragent/
+  prefetch/copyrights). Подключён в BoundaryOSM, SatelliteUnderlay и
+  YieldDock; отдельный кэш `yield-map-sat` и `mapCacheDir()` удалены.
 
 ### Проверка этапа 0
-- Сборка существующими скриптами (`CMakeLists.txt`, тест
-  `coverageplanner_test` — `CMakeLists.txt:586-593`).
-- Ручной прогон: симулятор (`formgps_sim.cpp`) — 31-с автосейв не фризит UI
+- [x] Сборка Qt 6.9.3 Debug (`build/Desktop_Qt_6_9_3-Debug`) — 576/576 целей.
+- [x] Тест `coverageplanner` (`AOG_BUILD_TESTS=ON`) — Passed.
+- [x] Smoke-запуск offscreen — QML без ошибок, приложение стабильно.
+- [ ] Ручной прогон: симулятор (`formgps_sim.cpp`) — 31-с автосейв не фризит UI
   (замер `QElapsedTimer` вокруг GUI-лямбды до/после); серия флагов; переключение
   треков; открытие списка из 50+ полей; офлайн-подложка в дизайнерах.
 
@@ -562,9 +685,9 @@ LayerService: SELECT полигонов → сразу в слой. Это гл�
 ## 7. Порядок работ и зависимости
 
 ```
-Этап 0 (независим, отдельный коммит)
-  0.1 кэш списка   0.2 флаги   0.3 треки   0.4 автосейв в фон
-  0.5 QSaveFile    0.6 настройки sync      0.7 единый кэш тайлов (QML)
+Этап 0 — ✅ ВЫПОЛНЕНО (коммит 96aa2f42)
+  0.1 кэш списка ✅  0.2 флаги ✅  0.3 треки ✅  0.4 автосейв в фон ✅
+  0.5 QSaveFile ✅   0.6 настройки sync ✅  0.7 единый кэш тайлов (QML) ✅
         │
         ▼
 Этап 1 (store + схема + миграция)          Этап 2 (тайлы)

@@ -1,0 +1,1496 @@
+// Copyright (C) 2024 Michael Torrie and the QtAgOpenGPS Dev Team
+// SPDX-License-Identifier: GNU General Public License v3.0 or later
+#include "fieldstore.h"
+
+#include <QSqlQuery>
+#include <QSqlError>
+#include <QSqlRecord>
+#include <QDataStream>
+#include <QDir>
+#include <QFileInfo>
+#include <QSemaphore>
+#include <QDateTime>
+#include <QDebug>
+#include <QtMath>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <cmath>
+
+// ===========================================================================
+// gpkg codec
+// ===========================================================================
+namespace gpkg {
+
+static const quint8 kMagic0 = 'G';
+static const quint8 kMagic1 = 'P';
+static const quint8 kVersion = 0;
+// flags: bit4 = little-endian header, envelope indicator 0 (none)
+static const quint8 kFlags = 0x10;
+
+QByteArray encodePoint(double x, double y, int srsId)
+{
+    QByteArray ba;
+    QDataStream ds(&ba, QIODevice::WriteOnly);
+    ds.setByteOrder(QDataStream::LittleEndian);
+    ds << kMagic0 << kMagic1 << kVersion << kFlags;
+    ds << (qint32)srsId;
+    ds << (quint8)1;          // WKB little endian
+    ds << (quint32)Point;
+    ds << x << y;
+    return ba;
+}
+
+QByteArray encodeLineString(const QVector<QPointF> &pts, int srsId)
+{
+    QByteArray ba;
+    QDataStream ds(&ba, QIODevice::WriteOnly);
+    ds.setByteOrder(QDataStream::LittleEndian);
+    ds << kMagic0 << kMagic1 << kVersion << kFlags;
+    ds << (qint32)srsId;
+    ds << (quint8)1;
+    ds << (quint32)LineString;
+    ds << (quint32)pts.size();
+    for (const QPointF &p : pts) ds << p.x() << p.y();
+    return ba;
+}
+
+QByteArray encodePolygon(const QVector<QVector<QPointF>> &rings, int srsId)
+{
+    QByteArray ba;
+    QDataStream ds(&ba, QIODevice::WriteOnly);
+    ds.setByteOrder(QDataStream::LittleEndian);
+    ds << kMagic0 << kMagic1 << kVersion << kFlags;
+    ds << (qint32)srsId;
+    ds << (quint8)1;
+    ds << (quint32)Polygon;
+    ds << (quint32)rings.size();
+    for (const QVector<QPointF> &ring : rings) {
+        QVector<QPointF> closed = ring;
+        if (!closed.isEmpty() && closed.first() != closed.last())
+            closed.append(closed.first());
+        ds << (quint32)closed.size();
+        for (const QPointF &p : closed) ds << p.x() << p.y();
+    }
+    return ba;
+}
+
+bool decode(const QByteArray &blob, GeomType &type, QVector<QVector<QPointF>> &rings, int &srsId)
+{
+    rings.clear();
+    if (blob.size() < 8) return false;
+    QDataStream ds(blob);
+    ds.setByteOrder(QDataStream::LittleEndian);
+    quint8 m0, m1, ver, flags;
+    ds >> m0 >> m1 >> ver >> flags;
+    if (m0 != kMagic0 || m1 != kMagic1) return false;
+
+    ds.setByteOrder((flags & 0x10) ? QDataStream::LittleEndian : QDataStream::BigEndian);
+    qint32 srs; ds >> srs;
+    srsId = srs;
+    int envInd = flags & 0x07;
+    static const int envDoubles[] = {0, 4, 6, 6, 8};
+    if (envInd > 4) return false;
+    for (int i = 0; i < envDoubles[envInd]; i++) { double t; ds >> t; }
+
+    quint8 wkbOrder; ds >> wkbOrder;
+    ds.setByteOrder(wkbOrder == 1 ? QDataStream::LittleEndian : QDataStream::BigEndian);
+    quint32 wkbType; ds >> wkbType;
+
+    auto readPts = [&ds](quint32 n) {
+        QVector<QPointF> pts;
+        pts.reserve(n);
+        for (quint32 i = 0; i < n; i++) { double x, y; ds >> x >> y; pts.append(QPointF(x, y)); }
+        return pts;
+    };
+
+    if (wkbType == Point) {
+        type = Point;
+        double x, y; ds >> x >> y;
+        rings.append({ QPointF(x, y) });
+    } else if (wkbType == LineString) {
+        type = LineString;
+        quint32 n; ds >> n;
+        rings.append(readPts(n));
+    } else if (wkbType == Polygon) {
+        type = Polygon;
+        quint32 nr; ds >> nr;
+        for (quint32 r = 0; r < nr; r++) { quint32 n; ds >> n; rings.append(readPts(n)); }
+    } else {
+        return false;
+    }
+    return ds.status() == QDataStream::Ok;
+}
+
+static constexpr double kDeg2Rad = 0.01745329251994329576923690766743;
+
+double mPerDegreeLon(double lat)
+{
+    return 111412.84 * std::cos(lat * kDeg2Rad)
+         - 93.5 * std::cos(3.0 * lat * kDeg2Rad)
+         + 0.118 * std::cos(5.0 * lat * kDeg2Rad);
+}
+
+GeoRef makeGeoRef(double latStart, double lonStart)
+{
+    GeoRef r;
+    r.latStart = latStart;
+    r.lonStart = lonStart;
+    r.mPerDegreeLat = 111132.92 - 559.82 * std::cos(2.0 * latStart * kDeg2Rad)
+                    + 1.175 * std::cos(4.0 * latStart * kDeg2Rad)
+                    - 0.0023 * std::cos(6.0 * latStart * kDeg2Rad);
+    return r;
+}
+
+QPointF toWgs(const GeoRef &ref, double easting, double northing)
+{
+    double lat = northing / ref.mPerDegreeLat + ref.latStart;
+    double lon = easting / mPerDegreeLon(lat) + ref.lonStart;
+    return QPointF(lon, lat);   // x = lon, y = lat
+}
+
+void toLocal(const GeoRef &ref, double lat, double lon, double &easting, double &northing)
+{
+    northing = (lat - ref.latStart) * ref.mPerDegreeLat;
+    easting = (lon - ref.lonStart) * mPerDegreeLon(lat);
+}
+
+} // namespace gpkg
+
+// ===========================================================================
+// FieldStore
+// ===========================================================================
+FieldStore *FieldStore::s_instance = nullptr;
+
+FieldStore *FieldStore::instance()
+{
+    if (!s_instance) s_instance = new FieldStore();
+    return s_instance;
+}
+
+FieldStore::FieldStore(QObject *parent) : QObject(parent) {}
+
+FieldStore::~FieldStore() { close(); }
+
+bool FieldStore::execSql(QSqlDatabase &db, const QString &sql)
+{
+    QSqlQuery q(db);
+    if (!q.exec(sql)) {
+        qWarning() << "FieldStore SQL error:" << q.lastError().text() << "\n  " << sql.left(160);
+        return false;
+    }
+    return true;
+}
+
+bool FieldStore::open(const QString &filePath)
+{
+    if (m_open) return true;
+    m_filePath = filePath;
+    const bool existed = QFileInfo::exists(filePath);
+    QDir().mkpath(QFileInfo(filePath).absolutePath());
+    m_writeConnName = QStringLiteral("aog_fs_writer");
+
+    m_writer = new QObject();
+    m_writer->moveToThread(&m_writerThread);
+    m_writerThread.start();
+
+    bool connOk = false;
+    QMetaObject::invokeMethod(m_writer, [this, &connOk]() {
+        QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), m_writeConnName);
+        db.setDatabaseName(m_filePath);
+        connOk = db.open();
+        if (connOk) {
+            execSql(db, QStringLiteral("PRAGMA journal_mode=WAL;"));
+            execSql(db, QStringLiteral("PRAGMA synchronous=NORMAL;"));
+            execSql(db, QStringLiteral("PRAGMA foreign_keys=ON;"));
+            execSql(db, QStringLiteral("PRAGMA busy_timeout=5000;"));
+        } else {
+            qWarning() << "FieldStore: cannot open" << m_filePath << db.lastError().text();
+        }
+    }, Qt::BlockingQueuedConnection);
+
+    if (!connOk) {
+        m_writerThread.quit(); m_writerThread.wait();
+        delete m_writer; m_writer = nullptr;
+        return false;
+    }
+    m_open = true;
+
+    if (!submitWriteSync([this](QSqlDatabase &db) { return ensureSchema(db); })) {
+        close();
+        return false;
+    }
+    // Phase 1 (3.7): verify an existing database (e.g. after a crash)
+    if (existed && !integrityOk())
+        qWarning() << "FieldStore: integrity check reported problems in" << filePath;
+    return true;
+}
+
+void FieldStore::close()
+{
+    if (!m_open) return;
+    m_open = false;
+
+    if (m_writer) {
+        QMetaObject::invokeMethod(m_writer, [this]() {
+            { QSqlDatabase db = QSqlDatabase::database(m_writeConnName); db.close(); }
+            QSqlDatabase::removeDatabase(m_writeConnName);
+        }, Qt::BlockingQueuedConnection);
+        m_writerThread.quit();
+        m_writerThread.wait();
+        delete m_writer; m_writer = nullptr;
+    }
+
+    QMutexLocker locker(&m_readConnMutex);
+    for (const QString &name : m_readConnNames) {
+        { QSqlDatabase db = QSqlDatabase::database(name); if (db.isOpen()) db.close(); }
+        QSqlDatabase::removeDatabase(name);
+    }
+    m_readConnNames.clear();
+}
+
+bool FieldStore::isOpen() const { return m_open; }
+QString FieldStore::filePath() const { return m_filePath; }
+
+void FieldStore::submitWrite(std::function<bool(QSqlDatabase &)> job)
+{
+    if (!m_open) return;
+    QMetaObject::invokeMethod(m_writer, [this, job]() {
+        QSqlDatabase db = QSqlDatabase::database(m_writeConnName);
+        db.transaction();
+        if (job(db)) db.commit(); else db.rollback();
+    }, Qt::QueuedConnection);
+}
+
+bool FieldStore::submitWriteSync(std::function<bool(QSqlDatabase &)> job)
+{
+    if (!m_open) return false;
+    if (QThread::currentThread() == &m_writerThread) {
+        QSqlDatabase db = QSqlDatabase::database(m_writeConnName);
+        db.transaction();
+        bool ok = job(db);
+        if (ok) db.commit(); else db.rollback();
+        return ok;
+    }
+    QSemaphore sem;
+    bool result = false;
+    QMetaObject::invokeMethod(m_writer, [this, job, &sem, &result]() {
+        QSqlDatabase db = QSqlDatabase::database(m_writeConnName);
+        db.transaction();
+        result = job(db);
+        if (result) db.commit(); else db.rollback();
+        sem.release();
+    }, Qt::QueuedConnection);
+    sem.acquire();
+    return result;
+}
+
+bool FieldStore::withReadDb(const std::function<bool(QSqlDatabase &)> &fn)
+{
+    if (!m_open) return false;
+    QString name = QStringLiteral("aog_fs_read_%1").arg((quintptr)QThread::currentThreadId());
+    QSqlDatabase db;
+    if (QSqlDatabase::contains(name)) {
+        db = QSqlDatabase::database(name);
+    } else {
+        db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), name);
+        db.setDatabaseName(m_filePath);
+        if (!db.open()) {
+            qWarning() << "FieldStore read open:" << db.lastError().text();
+            QSqlDatabase::removeDatabase(name);
+            return false;
+        }
+        execSql(db, QStringLiteral("PRAGMA foreign_keys=ON;"));
+        execSql(db, QStringLiteral("PRAGMA busy_timeout=5000;"));
+        execSql(db, QStringLiteral("PRAGMA query_only=ON;"));
+        QMutexLocker locker(&m_readConnMutex);
+        m_readConnNames.append(name);
+    }
+    return fn(db);
+}
+
+// ---------------------------------------------------------------------------
+// Schema
+// ---------------------------------------------------------------------------
+bool FieldStore::ensureSchema(QSqlDatabase &db)
+{
+    // application_id / user_version identify a GeoPackage 1.3 file
+    QSqlQuery pragma(db);
+    pragma.exec(QStringLiteral("PRAGMA application_id;"));
+    qint32 appId = 0;
+    if (pragma.next()) appId = pragma.value(0).toInt();
+    if (appId == 0) {
+        if (!execSql(db, QStringLiteral("PRAGMA application_id=0x47504B47;"))) return false;
+    } else if (appId != 0x47504B47) {
+        qWarning() << "FieldStore: file is not a GeoPackage (application_id mismatch)";
+        return false;
+    }
+    if (!execSql(db, QStringLiteral("PRAGMA user_version=10300;"))) return false;
+
+    static const char *kSchema = R"SQL(
+CREATE TABLE IF NOT EXISTS gpkg_spatial_ref_sys (
+  srs_name TEXT NOT NULL, srs_id INTEGER NOT NULL PRIMARY KEY,
+  organization TEXT NOT NULL, organization_coordsys_id INTEGER NOT NULL,
+  definition TEXT NOT NULL, description TEXT);
+CREATE TABLE IF NOT EXISTS gpkg_contents (
+  table_name TEXT NOT NULL PRIMARY KEY, data_type TEXT NOT NULL,
+  identifier TEXT UNIQUE, description TEXT DEFAULT '',
+  last_change DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  min_x DOUBLE, min_y DOUBLE, max_x DOUBLE, max_y DOUBLE, srs_id INTEGER,
+  CONSTRAINT fk_gc_srs FOREIGN KEY (srs_id) REFERENCES gpkg_spatial_ref_sys(srs_id));
+CREATE TABLE IF NOT EXISTS gpkg_geometry_columns (
+  table_name TEXT NOT NULL, column_name TEXT NOT NULL,
+  geometry_type_name TEXT NOT NULL, srs_id INTEGER NOT NULL,
+  z TINYINT NOT NULL, m TINYINT NOT NULL,
+  CONSTRAINT pk_gc PRIMARY KEY (table_name, column_name),
+  CONSTRAINT uk_gc_tn UNIQUE (table_name),
+  CONSTRAINT fk_gc_tn FOREIGN KEY (table_name) REFERENCES gpkg_contents(table_name),
+  CONSTRAINT fk_gc_srs FOREIGN KEY (srs_id) REFERENCES gpkg_spatial_ref_sys(srs_id));
+CREATE TABLE IF NOT EXISTS fields (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, geom BLOB,
+  created TEXT, modified TEXT,
+  origin_lat DOUBLE, origin_lon DOUBLE, convergence DOUBLE DEFAULT 0,
+  offset_e DOUBLE DEFAULT 0, offset_n DOUBLE DEFAULT 0,
+  start_fix_lat DOUBLE, start_fix_lon DOUBLE,
+  active_track_index INTEGER DEFAULT -1, area DOUBLE DEFAULT -10,
+  settings_json TEXT, legacy_dir TEXT);
+CREATE TABLE IF NOT EXISTS boundaries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  field_id INTEGER NOT NULL REFERENCES fields(id) ON DELETE CASCADE,
+  sort_order INTEGER, drive_thru INTEGER DEFAULT 0, npts INTEGER, geom BLOB, headings TEXT);
+CREATE TABLE IF NOT EXISTS headlands (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  field_id INTEGER NOT NULL REFERENCES fields(id) ON DELETE CASCADE,
+  boundary_index INTEGER, npts INTEGER, geom BLOB, headings TEXT);
+CREATE TABLE IF NOT EXISTS headlines (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  field_id INTEGER NOT NULL REFERENCES fields(id) ON DELETE CASCADE,
+  name TEXT, mode INTEGER, move_distance DOUBLE, a_point INTEGER, geom BLOB);
+CREATE TABLE IF NOT EXISTS tracks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  field_id INTEGER NOT NULL REFERENCES fields(id) ON DELETE CASCADE,
+  sort_order INTEGER, name TEXT, kind INTEGER, heading DOUBLE,
+  pt_a_e DOUBLE, pt_a_n DOUBLE, pt_b_e DOUBLE, pt_b_n DOUBLE,
+  nudge DOUBLE, mode INTEGER, visible INTEGER DEFAULT 1, geom BLOB, headings TEXT);
+CREATE TABLE IF NOT EXISTS flags (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  field_id INTEGER NOT NULL REFERENCES fields(id) ON DELETE CASCADE,
+  sort_order INTEGER, geom BLOB, color INTEGER, flag_id INTEGER,
+  heading DOUBLE, notes TEXT);
+CREATE TABLE IF NOT EXISTS tram (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  field_id INTEGER NOT NULL REFERENCES fields(id) ON DELETE CASCADE,
+  kind TEXT, geom BLOB);
+CREATE TABLE IF NOT EXISTS tram_lines (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  field_id INTEGER NOT NULL REFERENCES fields(id) ON DELETE CASCADE,
+  line_index INTEGER, geom BLOB);
+CREATE TABLE IF NOT EXISTS patches (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  field_id INTEGER NOT NULL REFERENCES fields(id) ON DELETE CASCADE,
+  patch_index INTEGER, color INTEGER, geom BLOB, strip BLOB);
+CREATE TABLE IF NOT EXISTS contours (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  field_id INTEGER NOT NULL REFERENCES fields(id) ON DELETE CASCADE,
+  strip_index INTEGER, geom BLOB, headings TEXT);
+CREATE TABLE IF NOT EXISTS recpaths (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  field_id INTEGER NOT NULL REFERENCES fields(id) ON DELETE CASCADE,
+  name TEXT, geom BLOB, speeds TEXT, work_flags TEXT, headings TEXT);
+CREATE TABLE IF NOT EXISTS yield_records (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  field_id INTEGER NOT NULL REFERENCES fields(id) ON DELETE CASCADE,
+  pulse_count INTEGER, period_ms DOUBLE, low_time_ms DOUBLE, speed_kph DOUBLE,
+  capture_ms INTEGER, yield_cen_ha DOUBLE, patch_area_m2 DOUBLE, cmds TEXT);
+CREATE TABLE IF NOT EXISTS elevation (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  field_id INTEGER NOT NULL REFERENCES fields(id) ON DELETE CASCADE,
+  row_index INTEGER, e DOUBLE, n DOUBLE, elev DOUBLE,
+  quality INTEGER, heading DOUBLE, roll DOUBLE);
+CREATE TABLE IF NOT EXISTS gpkg_tile_matrix_set (
+  table_name TEXT NOT NULL PRIMARY KEY, srs_id INTEGER NOT NULL,
+  min_x DOUBLE NOT NULL, min_y DOUBLE NOT NULL,
+  max_x DOUBLE NOT NULL, max_y DOUBLE NOT NULL,
+  CONSTRAINT fk_gtms_tn FOREIGN KEY (table_name) REFERENCES gpkg_contents(table_name),
+  CONSTRAINT fk_gtms_srs FOREIGN KEY (srs_id) REFERENCES gpkg_spatial_ref_sys(srs_id));
+CREATE TABLE IF NOT EXISTS gpkg_tile_matrix (
+  table_name TEXT NOT NULL, zoom_level INTEGER NOT NULL,
+  matrix_width INTEGER NOT NULL, matrix_height INTEGER NOT NULL,
+  tile_width INTEGER NOT NULL, tile_height INTEGER NOT NULL,
+  pixel_x_size DOUBLE NOT NULL, pixel_y_size DOUBLE NOT NULL,
+  CONSTRAINT pk_ttm PRIMARY KEY (table_name, zoom_level),
+  CONSTRAINT fk_ttm_tn FOREIGN KEY (table_name) REFERENCES gpkg_contents(table_name));
+CREATE TABLE IF NOT EXISTS tiles (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  zoom_level INTEGER NOT NULL, tile_column INTEGER NOT NULL, tile_row INTEGER NOT NULL,
+  tile_data BLOB, UNIQUE (zoom_level, tile_column, tile_row));
+CREATE TABLE IF NOT EXISTS aog_meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE INDEX IF NOT EXISTS idx_boundaries_field ON boundaries(field_id);
+CREATE INDEX IF NOT EXISTS idx_headlands_field ON headlands(field_id);
+CREATE INDEX IF NOT EXISTS idx_headlines_field ON headlines(field_id);
+CREATE INDEX IF NOT EXISTS idx_tracks_field ON tracks(field_id);
+CREATE INDEX IF NOT EXISTS idx_flags_field ON flags(field_id);
+CREATE INDEX IF NOT EXISTS idx_tram_field ON tram(field_id);
+CREATE INDEX IF NOT EXISTS idx_tram_lines_field ON tram_lines(field_id);
+CREATE INDEX IF NOT EXISTS idx_patches_field ON patches(field_id);
+CREATE INDEX IF NOT EXISTS idx_contours_field ON contours(field_id);
+CREATE INDEX IF NOT EXISTS idx_recpaths_field ON recpaths(field_id);
+CREATE INDEX IF NOT EXISTS idx_yield_field ON yield_records(field_id);
+CREATE INDEX IF NOT EXISTS idx_elevation_field ON elevation(field_id);
+)SQL";
+
+    const QStringList stmts = QString::fromLatin1(kSchema).split(';', Qt::SkipEmptyParts);
+    for (const QString &s : stmts) {
+        QString t = s.trimmed();
+        if (!t.isEmpty() && !execSql(db, t)) return false;
+    }
+
+    // required SRS rows
+    struct Srs { int id; const char *name; const char *org; int orgId; const char *def; };
+    static const Srs kSrs[] = {
+        { -1, "Undefined cartesian SRS", "NONE", -1, "undefined" },
+        { 0, "Undefined geographic SRS", "NONE", 0, "undefined" },
+        { 4326, "WGS 84 geodetic", "EPSG", 4326,
+          "GEOGCS[\"WGS 84\",DATUM[\"WGS_1984\",SPHEROID[\"WGS 84\",6378137,298.257223563]]],"
+          "PRIMEM[\"Greenwich\",0],UNIT[\"degree\",0.0174532925199433]]" },
+        { 3857, "WGS 84 / Pseudo-Mercator", "EPSG", 3857,
+          "PROJCS[\"WGS 84 / Pseudo-Mercator\",GEOGCS[\"WGS 84\",DATUM[\"WGS_1984\","
+          "SPHEROID[\"WGS 84\",6378137,298.257223563]]],PRIMEM[\"Greenwich\",0],"
+          "UNIT[\"degree\",0.0174532925199433]],PROJECTION[\"Mercator_1SP\"],"
+          "PARAMETER[\"central_meridian\",0],PARAMETER[\"scale_factor\",1],"
+          "PARAMETER[\"false_easting\",0],PARAMETER[\"false_northing\",0],"
+          "UNIT[\"metre\",1]]" },
+    };
+    for (const Srs &s : kSrs) {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("INSERT OR IGNORE INTO gpkg_spatial_ref_sys"
+                                 "(srs_name,srs_id,organization,organization_coordsys_id,definition)"
+                                 " VALUES(?,?,?,?,?)"));
+        q.addBindValue(QString::fromLatin1(s.name));
+        q.addBindValue(s.id);
+        q.addBindValue(QString::fromLatin1(s.org));
+        q.addBindValue(s.orgId);
+        q.addBindValue(QString::fromLatin1(s.def));
+        if (!q.exec()) { qWarning() << "FieldStore srs:" << q.lastError().text(); return false; }
+    }
+
+    // register feature tables in gpkg_contents + gpkg_geometry_columns
+    struct Feat { const char *table; const char *geomType; };
+    static const Feat kFeat[] = {
+        { "fields", "POINT" }, { "boundaries", "POLYGON" }, { "headlands", "POLYGON" },
+        { "headlines", "LINESTRING" }, { "tracks", "LINESTRING" }, { "flags", "POINT" },
+        { "tram", "LINESTRING" }, { "tram_lines", "LINESTRING" }, { "patches", "POLYGON" },
+        { "contours", "LINESTRING" }, { "recpaths", "LINESTRING" },
+    };
+    for (const Feat &f : kFeat) {
+        QSqlQuery c(db);
+        c.prepare(QStringLiteral("INSERT OR IGNORE INTO gpkg_contents"
+                                 "(table_name,data_type,identifier,srs_id) VALUES(?,?,?,4326)"));
+        c.addBindValue(QString::fromLatin1(f.table));
+        c.addBindValue(QStringLiteral("features"));
+        c.addBindValue(QString::fromLatin1(f.table));
+        if (!c.exec()) { qWarning() << "FieldStore contents:" << c.lastError().text(); return false; }
+        QSqlQuery g(db);
+        g.prepare(QStringLiteral("INSERT OR IGNORE INTO gpkg_geometry_columns"
+                                 "(table_name,column_name,geometry_type_name,srs_id,z,m)"
+                                 " VALUES(?,?,?,?,0,0)"));
+        g.addBindValue(QString::fromLatin1(f.table));
+        g.addBindValue(QStringLiteral("geom"));
+        g.addBindValue(QString::fromLatin1(f.geomType));
+        g.addBindValue(4326);
+        if (!g.exec()) { qWarning() << "FieldStore geomcols:" << g.lastError().text(); return false; }
+    }
+    // attribute-only tables
+    for (const char *t : { "yield_records", "elevation", "aog_meta" }) {
+        QSqlQuery c(db);
+        c.prepare(QStringLiteral("INSERT OR IGNORE INTO gpkg_contents"
+                                 "(table_name,data_type,identifier) VALUES(?,?,?)"));
+        c.addBindValue(QString::fromLatin1(t));
+        c.addBindValue(QStringLiteral("attributes"));
+        c.addBindValue(QString::fromLatin1(t));
+        if (!c.exec()) return false;
+    }
+
+    // tiles registration (phase 2 uses these)
+    {
+        QSqlQuery c(db);
+        c.prepare(QStringLiteral("INSERT OR IGNORE INTO gpkg_contents"
+                                 "(table_name,data_type,identifier,srs_id,min_x,min_y,max_x,max_y)"
+                                 " VALUES(?,?,?,?,?,?,?,?)"));
+        c.addBindValue(QStringLiteral("tiles"));
+        c.addBindValue(QStringLiteral("tiles"));
+        c.addBindValue(QStringLiteral("tiles"));
+        c.addBindValue(3857);
+        c.addBindValue(-20037508.342789244);
+        c.addBindValue(-20037508.342789244);
+        c.addBindValue(20037508.342789244);
+        c.addBindValue(20037508.342789244);
+        if (!c.exec()) return false;
+
+        QSqlQuery ms(db);
+        ms.prepare(QStringLiteral("INSERT OR IGNORE INTO gpkg_tile_matrix_set"
+                                  "(table_name,srs_id,min_x,min_y,max_x,max_y) VALUES(?,?,?,?,?,?)"));
+        ms.addBindValue(QStringLiteral("tiles"));
+        ms.addBindValue(3857);
+        ms.addBindValue(-20037508.342789244);
+        ms.addBindValue(-20037508.342789244);
+        ms.addBindValue(20037508.342789244);
+        ms.addBindValue(20037508.342789244);
+        if (!ms.exec()) return false;
+
+        for (int z = 0; z <= 22; z++) {
+            QSqlQuery m(db);
+            m.prepare(QStringLiteral("INSERT OR IGNORE INTO gpkg_tile_matrix"
+                                     "(table_name,zoom_level,matrix_width,matrix_height,"
+                                     "tile_width,tile_height,pixel_x_size,pixel_y_size)"
+                                     " VALUES(?,?,?,?,?,?,?,?)"));
+            m.addBindValue(QStringLiteral("tiles"));
+            m.addBindValue(z);
+            m.addBindValue(1 << z);
+            m.addBindValue(1 << z);
+            m.addBindValue(256);
+            m.addBindValue(256);
+            double px = 40075016.685578488 / (256.0 * (1 << z));
+            m.addBindValue(px);
+            m.addBindValue(px);
+            if (!m.exec()) return false;
+        }
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// fields CRUD
+// ---------------------------------------------------------------------------
+static QString nowIso() { return QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs); }
+
+int FieldStore::createField(const FieldRecord &rec)
+{
+    int newId = -1;
+    submitWriteSync([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral(
+            "INSERT INTO fields(name,geom,created,modified,origin_lat,origin_lon,convergence,"
+            "offset_e,offset_n,start_fix_lat,start_fix_lon,active_track_index,area,settings_json,legacy_dir)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"));
+        q.addBindValue(rec.name);
+        q.addBindValue(gpkg::encodePoint(rec.originLon, rec.originLat));
+        q.addBindValue(rec.created.isEmpty() ? nowIso() : rec.created);
+        q.addBindValue(nowIso());
+        q.addBindValue(rec.originLat);
+        q.addBindValue(rec.originLon);
+        q.addBindValue(rec.convergence);
+        q.addBindValue(rec.offsetE);
+        q.addBindValue(rec.offsetN);
+        q.addBindValue(rec.startFixLat);
+        q.addBindValue(rec.startFixLon);
+        q.addBindValue(rec.activeTrackIndex);
+        q.addBindValue(rec.area);
+        q.addBindValue(rec.settingsJson);
+        q.addBindValue(rec.legacyDir);
+        if (!q.exec()) { qWarning() << "FieldStore createField:" << q.lastError().text(); return false; }
+        newId = q.lastInsertId().toInt();
+        return true;
+    });
+    return newId;
+}
+
+int FieldStore::fieldIdByName(const QString &name)
+{
+    int id = -1;
+    withReadDb([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("SELECT id FROM fields WHERE name=?"));
+        q.addBindValue(name);
+        if (q.exec() && q.next()) id = q.value(0).toInt();
+        return true;
+    });
+    return id;
+}
+
+bool FieldStore::fieldById(int id, FieldRecord &out)
+{
+    bool found = false;
+    withReadDb([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("SELECT * FROM fields WHERE id=?"));
+        q.addBindValue(id);
+        if (!q.exec() || !q.next()) return false;
+        out.id = q.value("id").toInt();
+        out.name = q.value("name").toString();
+        out.created = q.value("created").toString();
+        out.modified = q.value("modified").toString();
+        out.originLat = q.value("origin_lat").toDouble();
+        out.originLon = q.value("origin_lon").toDouble();
+        out.convergence = q.value("convergence").toDouble();
+        out.offsetE = q.value("offset_e").toDouble();
+        out.offsetN = q.value("offset_n").toDouble();
+        out.startFixLat = q.value("start_fix_lat").toDouble();
+        out.startFixLon = q.value("start_fix_lon").toDouble();
+        out.activeTrackIndex = q.value("active_track_index").toInt();
+        out.area = q.value("area").toDouble();
+        out.settingsJson = q.value("settings_json").toString();
+        out.legacyDir = q.value("legacy_dir").toString();
+        found = true;
+        return true;
+    });
+    return found;
+}
+
+bool FieldStore::updateField(const FieldRecord &rec)
+{
+    return submitWriteSync([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral(
+            "UPDATE fields SET name=?,geom=?,modified=?,origin_lat=?,origin_lon=?,convergence=?,"
+            "offset_e=?,offset_n=?,start_fix_lat=?,start_fix_lon=?,active_track_index=?,area=?,"
+            "settings_json=?,legacy_dir=? WHERE id=?"));
+        q.addBindValue(rec.name);
+        q.addBindValue(gpkg::encodePoint(rec.originLon, rec.originLat));
+        q.addBindValue(nowIso());
+        q.addBindValue(rec.originLat);
+        q.addBindValue(rec.originLon);
+        q.addBindValue(rec.convergence);
+        q.addBindValue(rec.offsetE);
+        q.addBindValue(rec.offsetN);
+        q.addBindValue(rec.startFixLat);
+        q.addBindValue(rec.startFixLon);
+        q.addBindValue(rec.activeTrackIndex);
+        q.addBindValue(rec.area);
+        q.addBindValue(rec.settingsJson);
+        q.addBindValue(rec.legacyDir);
+        q.addBindValue(rec.id);
+        if (!q.exec()) { qWarning() << "FieldStore updateField:" << q.lastError().text(); return false; }
+        return true;
+    });
+}
+
+bool FieldStore::deleteField(int id)
+{
+    return submitWriteSync([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("DELETE FROM fields WHERE id=?"));
+        q.addBindValue(id);
+        if (!q.exec()) { qWarning() << "FieldStore deleteField:" << q.lastError().text(); return false; }
+        return true;
+    });
+}
+
+QList<FieldSummary> FieldStore::fieldSummaries()
+{
+    QList<FieldSummary> out;
+    withReadDb([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        if (!q.exec(QStringLiteral("SELECT id,name,start_fix_lat,start_fix_lon,origin_lat,origin_lon,area"
+                                   " FROM fields ORDER BY name")))
+            return false;
+        while (q.next()) {
+            FieldSummary s;
+            s.id = q.value(0).toInt();
+            s.name = q.value(1).toString();
+            double sfLat = q.value(2).toDouble(), sfLon = q.value(3).toDouble();
+            s.latitude = sfLat != 0 ? sfLat : q.value(4).toDouble();
+            s.longitude = sfLon != 0 ? sfLon : q.value(5).toDouble();
+            s.area = q.value(6).toDouble();
+            s.hasBoundary = s.area > 0;
+            out.append(s);
+        }
+        return true;
+    });
+    return out;
+}
+
+bool FieldStore::setFieldArea(int id, double area)
+{
+    return submitWriteSync([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("UPDATE fields SET area=?,modified=? WHERE id=?"));
+        q.addBindValue(area);
+        q.addBindValue(nowIso());
+        q.addBindValue(id);
+        return q.exec();
+    });
+}
+
+bool FieldStore::setFieldSettingsJson(int id, const QString &json)
+{
+    return submitWriteSync([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("UPDATE fields SET settings_json=?,modified=? WHERE id=?"));
+        q.addBindValue(json);
+        q.addBindValue(nowIso());
+        q.addBindValue(id);
+        return q.exec();
+    });
+}
+
+bool FieldStore::setMeta(const QString &key, const QString &value)
+{
+    return submitWriteSync([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("INSERT INTO aog_meta(key,value) VALUES(?,?)"
+                                 " ON CONFLICT(key) DO UPDATE SET value=excluded.value"));
+        q.addBindValue(key);
+        q.addBindValue(value);
+        return q.exec();
+    });
+}
+
+QString FieldStore::meta(const QString &key)
+{
+    QString v;
+    withReadDb([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("SELECT value FROM aog_meta WHERE key=?"));
+        q.addBindValue(key);
+        if (q.exec() && q.next()) v = q.value(0).toString();
+        return true;
+    });
+    return v;
+}
+
+bool FieldStore::backupTo(const QString &destPath)
+{
+    if (!m_open) return false;
+    QFile::remove(destPath);   // VACUUM INTO refuses an existing output file
+    QString escaped = destPath;
+    escaped.replace(QLatin1Char('\''), QLatin1String("''"));
+    const QString sql = QStringLiteral("VACUUM INTO '%1'").arg(escaped);
+    QSemaphore sem;
+    bool ok = false;
+    // VACUUM cannot run inside a transaction, so bypass submitWriteSync
+    QMetaObject::invokeMethod(m_writer, [this, sql, &sem, &ok]() {
+        QSqlDatabase db = QSqlDatabase::database(m_writeConnName);
+        QSqlQuery q(db);
+        ok = q.exec(sql);
+        if (!ok) qWarning() << "FieldStore backup failed:" << q.lastError().text();
+        sem.release();
+    }, Qt::QueuedConnection);
+    sem.acquire();
+    return ok;
+}
+
+bool FieldStore::integrityOk()
+{
+    bool ok = false;
+    withReadDb([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        if (q.exec(QStringLiteral("PRAGMA quick_check;")) && q.next())
+            ok = (q.value(0).toString() == QLatin1String("ok"));
+        return true;
+    });
+    return ok;
+}
+// ===========================================================================
+// Entity helpers
+// ===========================================================================
+namespace {
+
+gpkg::GeoRef fieldGeoRef(QSqlDatabase &db, int fieldId)
+{
+    QSqlQuery q(db);
+    q.prepare(QStringLiteral("SELECT origin_lat,origin_lon FROM fields WHERE id=?"));
+    q.addBindValue(fieldId);
+    if (q.exec() && q.next())
+        return gpkg::makeGeoRef(q.value(0).toDouble(), q.value(1).toDouble());
+    return gpkg::makeGeoRef(0, 0);
+}
+
+QByteArray headingsToJson(const QVector<StorePt> &pts)
+{
+    QJsonArray a;
+    for (const StorePt &p : pts) a.append(p.h);
+    return QJsonDocument(a).toJson(QJsonDocument::Compact);
+}
+
+QVector<double> headingsFromJson(const QByteArray &json)
+{
+    QVector<double> out;
+    const QJsonArray a = QJsonDocument::fromJson(json).array();
+    out.reserve(a.size());
+    for (const QJsonValue &v : a) out.append(v.toDouble());
+    return out;
+}
+
+// WGS84 geometry blob -> local points (headings restored from JSON if given)
+QVector<StorePt> blobToPts(const QByteArray &blob, const gpkg::GeoRef &ref,
+                           const QVector<double> &headings, int npts = -1)
+{
+    QVector<StorePt> out;
+    gpkg::GeomType t; QVector<QVector<QPointF>> rings; int srs;
+    if (!gpkg::decode(blob, t, rings, srs) || rings.isEmpty()) return out;
+    const QVector<QPointF> &pts = rings[0];
+    int count = (npts >= 0 && npts <= pts.size()) ? npts : pts.size();
+    out.reserve(count);
+    for (int i = 0; i < count; i++) {
+        StorePt sp;
+        gpkg::toLocal(ref, pts[i].y(), pts[i].x(), sp.e, sp.n);
+        sp.h = i < headings.size() ? headings[i] : 0;
+        out.append(sp);
+    }
+    return out;
+}
+
+QByteArray ptsToLineBlob(const QVector<StorePt> &pts, const gpkg::GeoRef &ref)
+{
+    QVector<QPointF> wgs;
+    wgs.reserve(pts.size());
+    for (const StorePt &p : pts) wgs.append(gpkg::toWgs(ref, p.e, p.n));
+    return gpkg::encodeLineString(wgs, 4326);
+}
+
+QByteArray ptsToPolygonBlob(const QVector<StorePt> &pts, const gpkg::GeoRef &ref)
+{
+    QVector<QPointF> wgs;
+    wgs.reserve(pts.size());
+    for (const StorePt &p : pts) wgs.append(gpkg::toWgs(ref, p.e, p.n));
+    return gpkg::encodePolygon({ wgs }, 4326);
+}
+
+QVector<QPointF> localToWgsPts(const QVector<QPointF> &local, const gpkg::GeoRef &ref)
+{
+    QVector<QPointF> wgs;
+    wgs.reserve(local.size());
+    for (const QPointF &p : local) wgs.append(gpkg::toWgs(ref, p.x(), p.y()));
+    return wgs;
+}
+
+QVector<QPointF> wgsBlobToLocalPts(const QByteArray &blob, const gpkg::GeoRef &ref)
+{
+    QVector<QPointF> out;
+    gpkg::GeomType t; QVector<QVector<QPointF>> rings; int srs;
+    if (!gpkg::decode(blob, t, rings, srs) || rings.isEmpty()) return out;
+    out.reserve(rings[0].size());
+    for (const QPointF &p : rings[0]) {
+        double e, n;
+        gpkg::toLocal(ref, p.y(), p.x(), e, n);
+        out.append(QPointF(e, n));
+    }
+    return out;
+}
+
+// triangle-strip outline polygon (one side forward, other side reversed)
+QVector<QPointF> stripOutline(const QVector<QPointF> &strip)
+{
+    QVector<QPointF> a, b;
+    for (int i = 0; i < strip.size(); i++) {
+        if (i % 2 == 0) a.append(strip[i]); else b.append(strip[i]);
+    }
+    QVector<QPointF> outline = a;
+    for (int i = b.size() - 1; i >= 0; i--) outline.append(b[i]);
+    return outline;
+}
+
+} // namespace
+
+// ===========================================================================
+// boundaries / headlands
+// ===========================================================================
+bool FieldStore::saveBoundaries(int fieldId, const QList<BoundaryRec> &recs)
+{
+    return submitWriteSync([&](QSqlDatabase &db) {
+        gpkg::GeoRef ref = fieldGeoRef(db, fieldId);
+        QSqlQuery del(db);
+        del.prepare(QStringLiteral("DELETE FROM boundaries WHERE field_id=?"));
+        del.addBindValue(fieldId);
+        if (!del.exec()) return false;
+        int order = 0;
+        for (const BoundaryRec &r : recs) {
+            QSqlQuery q(db);
+            q.prepare(QStringLiteral("INSERT INTO boundaries(field_id,sort_order,drive_thru,npts,geom,headings)"
+                                     " VALUES(?,?,?,?,?,?)"));
+            q.addBindValue(fieldId);
+            q.addBindValue(order++);
+            q.addBindValue(r.driveThru ? 1 : 0);
+            q.addBindValue(r.pts.size());
+            q.addBindValue(ptsToPolygonBlob(r.pts, ref));
+            q.addBindValue(headingsToJson(r.pts));
+            if (!q.exec()) { qWarning() << "saveBoundaries:" << q.lastError().text(); return false; }
+        }
+        return true;
+    });
+}
+
+QList<BoundaryRec> FieldStore::loadBoundaries(int fieldId)
+{
+    QList<BoundaryRec> out;
+    withReadDb([&](QSqlDatabase &db) {
+        gpkg::GeoRef ref = fieldGeoRef(db, fieldId);
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("SELECT drive_thru,npts,geom,headings FROM boundaries"
+                                 " WHERE field_id=? ORDER BY sort_order"));
+        q.addBindValue(fieldId);
+        if (!q.exec()) return false;
+        while (q.next()) {
+            BoundaryRec r;
+            r.driveThru = q.value(0).toInt() != 0;
+            r.pts = blobToPts(q.value(2).toByteArray(), ref,
+                              headingsFromJson(q.value(3).toByteArray()), q.value(1).toInt());
+            out.append(r);
+        }
+        return true;
+    });
+    return out;
+}
+
+bool FieldStore::saveHeadlands(int fieldId, const QList<HeadlandRec> &recs)
+{
+    return submitWriteSync([&](QSqlDatabase &db) {
+        gpkg::GeoRef ref = fieldGeoRef(db, fieldId);
+        QSqlQuery del(db);
+        del.prepare(QStringLiteral("DELETE FROM headlands WHERE field_id=?"));
+        del.addBindValue(fieldId);
+        if (!del.exec()) return false;
+        for (const HeadlandRec &r : recs) {
+            QSqlQuery q(db);
+            q.prepare(QStringLiteral("INSERT INTO headlands(field_id,boundary_index,npts,geom,headings)"
+                                     " VALUES(?,?,?,?,?)"));
+            q.addBindValue(fieldId);
+            q.addBindValue(r.boundaryIndex);
+            q.addBindValue(r.pts.size());
+            q.addBindValue(ptsToPolygonBlob(r.pts, ref));
+            q.addBindValue(headingsToJson(r.pts));
+            if (!q.exec()) return false;
+        }
+        return true;
+    });
+}
+
+QList<HeadlandRec> FieldStore::loadHeadlands(int fieldId)
+{
+    QList<HeadlandRec> out;
+    withReadDb([&](QSqlDatabase &db) {
+        gpkg::GeoRef ref = fieldGeoRef(db, fieldId);
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("SELECT boundary_index,npts,geom,headings FROM headlands"
+                                 " WHERE field_id=? ORDER BY id"));
+        q.addBindValue(fieldId);
+        if (!q.exec()) return false;
+        while (q.next()) {
+            HeadlandRec r;
+            r.boundaryIndex = q.value(0).toInt();
+            r.pts = blobToPts(q.value(2).toByteArray(), ref,
+                              headingsFromJson(q.value(3).toByteArray()), q.value(1).toInt());
+            out.append(r);
+        }
+        return true;
+    });
+    return out;
+}
+
+// ===========================================================================
+// tracks / flags
+// ===========================================================================
+bool FieldStore::saveTracks(int fieldId, const QList<TrackRec> &recs)
+{
+    return submitWriteSync([&](QSqlDatabase &db) {
+        gpkg::GeoRef ref = fieldGeoRef(db, fieldId);
+        QSqlQuery del(db);
+        del.prepare(QStringLiteral("DELETE FROM tracks WHERE field_id=?"));
+        del.addBindValue(fieldId);
+        if (!del.exec()) return false;
+        int order = 0;
+        for (const TrackRec &r : recs) {
+            QSqlQuery q(db);
+            q.prepare(QStringLiteral("INSERT INTO tracks(field_id,sort_order,name,kind,heading,"
+                                     "pt_a_e,pt_a_n,pt_b_e,pt_b_n,nudge,mode,visible,geom,headings)"
+                                     " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)"));
+            q.addBindValue(fieldId);
+            q.addBindValue(order++);
+            q.addBindValue(r.name);
+            q.addBindValue(r.mode);
+            q.addBindValue(r.heading);
+            q.addBindValue(r.ptA.e); q.addBindValue(r.ptA.n);
+            q.addBindValue(r.ptB.e); q.addBindValue(r.ptB.n);
+            q.addBindValue(r.nudge);
+            q.addBindValue(r.mode);
+            q.addBindValue(r.visible ? 1 : 0);
+            q.addBindValue(ptsToLineBlob(r.curvePts, ref));
+            q.addBindValue(headingsToJson(r.curvePts));
+            if (!q.exec()) { qWarning() << "saveTracks:" << q.lastError().text(); return false; }
+        }
+        return true;
+    });
+}
+
+QList<TrackRec> FieldStore::loadTracks(int fieldId)
+{
+    QList<TrackRec> out;
+    withReadDb([&](QSqlDatabase &db) {
+        gpkg::GeoRef ref = fieldGeoRef(db, fieldId);
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("SELECT name,kind,heading,pt_a_e,pt_a_n,pt_b_e,pt_b_n,nudge,mode,visible,geom,headings"
+                                 " FROM tracks WHERE field_id=? ORDER BY sort_order"));
+        q.addBindValue(fieldId);
+        if (!q.exec()) return false;
+        while (q.next()) {
+            TrackRec r;
+            r.name = q.value(0).toString();
+            r.mode = q.value(1).toInt();
+            r.heading = q.value(2).toDouble();
+            r.ptA.e = q.value(3).toDouble(); r.ptA.n = q.value(4).toDouble();
+            r.ptB.e = q.value(5).toDouble(); r.ptB.n = q.value(6).toDouble();
+            r.nudge = q.value(7).toDouble();
+            r.mode = q.value(8).toInt();
+            r.visible = q.value(9).toInt() != 0;
+            r.curvePts = blobToPts(q.value(10).toByteArray(), ref,
+                                   headingsFromJson(q.value(11).toByteArray()));
+            out.append(r);
+        }
+        return true;
+    });
+    return out;
+}
+
+bool FieldStore::saveFlags(int fieldId, const QList<FlagRec> &recs)
+{
+    return submitWriteSync([&](QSqlDatabase &db) {
+        QSqlQuery del(db);
+        del.prepare(QStringLiteral("DELETE FROM flags WHERE field_id=?"));
+        del.addBindValue(fieldId);
+        if (!del.exec()) return false;
+        int order = 0;
+        for (const FlagRec &r : recs) {
+            QSqlQuery q(db);
+            q.prepare(QStringLiteral("INSERT INTO flags(field_id,sort_order,geom,color,flag_id,heading,notes)"
+                                     " VALUES(?,?,?,?,?,?,?)"));
+            q.addBindValue(fieldId);
+            q.addBindValue(order++);
+            q.addBindValue(gpkg::encodePoint(r.lon, r.lat, 4326));
+            q.addBindValue(r.color);
+            q.addBindValue(r.flagId);
+            q.addBindValue(r.heading);
+            q.addBindValue(r.notes);
+            if (!q.exec()) return false;
+        }
+        return true;
+    });
+}
+
+QList<FlagRec> FieldStore::loadFlags(int fieldId)
+{
+    QList<FlagRec> out;
+    withReadDb([&](QSqlDatabase &db) {
+        gpkg::GeoRef ref = fieldGeoRef(db, fieldId);
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("SELECT geom,color,flag_id,heading,notes FROM flags"
+                                 " WHERE field_id=? ORDER BY sort_order"));
+        q.addBindValue(fieldId);
+        if (!q.exec()) return false;
+        while (q.next()) {
+            FlagRec r;
+            gpkg::GeomType t; QVector<QVector<QPointF>> rings; int srs;
+            if (gpkg::decode(q.value(0).toByteArray(), t, rings, srs) && !rings.isEmpty()) {
+                r.lon = rings[0][0].x(); r.lat = rings[0][0].y();
+            }
+            gpkg::toLocal(ref, r.lat, r.lon, r.e, r.n);
+            r.color = q.value(1).toInt();
+            r.flagId = q.value(2).toInt();
+            r.heading = q.value(3).toDouble();
+            r.notes = q.value(4).toString();
+            out.append(r);
+        }
+        return true;
+    });
+    return out;
+}
+
+// ===========================================================================
+// patches / contours (append-only hot paths)
+// ===========================================================================
+bool FieldStore::appendPatches(int fieldId, const QList<PatchRec> &recs)
+{
+    if (recs.isEmpty()) return true;
+    return submitWriteSync([&](QSqlDatabase &db) {
+        gpkg::GeoRef ref = fieldGeoRef(db, fieldId);
+        QSqlQuery cnt(db);
+        cnt.prepare(QStringLiteral("SELECT COALESCE(MAX(patch_index),-1) FROM patches WHERE field_id=?"));
+        cnt.addBindValue(fieldId);
+        int idx = 0;
+        if (cnt.exec() && cnt.next()) idx = cnt.value(0).toInt() + 1;
+        for (const PatchRec &r : recs) {
+            QSqlQuery q(db);
+            q.prepare(QStringLiteral("INSERT INTO patches(field_id,patch_index,color,geom,strip)"
+                                     " VALUES(?,?,?,?,?)"));
+            q.addBindValue(fieldId);
+            q.addBindValue(idx++);
+            q.addBindValue((int)r.color);
+            q.addBindValue(gpkg::encodePolygon({ localToWgsPts(stripOutline(r.strip), ref) }, 4326));
+            // lossless local strip (srs -1 = undefined cartesian)
+            q.addBindValue(gpkg::encodeLineString(r.strip, -1));
+            if (!q.exec()) { qWarning() << "appendPatches:" << q.lastError().text(); return false; }
+        }
+        return true;
+    });
+}
+
+QList<PatchRec> FieldStore::loadPatches(int fieldId)
+{
+    QList<PatchRec> out;
+    withReadDb([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("SELECT color,strip FROM patches WHERE field_id=? ORDER BY patch_index"));
+        q.addBindValue(fieldId);
+        if (!q.exec()) return false;
+        while (q.next()) {
+            PatchRec r;
+            r.color = q.value(0).toUInt();
+            gpkg::GeomType t; QVector<QVector<QPointF>> rings; int srs;
+            if (gpkg::decode(q.value(1).toByteArray(), t, rings, srs) && !rings.isEmpty())
+                r.strip = rings[0];
+            out.append(r);
+        }
+        return true;
+    });
+    return out;
+}
+
+bool FieldStore::appendContours(int fieldId, const QList<ContourRec> &recs)
+{
+    if (recs.isEmpty()) return true;
+    return submitWriteSync([&](QSqlDatabase &db) {
+        gpkg::GeoRef ref = fieldGeoRef(db, fieldId);
+        QSqlQuery cnt(db);
+        cnt.prepare(QStringLiteral("SELECT COALESCE(MAX(strip_index),-1) FROM contours WHERE field_id=?"));
+        cnt.addBindValue(fieldId);
+        int idx = 0;
+        if (cnt.exec() && cnt.next()) idx = cnt.value(0).toInt() + 1;
+        for (const ContourRec &r : recs) {
+            QSqlQuery q(db);
+            q.prepare(QStringLiteral("INSERT INTO contours(field_id,strip_index,geom,headings)"
+                                     " VALUES(?,?,?,?)"));
+            q.addBindValue(fieldId);
+            q.addBindValue(idx++);
+            q.addBindValue(ptsToLineBlob(r.pts, ref));
+            q.addBindValue(headingsToJson(r.pts));
+            if (!q.exec()) return false;
+        }
+        return true;
+    });
+}
+
+QList<ContourRec> FieldStore::loadContours(int fieldId)
+{
+    QList<ContourRec> out;
+    withReadDb([&](QSqlDatabase &db) {
+        gpkg::GeoRef ref = fieldGeoRef(db, fieldId);
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("SELECT geom,headings FROM contours WHERE field_id=? ORDER BY strip_index"));
+        q.addBindValue(fieldId);
+        if (!q.exec()) return false;
+        while (q.next()) {
+            ContourRec r;
+            r.pts = blobToPts(q.value(0).toByteArray(), ref, headingsFromJson(q.value(1).toByteArray()));
+            out.append(r);
+        }
+        return true;
+    });
+    return out;
+}
+
+// ===========================================================================
+// headlines / tram / recpaths
+// ===========================================================================
+bool FieldStore::saveHeadlines(int fieldId, const QList<HeadlineRec> &recs)
+{
+    return submitWriteSync([&](QSqlDatabase &db) {
+        gpkg::GeoRef ref = fieldGeoRef(db, fieldId);
+        QSqlQuery del(db);
+        del.prepare(QStringLiteral("DELETE FROM headlines WHERE field_id=?"));
+        del.addBindValue(fieldId);
+        if (!del.exec()) return false;
+        for (const HeadlineRec &r : recs) {
+            QSqlQuery q(db);
+            q.prepare(QStringLiteral("INSERT INTO headlines(field_id,name,mode,move_distance,a_point,geom)"
+                                     " VALUES(?,?,?,?,?,?)"));
+            q.addBindValue(fieldId);
+            q.addBindValue(r.name);
+            q.addBindValue(r.mode);
+            q.addBindValue(r.moveDistance);
+            q.addBindValue(r.aPoint);
+            q.addBindValue(ptsToLineBlob(r.pts, ref));
+            if (!q.exec()) return false;
+        }
+        return true;
+    });
+}
+
+QList<HeadlineRec> FieldStore::loadHeadlines(int fieldId)
+{
+    QList<HeadlineRec> out;
+    withReadDb([&](QSqlDatabase &db) {
+        gpkg::GeoRef ref = fieldGeoRef(db, fieldId);
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("SELECT name,mode,move_distance,a_point,geom FROM headlines"
+                                 " WHERE field_id=? ORDER BY id"));
+        q.addBindValue(fieldId);
+        if (!q.exec()) return false;
+        while (q.next()) {
+            HeadlineRec r;
+            r.name = q.value(0).toString();
+            r.mode = q.value(1).toInt();
+            r.moveDistance = q.value(2).toDouble();
+            r.aPoint = q.value(3).toInt();
+            r.pts = blobToPts(q.value(4).toByteArray(), ref, {});
+            out.append(r);
+        }
+        return true;
+    });
+    return out;
+}
+
+bool FieldStore::saveTram(int fieldId, const TramRec &rec)
+{
+    return submitWriteSync([&](QSqlDatabase &db) {
+        gpkg::GeoRef ref = fieldGeoRef(db, fieldId);
+        QSqlQuery del(db);
+        del.prepare(QStringLiteral("DELETE FROM tram WHERE field_id=?"));
+        del.addBindValue(fieldId);
+        if (!del.exec()) return false;
+        del.prepare(QStringLiteral("DELETE FROM tram_lines WHERE field_id=?"));
+        del.addBindValue(fieldId);
+        if (!del.exec()) return false;
+        auto insertPart = [&](const char *kind, const QVector<QPointF> &pts) {
+            QSqlQuery q(db);
+            q.prepare(QStringLiteral("INSERT INTO tram(field_id,kind,geom) VALUES(?,?,?)"));
+            q.addBindValue(fieldId);
+            q.addBindValue(QString::fromLatin1(kind));
+            q.addBindValue(gpkg::encodeLineString(localToWgsPts(pts, ref), 4326));
+            return q.exec();
+        };
+        if (!insertPart("outer", rec.outer)) return false;
+        if (!insertPart("inner", rec.inner)) return false;
+        int idx = 0;
+        for (const QVector<QPointF> &line : rec.lines) {
+            QSqlQuery q(db);
+            q.prepare(QStringLiteral("INSERT INTO tram_lines(field_id,line_index,geom) VALUES(?,?,?)"));
+            q.addBindValue(fieldId);
+            q.addBindValue(idx++);
+            q.addBindValue(gpkg::encodeLineString(localToWgsPts(line, ref), 4326));
+            if (!q.exec()) return false;
+        }
+        return true;
+    });
+}
+
+TramRec FieldStore::loadTram(int fieldId)
+{
+    TramRec out;
+    withReadDb([&](QSqlDatabase &db) {
+        gpkg::GeoRef ref = fieldGeoRef(db, fieldId);
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("SELECT kind,geom FROM tram WHERE field_id=? ORDER BY id"));
+        q.addBindValue(fieldId);
+        if (q.exec()) {
+            while (q.next()) {
+                QVector<QPointF> pts = wgsBlobToLocalPts(q.value(1).toByteArray(), ref);
+                if (q.value(0).toString() == QLatin1String("outer")) out.outer = pts;
+                else out.inner = pts;
+            }
+        }
+        QSqlQuery l(db);
+        l.prepare(QStringLiteral("SELECT geom FROM tram_lines WHERE field_id=? ORDER BY line_index"));
+        l.addBindValue(fieldId);
+        if (l.exec()) {
+            while (l.next())
+                out.lines.append(wgsBlobToLocalPts(l.value(0).toByteArray(), ref));
+        }
+        return true;
+    });
+    return out;
+}
+
+bool FieldStore::saveRecPaths(int fieldId, const QList<RecPathRec> &recs)
+{
+    return submitWriteSync([&](QSqlDatabase &db) {
+        gpkg::GeoRef ref = fieldGeoRef(db, fieldId);
+        QSqlQuery del(db);
+        del.prepare(QStringLiteral("DELETE FROM recpaths WHERE field_id=?"));
+        del.addBindValue(fieldId);
+        if (!del.exec()) return false;
+        for (const RecPathRec &r : recs) {
+            QVector<StorePt> pts;
+            QJsonArray speeds, works, headings;
+            pts.reserve(r.pts.size());
+            for (const RecPathPtRec &p : r.pts) {
+                pts.append({ p.e, p.n, p.heading });
+                speeds.append(p.speed);
+                works.append(p.work);
+                headings.append(p.heading);
+            }
+            QSqlQuery q(db);
+            q.prepare(QStringLiteral("INSERT INTO recpaths(field_id,name,geom,speeds,work_flags,headings)"
+                                     " VALUES(?,?,?,?,?,?)"));
+            q.addBindValue(fieldId);
+            q.addBindValue(r.name);
+            q.addBindValue(ptsToLineBlob(pts, ref));
+            q.addBindValue(QJsonDocument(speeds).toJson(QJsonDocument::Compact));
+            q.addBindValue(QJsonDocument(works).toJson(QJsonDocument::Compact));
+            q.addBindValue(QJsonDocument(headings).toJson(QJsonDocument::Compact));
+            if (!q.exec()) { qWarning() << "saveRecPaths:" << q.lastError().text(); return false; }
+        }
+        return true;
+    });
+}
+
+QList<RecPathRec> FieldStore::loadRecPaths(int fieldId)
+{
+    QList<RecPathRec> out;
+    withReadDb([&](QSqlDatabase &db) {
+        gpkg::GeoRef ref = fieldGeoRef(db, fieldId);
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("SELECT name,geom,speeds,work_flags,headings FROM recpaths"
+                                 " WHERE field_id=? ORDER BY id"));
+        q.addBindValue(fieldId);
+        if (!q.exec()) return false;
+        while (q.next()) {
+            RecPathRec r;
+            r.name = q.value(0).toString();
+            QVector<StorePt> pts = blobToPts(q.value(1).toByteArray(), ref,
+                                             headingsFromJson(q.value(4).toByteArray()));
+            const QJsonArray speeds = QJsonDocument::fromJson(q.value(2).toByteArray()).array();
+            const QJsonArray works = QJsonDocument::fromJson(q.value(3).toByteArray()).array();
+            r.pts.reserve(pts.size());
+            for (int i = 0; i < pts.size(); i++) {
+                RecPathPtRec p;
+                p.e = pts[i].e; p.n = pts[i].n; p.heading = pts[i].h;
+                p.speed = i < speeds.size() ? speeds[i].toDouble() : 0;
+                p.work = i < works.size() ? works[i].toBool() : false;
+                r.pts.append(p);
+            }
+            out.append(r);
+        }
+        return true;
+    });
+    return out;
+}
+
+// ===========================================================================
+// yield / elevation
+// ===========================================================================
+bool FieldStore::appendYieldRecords(int fieldId, const QList<YieldRecordRec> &recs)
+{
+    if (recs.isEmpty()) return true;
+    return submitWriteSync([&](QSqlDatabase &db) {
+        for (const YieldRecordRec &r : recs) {
+            QJsonArray cmds;
+            for (const YieldCmdRec &c : r.cmds) {
+                QJsonArray a;
+                a << c.type << c.index << c.startSection << c.endSection
+                  << c.lx << c.ly << c.lz << c.rx << c.ry << c.rz << (qint64)c.color;
+                cmds.append(a);
+            }
+            QSqlQuery q(db);
+            q.prepare(QStringLiteral("INSERT INTO yield_records(field_id,pulse_count,period_ms,low_time_ms,"
+                                     "speed_kph,capture_ms,yield_cen_ha,patch_area_m2,cmds)"
+                                     " VALUES(?,?,?,?,?,?,?,?,?)"));
+            q.addBindValue(fieldId);
+            q.addBindValue(r.pulseCount);
+            q.addBindValue(r.periodMs);
+            q.addBindValue(r.lowTimeMs);
+            q.addBindValue(r.speedKph);
+            q.addBindValue(r.captureMs);
+            q.addBindValue(r.yieldCenHa);
+            q.addBindValue(r.patchAreaM2);
+            q.addBindValue(QJsonDocument(cmds).toJson(QJsonDocument::Compact));
+            if (!q.exec()) return false;
+        }
+        return true;
+    });
+}
+
+QList<YieldRecordRec> FieldStore::loadYieldRecords(int fieldId)
+{
+    QList<YieldRecordRec> out;
+    withReadDb([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("SELECT pulse_count,period_ms,low_time_ms,speed_kph,capture_ms,"
+                                 "yield_cen_ha,patch_area_m2,cmds FROM yield_records"
+                                 " WHERE field_id=? ORDER BY id"));
+        q.addBindValue(fieldId);
+        if (!q.exec()) return false;
+        while (q.next()) {
+            YieldRecordRec r;
+            r.pulseCount = q.value(0).toInt();
+            r.periodMs = q.value(1).toDouble();
+            r.lowTimeMs = q.value(2).toDouble();
+            r.speedKph = q.value(3).toDouble();
+            r.captureMs = q.value(4).toLongLong();
+            r.yieldCenHa = q.value(5).toDouble();
+            r.patchAreaM2 = q.value(6).toDouble();
+            const QJsonArray cmds = QJsonDocument::fromJson(q.value(7).toByteArray()).array();
+            for (const QJsonValue &cv : cmds) {
+                QJsonArray a = cv.toArray();
+                if (a.size() < 11) continue;
+                YieldCmdRec c;
+                c.type = a[0].toInt(); c.index = a[1].toInt();
+                c.startSection = a[2].toInt(); c.endSection = a[3].toInt();
+                c.lx = a[4].toDouble(); c.ly = a[5].toDouble(); c.lz = a[6].toDouble();
+                c.rx = a[7].toDouble(); c.ry = a[8].toDouble(); c.rz = a[9].toDouble();
+                c.color = (quint32)a[10].toVariant().toUInt();
+                r.cmds.append(c);
+            }
+            out.append(r);
+        }
+        return true;
+    });
+    return out;
+}
+
+bool FieldStore::appendElevation(int fieldId, const QList<ElevationRowRec> &recs)
+{
+    if (recs.isEmpty()) return true;
+    return submitWriteSync([&](QSqlDatabase &db) {
+        QSqlQuery cnt(db);
+        cnt.prepare(QStringLiteral("SELECT COALESCE(MAX(row_index),-1) FROM elevation WHERE field_id=?"));
+        cnt.addBindValue(fieldId);
+        int idx = 0;
+        if (cnt.exec() && cnt.next()) idx = cnt.value(0).toInt() + 1;
+        for (const ElevationRowRec &r : recs) {
+            QSqlQuery q(db);
+            q.prepare(QStringLiteral("INSERT INTO elevation(field_id,row_index,e,n,elev,quality,heading,roll)"
+                                     " VALUES(?,?,?,?,?,?,?,?)"));
+            q.addBindValue(fieldId);
+            q.addBindValue(idx++);
+            q.addBindValue(r.e); q.addBindValue(r.n); q.addBindValue(r.elev);
+            q.addBindValue(r.quality);
+            q.addBindValue(r.heading); q.addBindValue(r.roll);
+            if (!q.exec()) return false;
+        }
+        return true;
+    });
+}
+
+QList<ElevationRowRec> FieldStore::loadElevation(int fieldId)
+{
+    QList<ElevationRowRec> out;
+    withReadDb([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("SELECT e,n,elev,quality,heading,roll FROM elevation"
+                                 " WHERE field_id=? ORDER BY row_index"));
+        q.addBindValue(fieldId);
+        if (!q.exec()) return false;
+        while (q.next()) {
+            ElevationRowRec r;
+            r.e = q.value(0).toDouble(); r.n = q.value(1).toDouble();
+            r.elev = q.value(2).toDouble(); r.quality = q.value(3).toInt();
+            r.heading = q.value(4).toDouble(); r.roll = q.value(5).toDouble();
+            out.append(r);
+        }
+        return true;
+    });
+    return out;
+}
+
+bool FieldStore::clearCoverage(int fieldId)
+{
+    return submitWriteSync([&](QSqlDatabase &db) {
+        for (const char *table : { "patches", "contours", "yield_records", "elevation" }) {
+            QSqlQuery q(db);
+            q.prepare(QStringLiteral("DELETE FROM %1 WHERE field_id=?").arg(QLatin1String(table)));
+            q.addBindValue(fieldId);
+            if (!q.exec()) { qWarning() << "clearCoverage:" << q.lastError().text(); return false; }
+        }
+        return true;
+    });
+}

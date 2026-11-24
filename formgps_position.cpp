@@ -4,6 +4,8 @@
 // This runs every time we get a new GPS fix, or sim position
 #include "formgps.h"
 #include "cnmea.h"
+#include "backend/fieldstore.h"
+#include <QColor>
 #include "modulecomm.h"
 #include "ccontour.h"
 #include "cvehicle.h"
@@ -1462,17 +1464,52 @@ void FormGPS::processSectionLookahead() {
                 //serialize with any previous autosave still writing
                 flushPendingFieldAutoSave();
 
+                if (m_storeFieldId > 0) {
+                    // Phase 1: append coverage to the GeoPackage off-thread
+                    int fid = m_storeFieldId;
+                    pendingFieldAutoSave = QtConcurrent::run([fid, patches, strips, grid]() {
+                        FieldStore *fs = FieldStore::instance();
+                        QList<PatchRec> pr;
+                        for (const QSharedPointer<PatchTriangleList> &tl : patches) {
+                            if (tl->count() < 4) continue;
+                            PatchRec r;
+                            const QVector3D &cv = (*tl)[0];
+                            r.color = QColor::fromRgbF(cv.x(), cv.y(), cv.z()).rgba();
+                            for (int i = 1; i < tl->count(); i++)
+                                r.strip.append(QPointF((*tl)[i].x(), (*tl)[i].y()));
+                            pr.append(r);
+                        }
+                        fs->appendPatches(fid, pr);
+                        QList<ContourRec> cr;
+                        for (const QSharedPointer<QVector<Vec3>> &s : strips) {
+                            ContourRec r;
+                            for (const Vec3 &v : *s) r.pts.append(StorePt{ v.easting, v.northing, v.heading });
+                            cr.append(r);
+                        }
+                        fs->appendContours(fid, cr);
+                        QList<ElevationRowRec> er;
+                        const QStringList lines = QString::fromUtf8(grid).split('\n', Qt::SkipEmptyParts);
+                        for (const QString &line : lines) {
+                            QStringList p = line.split(',');
+                            if (p.size() < 6) continue;
+                            er.append(ElevationRowRec{ p[0].toDouble(), p[1].toDouble(), p[2].toDouble(),
+                                                       p[3].toInt(), p[4].toDouble(), p[5].toDouble() });
+                        }
+                        fs->appendElevation(fid, er);
+                    });
+                } else {
 #ifdef __ANDROID__
-                QString directoryName = androidDirectory + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
+                    QString directoryName = androidDirectory + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
 #else
-                QString directoryName = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
-                                        + "/" + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
+                    QString directoryName = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
+                                            + "/" + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
 #endif
-                pendingFieldAutoSave = QtConcurrent::run([directoryName, patches, strips, grid]() {
-                    FormGPS::writeSectionsBuffer(directoryName, patches);
-                    FormGPS::writeContourBuffer(directoryName, strips);
-                    FormGPS::writeElevationBuffer(directoryName, grid);
-                });
+                    pendingFieldAutoSave = QtConcurrent::run([directoryName, patches, strips, grid]() {
+                        FormGPS::writeSectionsBuffer(directoryName, patches);
+                        FormGPS::writeContourBuffer(directoryName, strips);
+                        FormGPS::writeElevationBuffer(directoryName, grid);
+                    });
+                }
             }
             //ExportFieldAs_KML(;
         }

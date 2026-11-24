@@ -109,6 +109,7 @@ find_package(Qt6 REQUIRED COMPONENTS Core)
 find_package(Qt6 REQUIRED COMPONENTS Positioning)
 find_package(Qt6 REQUIRED COMPONENTS PositioningQuick)
 find_package(Qt6 REQUIRED COMPONENTS Location)
+find_package(Qt6 REQUIRED COMPONENTS Sql)
 
 
 
@@ -415,6 +416,9 @@ qt_add_qml_module(QtAgOpenGPS
     SOURCES backend/boundaryinterface.h backend/boundaryinterface.cpp
     SOURCES backend/fieldinterface.h backend/fieldinterface.cpp
     SOURCES backend/fieldinfo.h backend/fieldinfo.cpp
+    SOURCES backend/fieldstore.h backend/fieldstore.cpp
+    SOURCES backend/legacyfieldimport.h backend/legacyfieldimport.cpp
+    SOURCES formgps_store.cpp
     SOURCES backend/headlandinterface.h backend/headlandinterface.cpp
     SOURCES backend/headacheinterface.h backend/headacheinterface.cpp
     SOURCES backend/traminterface.h backend/traminterface.cpp
@@ -591,6 +595,15 @@ if(AOG_BUILD_TESTS AND NOT ANDROID)
     target_include_directories(coverageplanner_test PRIVATE classes)
     target_link_libraries(coverageplanner_test PRIVATE clipper2 Qt6::Core)
     add_test(NAME coverageplanner COMMAND coverageplanner_test)
+
+    add_executable(fieldstore_test
+        tests/fieldstore_test.cpp
+        backend/fieldstore.cpp
+        backend/legacyfieldimport.cpp
+    )
+    target_include_directories(fieldstore_test PRIVATE backend)
+    target_link_libraries(fieldstore_test PRIVATE Qt6::Core Qt6::Sql)
+    add_test(NAME fieldstore COMMAND fieldstore_test)
 endif()
 
 # Low-latency RTSP player (FFmpeg)
@@ -669,6 +682,7 @@ target_link_libraries(QtAgOpenGPS PRIVATE
     Qt6::Positioning
     Qt6::PositioningQuick
     Qt6::Location
+    Qt6::Sql
 )
 
 # ============================================================================

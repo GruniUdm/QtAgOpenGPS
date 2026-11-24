@@ -23,15 +23,11 @@
 #include "backend/layerservice.h"
 #include "scenegraph/layertypes.h"
 #include "backend/yield.h"
+#include "backend/fieldstore.h"
+#include "backend/legacyfieldimport.h"
+#include <QtConcurrent/QtConcurrentRun>
 
 Q_LOGGING_CATEGORY (formgps_saveopen_log, "formgps_saveopen.qtagopengps")
-
-enum OPEN_FLAGS {
-    LOAD_MAPPING = 1,
-    LOAD_HEADLAND = 2,
-    LOAD_LINES = 4,
-    LOAD_FLAGS = 8
-};
 
 QString caseInsensitiveFilename(const QString &directory, const QString &filename)
 {
@@ -52,8 +48,43 @@ QString caseInsensitiveFilename(const QString &directory, const QString &filenam
 
 }
 
+void FormGPS::setupFieldStore()
+{
+#ifdef __ANDROID__
+    QString root = androidDirectory + QCoreApplication::applicationName();
+#else
+    QString root = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
+                   + "/" + QCoreApplication::applicationName();
+#endif
+    const QString fieldsRoot = root + "/Fields";
+    const QString gpkgPath = root + "/fields.gpkg";
+
+    FieldStore *store = FieldStore::instance();
+    if (!store->open(gpkgPath)) {
+        qWarning() << "FieldStore: failed to open" << gpkgPath;
+        return;
+    }
+    connect(qApp, &QCoreApplication::aboutToQuit, store, [store, root]() {
+        // Phase 1 (3.7): consistent backup on clean shutdown, then close
+        store->backupTo(root + "/fields.backup.gpkg");
+        store->close();
+    });
+
+    // Phase 1 (plan 3.5): one-way background import of legacy txt fields.
+    // The txt folders are left untouched; open/save still use them during
+    // the transition. The gpkg is populated and ready for the store switch.
+    QtConcurrent::run([store, fieldsRoot]() {
+        int n = legacyimport::importAll(*store, fieldsRoot,
+            [](int done, int total, const QString &name) {
+                qDebug() << "FieldStore migration:" << done << "/" << total << name;
+            });
+        qDebug() << "FieldStore migration complete, imported" << n << "new fields";
+    });
+}
+
 void FormGPS::FileSaveHeadLines()
 {
+    if (m_storeFieldId > 0) { storeSaveHeadLines(); return; }
 #ifdef __ANDROID__
     QString directoryName = androidDirectory + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
 #else
@@ -232,6 +263,7 @@ void FormGPS::FileLoadHeadLines()
 
 void FormGPS::FileSaveTracks()
 {
+    if (m_storeFieldId > 0) { storeSaveTracks(); return; }
     BACKEND_TRACK(track);
 
 #ifdef __ANDROID__
@@ -853,6 +885,14 @@ QMap<QString,QVariant> FormGPS::FileFieldInfo(QString filename, bool showErrors)
 
 bool FormGPS::FileOpenField(QString fieldDir, int flags)
 {
+    // Phase 1: if the field is in the GeoPackage, load from there
+    int storeId = FieldStore::instance()->fieldIdByName(fieldDir);
+    if (storeId > 0) {
+        m_storeFieldId = storeId;
+        return fileOpenFieldFromStore(storeId, flags);
+    }
+    m_storeFieldId = -1;
+
     CNMEA &pn = *Backend::instance()->pn();
     WorldGrid &worldGrid = *WorldGrid::instance();
     BACKEND_TRACK(track);
@@ -1779,6 +1819,7 @@ bool FormGPS::FileOpenField(QString fieldDir, int flags)
 
 void FormGPS::FileCreateField()
 {
+    if (FieldStore::instance()->isOpen()) return;   // Phase 1: GeoPackage active -> no txt skeletons
     //Saturday, February 11, 2017  -->  7:26:52 AM
     //$FieldDir
     //Bob_Feb11
@@ -1860,6 +1901,7 @@ void FormGPS::FileCreateField()
 
 void FormGPS::FileCreateElevation()
 {
+    if (FieldStore::instance()->isOpen()) return;   // Phase 1: GeoPackage active -> no txt skeletons
     //Saturday, February 11, 2017  -->  7:26:52 AM
     //$FieldDir
     //Bob_Feb11
@@ -1927,6 +1969,7 @@ void FormGPS::FileCreateElevation()
 //save field Patches
 void FormGPS::FileSaveSections()
 {
+    if (m_storeFieldId > 0) { storeSaveSections(); return; }
     // Phase 0.4: swap the pending list out under the mutex so the GPS
     // thread can keep appending while we serialize/write
     QVector<QSharedPointer<PatchTriangleList>> patches;
@@ -1985,6 +2028,7 @@ void FormGPS::writeSectionsBuffer(const QString &directoryName, const QVector<QS
 
 void FormGPS::FileCreateSections()
 {
+    if (FieldStore::instance()->isOpen()) return;   // Phase 1: GeoPackage active -> no txt skeletons
     //FileSaveSections appends; we must create the file, overwriting any existing vesion
     QString myFilename;
 
@@ -2012,6 +2056,7 @@ void FormGPS::FileCreateSections()
 
 void FormGPS::FileCreateBoundary()
 {
+    if (FieldStore::instance()->isOpen()) return;   // Phase 1: GeoPackage active -> no txt skeletons
     //Create Boundary.txt, overwriting it if it exists.
 #ifdef __ANDROID__
     QString directoryName = androidDirectory + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
@@ -2050,6 +2095,7 @@ void FormGPS::FileCreateBoundary()
 
 void FormGPS::FileCreateContour()
 {
+    if (FieldStore::instance()->isOpen()) return;   // Phase 1: GeoPackage active -> no txt skeletons
     QString myFilename;
 
     //get the directory and make sure it exists, create if not
@@ -2081,6 +2127,7 @@ void FormGPS::FileCreateContour()
 
 void FormGPS::FileSaveContour()
 {
+    if (m_storeFieldId > 0) { storeSaveContour(); return; }
     // Phase 0.4: swap under mutex, see FileSaveSections
     QVector<QSharedPointer<QVector<Vec3>>> strips;
     {
@@ -2143,6 +2190,7 @@ void FormGPS::flushPendingFieldAutoSave()
 
 void FormGPS::FileSaveBoundary()
 {
+    if (m_storeFieldId > 0) { storeSaveBoundary(); return; }
 #ifdef __ANDROID__
     QString directoryName = androidDirectory + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
 #else
@@ -2205,6 +2253,7 @@ void FormGPS::FileSaveBoundary()
 
 void FormGPS::FileSaveTram()
 {
+    if (m_storeFieldId > 0) { storeSaveTram(); return; }
 #ifdef __ANDROID__
     QString directoryName = androidDirectory + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
 #else
@@ -2289,6 +2338,7 @@ void FormGPS::FileSaveTram()
 
 void FormGPS::FileSaveHeadland()
 {
+    if (m_storeFieldId > 0) { storeSaveHeadland(); return; }
 #ifdef __ANDROID__
     QString directoryName = androidDirectory + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
 #else
@@ -2342,6 +2392,7 @@ void FormGPS::FileSaveHeadland()
 
 void FormGPS::FileCreateRecPath()
 {
+    if (FieldStore::instance()->isOpen()) return;   // Phase 1: GeoPackage active -> no txt skeletons
 #ifdef __ANDROID__
     QString directoryName = androidDirectory + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
 #else
@@ -2382,6 +2433,7 @@ void FormGPS::FileCreateRecPath()
 
 void FormGPS::FileSaveRecPath()
 {
+    if (m_storeFieldId > 0) { storeSaveRecPath(); return; }
 #ifdef __ANDROID__
     QString directoryName = androidDirectory + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
 #else
@@ -2627,6 +2679,7 @@ void FormGPS::FileSaveFlags()
 
 void FormGPS::fileSaveFlagsNow()
 {
+    if (m_storeFieldId > 0) { storeSaveFlags(); return; }
     flagsSaveTimer.stop();
 
     //Saturday, February 11, 2017  -->  7:26:52 AM
@@ -2730,6 +2783,7 @@ void FormGPS::FileSaveNMEA()
 
 void FormGPS::FileSaveElevation()
 {
+    if (m_storeFieldId > 0) { storeSaveElevation(); return; }
     // Phase 0.4: swap under mutex, see FileSaveSections
     QByteArray grid;
     {

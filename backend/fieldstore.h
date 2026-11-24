@@ -1,0 +1,205 @@
+// Copyright (C) 2024 Michael Torrie and the QtAgOpenGPS Dev Team
+// SPDX-License-Identifier: GNU General Public License v3.0 or later
+//
+// Phase 1: single shared GeoPackage store for all fields (and, in phase 2,
+// satellite tiles). See claudedocs/geopackage_migration_plan.md.
+//
+// Threading model: one dedicated writer thread owns the only write
+// connection (WAL mode). All mutations go through submitWrite()/
+// submitWriteSync() and run inside a transaction. Readers use their own
+// per-thread connections via withReadDb().
+#ifndef FIELDSTORE_H
+#define FIELDSTORE_H
+
+#include <QObject>
+#include <QPointF>
+#include <QVector>
+#include <QByteArray>
+#include <QString>
+#include <QList>
+#include <QStringList>
+#include <QVariantMap>
+#include <QThread>
+#include <QMutex>
+#include <QWaitCondition>
+#include <QSqlDatabase>
+#include <functional>
+
+// ---------------------------------------------------------------------------
+// GeoPackage geometry codec (GPKG binary header + WKB, little endian) and
+// the AOG local-plane <-> WGS84 conversion (same formulas as CNMEA, but pure
+// and parameterised by the field origin so any field can be converted).
+namespace gpkg {
+
+enum GeomType { Point = 1, LineString = 2, Polygon = 3 };
+
+QByteArray encodePoint(double x, double y, int srsId = 4326);
+QByteArray encodeLineString(const QVector<QPointF> &pts, int srsId = 4326);
+// rings[0] = exterior, further rings = holes; rings are auto-closed
+QByteArray encodePolygon(const QVector<QVector<QPointF>> &rings, int srsId = 4326);
+// decoded geometry: points -> rings[0] has 1 point, lines -> 1 ring,
+// polygons -> one ring per ring
+bool decode(const QByteArray &blob, GeomType &type, QVector<QVector<QPointF>> &rings, int &srsId);
+
+struct GeoRef {
+    double latStart = 0;
+    double lonStart = 0;
+    double mPerDegreeLat = 0;
+};
+
+GeoRef makeGeoRef(double latStart, double lonStart);
+double mPerDegreeLon(double lat);
+QPointF toWgs(const GeoRef &ref, double easting, double northing); // -> (lon, lat)
+void toLocal(const GeoRef &ref, double lat, double lon, double &easting, double &northing);
+
+} // namespace gpkg
+
+// ---------------------------------------------------------------------------
+struct FieldRecord {
+    int id = -1;
+    QString name;
+    double originLat = 0, originLon = 0;
+    double convergence = 0;
+    double offsetE = 0, offsetN = 0;
+    double startFixLat = 0, startFixLon = 0;
+    int activeTrackIndex = -1;
+    double area = -10;          // m^2, -10 = no boundary (legacy convention)
+    QString settingsJson;
+    QString legacyDir;          // source txt folder for imported fields
+    QString created, modified;  // ISO timestamps
+};
+
+struct FieldSummary {
+    int id = -1;
+    QString name;
+    double latitude = 0, longitude = 0;
+    double area = -10;
+    bool hasBoundary = false;
+};
+
+// ---------------------------------------------------------------------------
+// Entity records. Coordinates are in the AOG local plane (easting/northing,
+// metres relative to the field origin); the store converts to WGS84 for the
+// GeoPackage geometry columns and back on load. Patch strips keep a lossless
+// local-coordinate blob so coverage can be reloaded without re-triangulation.
+struct StorePt { double e = 0, n = 0, h = 0; };
+
+struct BoundaryRec { bool driveThru = false; QVector<StorePt> pts; };
+struct TrackRec {
+    QString name; int mode = 0; double heading = 0;
+    StorePt ptA, ptB; double nudge = 0; bool visible = true;
+    QVector<StorePt> curvePts;
+};
+struct FlagRec {
+    double lat = 0, lon = 0, e = 0, n = 0, heading = 0;
+    int color = 0; int flagId = 0; QString notes;
+};
+struct PatchRec { quint32 color = 0; QVector<QPointF> strip; }; // local e/n vertices; color = QRgb value
+struct ContourRec { QVector<StorePt> pts; };
+struct HeadlandRec { int boundaryIndex = 0; QVector<StorePt> pts; };
+struct HeadlineRec { QString name; int mode = 0; double moveDistance = 0; int aPoint = 0; QVector<StorePt> pts; };
+struct TramRec { QVector<QPointF> outer, inner; QVector<QVector<QPointF>> lines; };
+struct RecPathPtRec { double e = 0, n = 0, heading = 0, speed = 0; bool work = false; };
+struct RecPathRec { QString name; QVector<RecPathPtRec> pts; };
+struct YieldCmdRec {
+    int type = 0, index = 0, startSection = 0, endSection = 0;
+    double lx = 0, ly = 0, lz = 0, rx = 0, ry = 0, rz = 0;
+    quint32 color = 0;
+};
+struct YieldRecordRec {
+    int pulseCount = 0; double periodMs = 0, lowTimeMs = 0, speedKph = 0;
+    qint64 captureMs = 0; double yieldCenHa = 0, patchAreaM2 = 0;
+    QVector<YieldCmdRec> cmds;
+};
+struct ElevationRowRec { double e = 0, n = 0, elev = 0; int quality = 0; double heading = 0, roll = 0; };
+
+class FieldStore : public QObject
+{
+    Q_OBJECT
+public:
+    static FieldStore *instance();
+
+    // public ctor/dtor so tests (and future per-file stores) can create
+    // instances directly; the app uses instance()
+    explicit FieldStore(QObject *parent = nullptr);
+    ~FieldStore() override;
+
+    // Opens (creating if needed) the GeoPackage, applies pragmas and the
+    // full schema, starts the writer thread. Safe to call once at startup.
+    bool open(const QString &filePath);
+    void close();
+    bool isOpen() const;
+    QString filePath() const;
+
+    // Queue a mutation on the writer thread; runs in its own transaction.
+    void submitWrite(std::function<bool(QSqlDatabase &)> job);
+    // Same, but blocks until done; returns the job's result. Must NOT be
+    // called from the writer thread itself.
+    bool submitWriteSync(std::function<bool(QSqlDatabase &)> job);
+
+    // Run fn with a read-only connection belonging to the calling thread.
+    bool withReadDb(const std::function<bool(QSqlDatabase &)> &fn);
+
+    // ---- fields table (synchronous; called on field create/open/list) ----
+    int createField(const FieldRecord &rec);          // returns id, -1 on error
+    int fieldIdByName(const QString &name);           // -1 if absent
+    bool fieldById(int id, FieldRecord &out);
+    bool updateField(const FieldRecord &rec);         // by rec.id
+    bool deleteField(int id);                         // cascades to children
+    QList<FieldSummary> fieldSummaries();
+    bool setFieldArea(int id, double area);
+    bool setFieldSettingsJson(int id, const QString &json);
+
+    // app-level key/value (migration flags etc.)
+    bool setMeta(const QString &key, const QString &value);
+    QString meta(const QString &key);
+
+    // Phase 1 (3.7): consistent backup copy (VACUUM INTO) + integrity check
+    bool backupTo(const QString &destPath);
+    bool integrityOk();
+
+    // ---- entities: save* replaces all rows of the field in one transaction,
+    // append* adds rows (coverage/contour/yield/elevation hot paths) ----
+    bool saveBoundaries(int fieldId, const QList<BoundaryRec> &recs);
+    QList<BoundaryRec> loadBoundaries(int fieldId);
+    bool saveTracks(int fieldId, const QList<TrackRec> &recs);
+    QList<TrackRec> loadTracks(int fieldId);
+    bool saveFlags(int fieldId, const QList<FlagRec> &recs);
+    QList<FlagRec> loadFlags(int fieldId);
+    bool appendPatches(int fieldId, const QList<PatchRec> &recs);
+    QList<PatchRec> loadPatches(int fieldId);
+    bool appendContours(int fieldId, const QList<ContourRec> &recs);
+    QList<ContourRec> loadContours(int fieldId);
+    bool saveHeadlands(int fieldId, const QList<HeadlandRec> &recs);
+    QList<HeadlandRec> loadHeadlands(int fieldId);
+    bool saveHeadlines(int fieldId, const QList<HeadlineRec> &recs);
+    QList<HeadlineRec> loadHeadlines(int fieldId);
+    bool saveTram(int fieldId, const TramRec &rec);
+    TramRec loadTram(int fieldId);
+    bool saveRecPaths(int fieldId, const QList<RecPathRec> &recs);
+    QList<RecPathRec> loadRecPaths(int fieldId);
+    bool appendYieldRecords(int fieldId, const QList<YieldRecordRec> &recs);
+    QList<YieldRecordRec> loadYieldRecords(int fieldId);
+    bool appendElevation(int fieldId, const QList<ElevationRowRec> &recs);
+    QList<ElevationRowRec> loadElevation(int fieldId);
+
+    // delete coverage/contour/yield/elevation rows (deleteAppliedArea)
+    bool clearCoverage(int fieldId);
+
+private:
+    bool ensureSchema(QSqlDatabase &db);
+    static bool execSql(QSqlDatabase &db, const QString &sql);
+
+    static FieldStore *s_instance;
+
+    QString m_filePath;
+    QThread m_writerThread;
+    QObject *m_writer = nullptr;      // lives in m_writerThread
+    QString m_writeConnName;
+    bool m_open = false;
+
+    QMutex m_readConnMutex;
+    QStringList m_readConnNames;
+};
+
+#endif // FIELDSTORE_H

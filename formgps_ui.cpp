@@ -3,6 +3,7 @@
 #include <QQmlContext>
 #include <QScreen>
 #include "formgps.h"
+#include "backend/fieldstore.h"
 #include "backend/traminterface.h"
 #include "qmlutil.h"
 #include <QTimer>
@@ -666,10 +667,14 @@ void FormGPS::deleteAppliedArea() {
 
         // Clear yield data too
         Yield::instance()->clearRecords();
-        Yield::instance()->deleteYieldData(currentFieldDirectory);
-
-        FileCreateContour();
-        FileCreateSections();
+        if (m_storeFieldId > 0) {
+            // Phase 1: clear coverage/contour/yield/elevation in the GeoPackage
+            FieldStore::instance()->clearCoverage(m_storeFieldId);
+        } else {
+            Yield::instance()->deleteYieldData(currentFieldDirectory);
+            FileCreateContour();
+            FileCreateSections();
+        }
     }
 }
 

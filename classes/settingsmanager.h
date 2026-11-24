@@ -62,6 +62,12 @@ public:
     Q_INVOKABLE QJsonObject toJson();
     Q_INVOKABLE bool saveJson(QString filename);
     Q_INVOKABLE bool loadJson(QString filename);
+    // Phase 1: string variants + GeoPackage-backed field profile
+    QString toJsonString();
+    bool loadJsonString(const QString &json);
+    void setActiveStoreFieldProfile(int fieldId);
+    int activeStoreFieldProfile() const;
+    void clearActiveStoreFieldProfile();
 
     // Active vehicle profile management
     Q_INVOKABLE void setActiveVehicleProfile(const QString& profilePath);
@@ -584,6 +590,7 @@ private:
     // Active vehicle profile tracking
     QString m_activeVehicleProfilePath;
     QString m_activeFieldProfilePath;
+    int m_activeStoreFieldId = -1;   // Phase 1: GeoPackage-backed field profile
     void saveToActiveProfile(); // Auto-save to JSON when profile is active
 
     // Debouncing system for multiple rapid saves

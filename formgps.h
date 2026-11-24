@@ -450,6 +450,13 @@ public:
     void FileLoadCurveLines();
     void FileSaveABLines();
     void FileLoadABLines();
+    // field-open flags (shared by legacy and GeoPackage load paths)
+    enum OPEN_FLAGS {
+        LOAD_MAPPING = 1,
+        LOAD_HEADLAND = 2,
+        LOAD_LINES = 4,
+        LOAD_FLAGS = 8
+    };
     bool FileOpenField(QString fieldDir, int flags = -1);
     QMap<QString, QVariant> FileFieldInfo(QString fieldDir, bool showErrors = true);
     void FileCreateField();
@@ -496,6 +503,29 @@ public:
      ************************/
 
     void loadSettings();
+
+    // Phase 1: open the shared GeoPackage and run background legacy import
+    void setupFieldStore();
+
+    // Phase 1: GeoPackage-backed field open/save (formgps_store.cpp).
+    // m_storeFieldId > 0 means the current field lives in the GeoPackage;
+    // -1 means a legacy txt field (not yet imported).
+    int m_storeFieldId = -1;
+    bool fileOpenFieldFromStore(int fieldId, int flags);
+    int storeCreateField();
+    void storeSaveBoundary();
+    void storeSaveTracks();
+    void storeSaveFlags();
+    void storeSaveSections();
+    void storeSaveContour();
+    void storeSaveHeadland();
+    void storeSaveHeadLines();
+    void storeSaveTram();
+    void storeSaveRecPath();
+    void storeSaveElevation();
+    void storeSaveSettings();
+    QString storeFieldFullJson(int fieldId);
+    bool storeImportFieldFromJson(const QString &fieldName, const QJsonObject &root);
 
     /**********************
      * OpenGL.Designer.cs *

@@ -99,6 +99,9 @@ FormGPS::FormGPS(QWidget *parent) : QQmlApplicationEngine(parent)
     qDebug() << "ðŸŽ¨ Now loading QML interface (AFTER constructor completion)...";
     setupGui();
 
+    // Phase 1: open shared GeoPackage + background import of legacy fields
+    setupFieldStore();
+
     // ===== PHASE 6.3.1: PropertyWrapper initialization moved to initializeQMLInterfaces() =====
     // PropertyWrapper must be initialized AFTER QML objects are fully loaded and accessible
     qDebug() << "ðŸ”§ Phase 6.3.1: PropertyWrapper initialization will happen in initializeQMLInterfaces()";
@@ -811,9 +814,21 @@ void FormGPS::FileSaveEverythingBeforeClosingField(bool saveVehicle)
     qDebug() << "Starting FileSaveFlags()";
     fileSaveFlagsNow();
     qDebug() << "Starting Yield::saveYieldData()";
-    Yield::instance()->saveYieldData(currentFieldDirectory);
+    if (m_storeFieldId > 0) {
+        // Phase 1: persist the rest of the field state to the GeoPackage
+        Yield::instance()->saveYieldDataToStore(m_storeFieldId);
+        storeSaveHeadland();
+        storeSaveTram();
+        storeSaveRecPath();
+        storeSaveSettings();
+    } else {
+        Yield::instance()->saveYieldData(currentFieldDirectory);
+    }
     qDebug() << "Starting ExportFieldAs_KML()";
-    ExportFieldAs_KML();
+    // Phase 1: store-backed fields don't write a txt folder; KML stays a
+    // legacy/on-demand export so closing a field never creates Fields/<name>/
+    if (m_storeFieldId <= 0)
+        ExportFieldAs_KML();
     qDebug() << "All file operations completed";
     //ExportFieldAs_ISOXMLv3()
     //ExportFieldAs_ISOXMLv4()

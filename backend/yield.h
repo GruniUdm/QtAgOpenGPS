@@ -142,6 +142,9 @@ public:
     // Persistence
     void saveYieldData(const QString &fieldDir);
     void loadYieldData(const QString &fieldDir);
+    // Phase 1: GeoPackage-backed persistence
+    void saveYieldDataToStore(int fieldId);
+    void loadYieldDataFromStore(int fieldId);
     void recalculateAll();
     void clearRecords();
     void deleteYieldData(const QString &fieldDir);
