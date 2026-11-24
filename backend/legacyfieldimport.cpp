@@ -6,6 +6,7 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QDate>
 #include <QTextStream>
 #include <QStringView>
 #include <QDebug>
@@ -438,17 +439,32 @@ ImportResult importField(FieldStore &store, const QString &fieldDir)
     store.saveTracks(id, parseTrackLinesTxt(caseFile(fieldDir, "TrackLines.txt")));
     store.saveFlags(id, parseFlagsTxt(caseFile(fieldDir, "Flags.txt")));
     store.saveTram(id, parseTramTxt(caseFile(fieldDir, "Tram.txt")));
-    store.appendPatches(id, parseSectionsTxt(caseFile(fieldDir, "Sections.txt")));
-    store.appendContours(id, parseContourTxt(caseFile(fieldDir, "Contour.txt")));
-    store.appendYieldRecords(id, parseYieldTxt(caseFile(fieldDir, "YieldData.txt")));
     store.appendElevation(id, parseElevationTxt(caseFile(fieldDir, "Elevation.txt")));
 
-    // recorded paths: RecPath.txt + any named *.rec
+    // Phase 3: per-job session data goes into a synthetic "imported" job.
+    QList<PatchRec> patches = parseSectionsTxt(caseFile(fieldDir, "Sections.txt"));
+    QList<ContourRec> contours = parseContourTxt(caseFile(fieldDir, "Contour.txt"));
+    QList<YieldRecordRec> yieldRecs = parseYieldTxt(caseFile(fieldDir, "YieldData.txt"));
     QList<RecPathRec> recs = parseRecPathTxt(caseFile(fieldDir, "RecPath.txt"), QStringLiteral("RecPath"));
     const QStringList recFiles = dir.entryList(QStringList() << "*.rec", QDir::Files);
     for (const QString &rf : recFiles)
         recs += parseRecPathTxt(fieldDir + "/" + rf, QFileInfo(rf).baseName());
-    store.saveRecPaths(id, recs);
+
+    if (!patches.isEmpty() || !contours.isEmpty() || !yieldRecs.isEmpty() || !recs.isEmpty()) {
+        JobRec job;
+        job.fieldId = id;
+        job.taskName = QStringLiteral("imported-%1").arg(QDate::currentDate().toString(Qt::ISODate));
+        job.workType = QStringLiteral("Unknown");
+        job.notes = QStringLiteral("Imported from legacy field");
+        job.status = QStringLiteral("done");
+        int jobId = store.createJob(id, job);
+        if (jobId > 0) {
+            store.appendPatches(jobId, patches);
+            store.appendContours(jobId, contours);
+            store.appendYieldRecords(jobId, yieldRecs);
+            store.saveRecPaths(jobId, recs);
+        }
+    }
 
     res.fieldId = id;
     return res;

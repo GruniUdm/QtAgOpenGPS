@@ -186,6 +186,14 @@ void testEntities(FieldStore &fs)
     int fid = fs.createField(fr);
     check(fid > 0, "entities", "create field");
 
+    // Phase 3: per-job entities need a job
+    JobRec jr;
+    jr.fieldId = fid;
+    jr.taskName = "job1";
+    jr.workType = "spraying";
+    int jid = fs.createJob(fid, jr);
+    check(jid > 0, "entities", "create job");
+
     // boundaries: closed and open rings, headings, driveThru
     BoundaryRec b1;
     b1.driveThru = true;
@@ -230,19 +238,19 @@ void testEntities(FieldStore &fs)
     p1.strip = { {0, 0}, {0, 5}, {10, 0}, {10, 5}, {20, 0}, {20, 5} };
     PatchRec p2; p2.color = 0xFF00FF00u;
     p2.strip = { {30, 0}, {30, 5}, {40, 0}, {40, 5} };
-    check(fs.appendPatches(fid, { p1, p2 }), "entities", "appendPatches");
+    check(fs.appendPatches(jid, { p1, p2 }), "entities", "appendPatches");
     PatchRec p3; p3.color = 0xFF0000FFu;
     p3.strip = { {50, 0}, {50, 5}, {60, 0}, {60, 5} };
-    check(fs.appendPatches(fid, { p3 }), "entities", "appendPatches again");
-    QList<PatchRec> ps = fs.loadPatches(fid);
+    check(fs.appendPatches(jid, { p3 }), "entities", "appendPatches again");
+    QList<PatchRec> ps = fs.loadPatches(jid);
     check(ps.size() == 3 && ps[0].strip == p1.strip && ps[1].strip == p2.strip
           && ps[2].strip == p3.strip && ps[0].color == p1.color && ps[2].color == p3.color,
           "entities", "patches lossless + incremental");
 
     // contours
     ContourRec c1; c1.pts = { {0, 0, 0.1}, {5, 5, 0.2}, {10, 10, 0.3} };
-    check(fs.appendContours(fid, { c1 }), "entities", "appendContours");
-    QList<ContourRec> cs = fs.loadContours(fid);
+    check(fs.appendContours(jid, { c1 }), "entities", "appendContours");
+    QList<ContourRec> cs = fs.loadContours(jid);
     check(cs.size() == 1 && ptsNear(cs[0].pts, c1.pts, 1e-6), "entities", "contours round-trip");
 
     // headlands + headlines
@@ -282,8 +290,8 @@ void testEntities(FieldStore &fs)
     // recpaths
     RecPathRec rp; rp.name = "mission1";
     rp.pts = { {0, 0, 0.1, 5.5, true}, {10, 0, 0.1, 6.0, false}, {20, 5, 0.3, 4.0, true} };
-    check(fs.saveRecPaths(fid, { rp }), "entities", "saveRecPaths");
-    QList<RecPathRec> rps = fs.loadRecPaths(fid);
+    check(fs.saveRecPaths(jid, { rp }), "entities", "saveRecPaths");
+    QList<RecPathRec> rps = fs.loadRecPaths(jid);
     bool rpOk = rps.size() == 1 && rps[0].name == "mission1" && rps[0].pts.size() == 3;
     if (rpOk) {
         for (int i = 0; i < 3; i++) {
@@ -301,8 +309,8 @@ void testEntities(FieldStore &fs)
     YieldCmdRec yc; yc.type = 1; yc.index = 2; yc.startSection = 0; yc.endSection = 3;
     yc.lx = 1; yc.ly = 2; yc.lz = 3; yc.rx = 4; yc.ry = 5; yc.rz = 6; yc.color = 0xAABBCCDD;
     yr.cmds = { yc };
-    check(fs.appendYieldRecords(fid, { yr }), "entities", "appendYieldRecords");
-    QList<YieldRecordRec> yrs = fs.loadYieldRecords(fid);
+    check(fs.appendYieldRecords(jid, { yr }), "entities", "appendYieldRecords");
+    QList<YieldRecordRec> yrs = fs.loadYieldRecords(jid);
     check(yrs.size() == 1 && yrs[0].pulseCount == 42 && yrs[0].captureMs == 123456789
           && near(yrs[0].yieldCenHa, 3.14, 1e-12) && yrs[0].cmds.size() == 1
           && yrs[0].cmds[0].color == 0xAABBCCDD && near(yrs[0].cmds[0].rx, 4, 1e-12),
@@ -376,18 +384,21 @@ void testImport(FieldStore &fs, const QString &root)
     check(fs.loadFlags(id).size() == 1, "import", "flag imported");
     QList<TrackRec> tr = fs.loadTracks(id);
     check(tr.size() == 1 && tr[0].name == "AB1" && near(tr[0].nudge, 0.5, 1e-12), "import", "track imported");
-    QList<PatchRec> pa = fs.loadPatches(id);
+    // Phase 3: session data imported into a synthetic job
+    int jid = fs.lastJob(id);
+    check(jid > 0 && fs.jobsForField(id).size() == 1, "import", "imported job created");
+    QList<PatchRec> pa = fs.loadPatches(jid);
     check(pa.size() == 1 && pa[0].strip.size() == 3, "import", "patch strip (color removed)");
     // color 0.5,0.25,0.125 -> 128,64,32
     check(((pa[0].color >> 16) & 0xFF) == 128 && ((pa[0].color >> 8) & 0xFF) == 64
           && (pa[0].color & 0xFF) == 32, "import", "patch float color -> RGB");
-    check(fs.loadContours(id).size() == 1, "import", "contour imported");
+    check(fs.loadContours(jid).size() == 1, "import", "contour imported");
     check(fs.loadHeadlands(id).size() == 1, "import", "headland imported");
     TramRec tram = fs.loadTram(id);
     check(tram.outer.size() == 5 && tram.inner.size() == 5 && tram.lines.size() == 1, "import", "tram imported");
-    QList<RecPathRec> rp = fs.loadRecPaths(id);
+    QList<RecPathRec> rp = fs.loadRecPaths(jid);
     check(rp.size() == 2, "import", "RecPath + .rec imported");
-    check(fs.loadYieldRecords(id).size() == 1, "import", "yield imported");
+    check(fs.loadYieldRecords(jid).size() == 1, "import", "yield imported");
     check(fs.loadElevation(id).size() == 1, "import", "elevation imported");
 
     // idempotent: re-import returns same id, no duplicates
@@ -399,6 +410,93 @@ void testImport(FieldStore &fs, const QString &root)
     check(n == 0, "import", "importAll skips existing");
 
     fs.deleteField(id);
+}
+
+void testJobs(FieldStore &fs)
+{
+    FieldRecord fr;
+    fr.name = "JobsField";
+    fr.originLat = 53.5; fr.originLon = -111.0;
+    int fid = fs.createField(fr);
+
+    // CRUD
+    JobRec j1;
+    j1.fieldId = fid; j1.taskName = "2026-01-01_spraying"; j1.workType = "spraying";
+    j1.notes = "first pass";
+    int id1 = fs.createJob(fid, j1);
+    JobRec j2;
+    j2.fieldId = fid; j2.taskName = "2026-02-01_seeding"; j2.workType = "seeding";
+    int id2 = fs.createJob(fid, j2);
+    check(id1 > 0 && id2 > 0 && id1 != id2, "jobs", "create two jobs");
+    check(fs.jobsForField(fid).size() == 2, "jobs", "jobsForField lists both");
+    check(fs.lastJob(fid) == id2 || fs.lastJob(fid) == id1, "jobs", "lastJob returns one");
+
+    JobRec got;
+    check(fs.jobById(id1, got) && got.taskName == "2026-01-01_spraying"
+          && got.workType == "spraying" && got.notes == "first pass"
+          && got.status == "in_progress", "jobs", "jobById round-trip");
+
+    // unique task name per field
+    JobRec dup;
+    dup.fieldId = fid; dup.taskName = "2026-01-01_spraying";
+    check(fs.createJob(fid, dup) <= 0, "jobs", "duplicate task name rejected");
+
+    // isolation: two jobs do not share coverage
+    PatchRec pa; pa.color = 0xFFFF0000u; pa.strip = { {0,0},{0,5},{10,0},{10,5} };
+    PatchRec pb; pb.color = 0xFF00FF00u; pb.strip = { {20,0},{20,5},{30,0},{30,5} };
+    fs.appendPatches(id1, { pa });
+    fs.appendPatches(id2, { pb });
+    check(fs.loadPatches(id1).size() == 1 && fs.loadPatches(id2).size() == 1, "jobs", "per-job coverage isolated");
+    check(fs.loadPatches(id1)[0].strip == pa.strip && fs.loadPatches(id2)[0].strip == pb.strip,
+          "jobs", "coverage content isolated");
+    ContourRec ca; ca.pts = { {0,0,0},{5,5,0} };
+    fs.appendContours(id1, { ca });
+    check(fs.loadContours(id1).size() == 1 && fs.loadContours(id2).isEmpty(), "jobs", "contours isolated");
+
+    // update status/stats
+    got.status = "done"; got.areaWorked = 123.4; got.distanceM = 567.8;
+    got.endedAt = "2026-01-01T12:00:00Z";
+    check(fs.updateJob(got), "jobs", "updateJob");
+    fs.jobById(id1, got);
+    check(got.status == "done" && near(got.areaWorked, 123.4, 1e-9)
+          && near(got.distanceM, 567.8, 1e-9), "jobs", "stats persisted");
+
+    // clearCoverage clears only that job
+    fs.clearCoverage(id1);
+    check(fs.loadPatches(id1).isEmpty() && fs.loadContours(id1).isEmpty()
+          && fs.loadPatches(id2).size() == 1, "jobs", "clearCoverage per-job");
+
+    // deleteJob cascades its coverage
+    fs.deleteJob(id2);
+    check(fs.jobsForField(fid).size() == 1 && fs.loadPatches(id2).isEmpty(), "jobs", "deleteJob cascades");
+
+    // ensureDefaultJob: field with no session data -> no job
+    FieldRecord fr3;
+    fr3.name = "NoJobField"; fr3.originLat = 53.5; fr3.originLon = -111.0;
+    int fid3 = fs.createField(fr3);
+    check(fs.ensureDefaultJob(fid3) == -1, "jobs", "ensureDefaultJob: no data -> no job");
+
+    // ensureDefaultJob: orphan coverage (job_id NULL, as after schema migration)
+    // gets a synthetic imported job; idempotent on rerun.
+    fs.submitWriteSync([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare("INSERT INTO patches(field_id,job_id,patch_index,color,strip) VALUES(?,NULL,?,?,?)");
+        q.addBindValue(fid3);
+        q.addBindValue(0);
+        q.addBindValue((int)0xFFFF0000u);
+        q.addBindValue(gpkg::encodeLineString(pa.strip, -1));
+        return q.exec();
+    });
+    int defJob = fs.ensureDefaultJob(fid3);
+    check(defJob > 0, "jobs", "ensureDefaultJob creates imported job");
+    check(fs.loadPatches(defJob).size() == 1, "jobs", "orphan coverage assigned to job");
+    JobRec dj;
+    fs.jobById(defJob, dj);
+    check(dj.status == "done" && dj.workType == "Unknown", "jobs", "imported job metadata");
+    check(fs.ensureDefaultJob(fid3) == defJob, "jobs", "ensureDefaultJob idempotent");
+
+    fs.deleteField(fid);
+    fs.deleteField(fid3);
 }
 
 } // namespace
@@ -419,6 +517,7 @@ int main(int argc, char **argv)
     check(fs.isOpen(), "open", "gpkg created and open");
     testStore(fs);
     testEntities(fs);
+    testJobs(fs);
     testImport(fs, dir.path() + "/legacy");
     fs.close();
 

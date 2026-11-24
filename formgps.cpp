@@ -816,11 +816,13 @@ void FormGPS::FileSaveEverythingBeforeClosingField(bool saveVehicle)
     qDebug() << "Starting Yield::saveYieldData()";
     if (m_storeFieldId > 0) {
         // Phase 1: persist the rest of the field state to the GeoPackage
-        Yield::instance()->saveYieldDataToStore(m_storeFieldId);
+        if (m_storeJobId > 0)
+            Yield::instance()->saveYieldDataToStore(m_storeJobId);
         storeSaveHeadland();
         storeSaveTram();
         storeSaveRecPath();
         storeSaveSettings();
+        storeCloseJob();   // Phase 3: finalize job stats + status=done
     } else {
         Yield::instance()->saveYieldData(currentFieldDirectory);
     }

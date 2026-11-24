@@ -38,6 +38,7 @@ public:
     Q_ENUM(Flags)
 
     SIMPLE_BINDABLE_PROPERTY(QList<QVariant>, field_list)
+    SIMPLE_BINDABLE_PROPERTY(QList<QVariant>, job_list)
 
 signals:
     // QML can call these signals directly - no need for Q_INVOKABLE wrappers
@@ -55,6 +56,7 @@ signals:
 
 private:
     Q_OBJECT_BINDABLE_PROPERTY(FieldInterface, QList<QVariant>, m_field_list, &FieldInterface::field_listChanged)
+    Q_OBJECT_BINDABLE_PROPERTY(FieldInterface, QList<QVariant>, m_job_list, &FieldInterface::job_listChanged)
     /* looks like this to QML:
     property var field_list: [
         { index: 0, name: "test3", latitude: 53, longitude: -111, hasBoundary: true, boundaryArea: 1232312 },

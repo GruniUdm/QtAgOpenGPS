@@ -1465,28 +1465,32 @@ void FormGPS::processSectionLookahead() {
                 flushPendingFieldAutoSave();
 
                 if (m_storeFieldId > 0) {
-                    // Phase 1: append coverage to the GeoPackage off-thread
+                    // Phase 1/3: append coverage to the GeoPackage off-thread.
+                    // Patches/contours are per-job; elevation is field-level.
                     int fid = m_storeFieldId;
-                    pendingFieldAutoSave = QtConcurrent::run([fid, patches, strips, grid]() {
+                    int jid = m_storeJobId;
+                    pendingFieldAutoSave = QtConcurrent::run([fid, jid, patches, strips, grid]() {
                         FieldStore *fs = FieldStore::instance();
-                        QList<PatchRec> pr;
-                        for (const QSharedPointer<PatchTriangleList> &tl : patches) {
-                            if (tl->count() < 4) continue;
-                            PatchRec r;
-                            const QVector3D &cv = (*tl)[0];
-                            r.color = QColor::fromRgbF(cv.x(), cv.y(), cv.z()).rgba();
-                            for (int i = 1; i < tl->count(); i++)
-                                r.strip.append(QPointF((*tl)[i].x(), (*tl)[i].y()));
-                            pr.append(r);
+                        if (jid > 0) {
+                            QList<PatchRec> pr;
+                            for (const QSharedPointer<PatchTriangleList> &tl : patches) {
+                                if (tl->count() < 4) continue;
+                                PatchRec r;
+                                const QVector3D &cv = (*tl)[0];
+                                r.color = QColor::fromRgbF(cv.x(), cv.y(), cv.z()).rgba();
+                                for (int i = 1; i < tl->count(); i++)
+                                    r.strip.append(QPointF((*tl)[i].x(), (*tl)[i].y()));
+                                pr.append(r);
+                            }
+                            fs->appendPatches(jid, pr);
+                            QList<ContourRec> cr;
+                            for (const QSharedPointer<QVector<Vec3>> &s : strips) {
+                                ContourRec r;
+                                for (const Vec3 &v : *s) r.pts.append(StorePt{ v.easting, v.northing, v.heading });
+                                cr.append(r);
+                            }
+                            fs->appendContours(jid, cr);
                         }
-                        fs->appendPatches(fid, pr);
-                        QList<ContourRec> cr;
-                        for (const QSharedPointer<QVector<Vec3>> &s : strips) {
-                            ContourRec r;
-                            for (const Vec3 &v : *s) r.pts.append(StorePt{ v.easting, v.northing, v.heading });
-                            cr.append(r);
-                        }
-                        fs->appendContours(fid, cr);
                         QList<ElevationRowRec> er;
                         const QStringList lines = QString::fromUtf8(grid).split('\n', Qt::SkipEmptyParts);
                         for (const QString &line : lines) {

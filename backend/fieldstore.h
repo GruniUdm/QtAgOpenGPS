@@ -113,6 +113,25 @@ struct YieldRecordRec {
 };
 struct ElevationRowRec { double e = 0, n = 0, elev = 0; int quality = 0; double heading = 0, roll = 0; };
 
+// Phase 3: a Job is one work session against a field. Persistent geometry
+// (boundary/headland/tracks/flags/tram/headlines/elevation) stays on the
+// field; coverage/yield/contours/recpaths are per-job.
+struct JobRec {
+    int id = -1;
+    int fieldId = -1;
+    QString taskName, workType, notes;
+    QString startedAt, endedAt, lastOpenedAt;   // ISO timestamps
+    QString status = QStringLiteral("in_progress");  // in_progress | done
+    double areaWorked = 0;
+    double distanceM = 0;
+};
+struct JobSummary {
+    int id = -1;
+    int fieldId = -1;
+    QString taskName, workType, lastOpenedAt, status;
+    double areaWorked = 0;
+};
+
 class FieldStore : public QObject
 {
     Q_OBJECT
@@ -154,37 +173,47 @@ public:
     bool setMeta(const QString &key, const QString &value);
     QString meta(const QString &key);
 
+    // ---- Phase 3: jobs (work sessions) ----
+    int createJob(int fieldId, const JobRec &rec);
+    QList<JobSummary> jobsForField(int fieldId);   // most-recent first
+    bool jobById(int id, JobRec &out);
+    bool updateJob(const JobRec &rec);
+    bool deleteJob(int id);
+    int lastJob(int fieldId);                      // -1 if none
+    int ensureDefaultJob(int fieldId);             // migration: imported job
+
     // Phase 1 (3.7): consistent backup copy (VACUUM INTO) + integrity check
     bool backupTo(const QString &destPath);
     bool integrityOk();
 
-    // ---- entities: save* replaces all rows of the field in one transaction,
-    // append* adds rows (coverage/contour/yield/elevation hot paths) ----
+    // ---- entities: save* replaces all rows in one transaction, append* adds
+    // rows. Field-level entities key by fieldId; per-job entities (patches,
+    // contours, recpaths, yield) key by jobId. ----
     bool saveBoundaries(int fieldId, const QList<BoundaryRec> &recs);
     QList<BoundaryRec> loadBoundaries(int fieldId);
     bool saveTracks(int fieldId, const QList<TrackRec> &recs);
     QList<TrackRec> loadTracks(int fieldId);
     bool saveFlags(int fieldId, const QList<FlagRec> &recs);
     QList<FlagRec> loadFlags(int fieldId);
-    bool appendPatches(int fieldId, const QList<PatchRec> &recs);
-    QList<PatchRec> loadPatches(int fieldId);
-    bool appendContours(int fieldId, const QList<ContourRec> &recs);
-    QList<ContourRec> loadContours(int fieldId);
+    bool appendPatches(int jobId, const QList<PatchRec> &recs);
+    QList<PatchRec> loadPatches(int jobId);
+    bool appendContours(int jobId, const QList<ContourRec> &recs);
+    QList<ContourRec> loadContours(int jobId);
     bool saveHeadlands(int fieldId, const QList<HeadlandRec> &recs);
     QList<HeadlandRec> loadHeadlands(int fieldId);
     bool saveHeadlines(int fieldId, const QList<HeadlineRec> &recs);
     QList<HeadlineRec> loadHeadlines(int fieldId);
     bool saveTram(int fieldId, const TramRec &rec);
     TramRec loadTram(int fieldId);
-    bool saveRecPaths(int fieldId, const QList<RecPathRec> &recs);
-    QList<RecPathRec> loadRecPaths(int fieldId);
-    bool appendYieldRecords(int fieldId, const QList<YieldRecordRec> &recs);
-    QList<YieldRecordRec> loadYieldRecords(int fieldId);
+    bool saveRecPaths(int jobId, const QList<RecPathRec> &recs);
+    QList<RecPathRec> loadRecPaths(int jobId);
+    bool appendYieldRecords(int jobId, const QList<YieldRecordRec> &recs);
+    QList<YieldRecordRec> loadYieldRecords(int jobId);
     bool appendElevation(int fieldId, const QList<ElevationRowRec> &recs);
     QList<ElevationRowRec> loadElevation(int fieldId);
 
-    // delete coverage/contour/yield/elevation rows (deleteAppliedArea)
-    bool clearCoverage(int fieldId);
+    // delete a job's coverage/contour/yield/recpath rows (deleteAppliedArea)
+    bool clearCoverage(int jobId);
 
     // ---- Phase 2: satellite tiles (XYZ in, TMS row stored) ----
     QByteArray tileData(int z, int x, int y);

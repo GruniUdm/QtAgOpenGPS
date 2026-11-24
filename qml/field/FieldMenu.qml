@@ -145,7 +145,7 @@ Drawer {
                 icon.source: prefix + "/images/FileOpen.png"
                 onClicked: {
                     fieldMenu.visible = false
-                    fieldOpen.visible = true;
+                    startWorkSession.open();
                 }
             }
         }

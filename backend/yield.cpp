@@ -772,7 +772,7 @@ void Yield::loadYieldData(const QString &fieldDir)
     //writeDiagnostics(QStringLiteral("loadYieldData: %1 records <- %2").arg(m_records.size()).arg(filePath));
 }
 
-void Yield::loadYieldDataFromStore(int fieldId)
+void Yield::loadYieldDataFromStore(int jobId)
 {
     m_records.clear();
     m_lastRecordedPulseCount = -1;
@@ -780,7 +780,7 @@ void Yield::loadYieldDataFromStore(int fieldId)
     m_windowHead = 0;
     m_lastDrawnSections.clear();
 
-    const QList<YieldRecordRec> recs = FieldStore::instance()->loadYieldRecords(fieldId);
+    const QList<YieldRecordRec> recs = FieldStore::instance()->loadYieldRecords(jobId);
     m_records.reserve(recs.size());
     for (const YieldRecordRec &r : recs) {
         YieldRecord rec;
@@ -810,7 +810,7 @@ void Yield::loadYieldDataFromStore(int fieldId)
     m_savedRecordCount = m_records.size();
 }
 
-void Yield::saveYieldDataToStore(int fieldId)
+void Yield::saveYieldDataToStore(int jobId)
 {
     if (m_records.isEmpty())
         return;
@@ -845,7 +845,7 @@ void Yield::saveYieldDataToStore(int fieldId)
         }
         recs.append(rec);
     }
-    if (FieldStore::instance()->appendYieldRecords(fieldId, recs))
+    if (FieldStore::instance()->appendYieldRecords(jobId, recs))
         m_savedRecordCount = m_records.size();
 }
 

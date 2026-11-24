@@ -889,13 +889,21 @@ QMap<QString,QVariant> FormGPS::FileFieldInfo(QString filename, bool showErrors)
     return field_info;
 }
 
-bool FormGPS::FileOpenField(QString fieldDir, int flags)
+bool FormGPS::FileOpenField(QString fieldDir, int flags, int jobId)
 {
     // Phase 1: if the field is in the GeoPackage, load from there
     int storeId = FieldStore::instance()->fieldIdByName(fieldDir);
     if (storeId > 0) {
         m_storeFieldId = storeId;
-        return fileOpenFieldFromStore(storeId, flags);
+        // Phase 3: migrate orphan coverage into a job. jobId == -2 means
+        // "resume the most recent job"; -1 means field-only; >=0 explicit job.
+        FieldStore::instance()->ensureDefaultJob(storeId);
+        if (jobId == -2)
+            jobId = FieldStore::instance()->lastJob(storeId);
+        bool ok = fileOpenFieldFromStore(storeId, flags, jobId);
+        if (ok && jobId > 0)
+            storeResumeJob(jobId);
+        return ok;
     }
     m_storeFieldId = -1;
 

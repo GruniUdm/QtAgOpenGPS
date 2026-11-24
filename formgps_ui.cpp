@@ -409,6 +409,51 @@ void FormGPS::fieldOpen(const QString& fieldName) {
     field_open(fieldName);
 }
 
+// Phase 3: job-aware open variants used by StartWorkSession.qml
+void FormGPS::fieldOpenOnly(const QString& fieldName) {
+    FileSaveEverythingBeforeClosingField(false);
+    if (FileOpenField(fieldName, -1, -1) && m_storeFieldId <= 0)
+        field_load_json(fieldName);
+}
+
+void FormGPS::fieldOpenJob(const QString& fieldName, int jobId) {
+    FileSaveEverythingBeforeClosingField(false);
+    if (FileOpenField(fieldName, -1, jobId) && m_storeFieldId <= 0)
+        field_load_json(fieldName);
+}
+
+void FormGPS::fieldOpenNewJob(const QString& fieldName, const QString& workType,
+                              const QString& notes, const QString& taskName) {
+    FileSaveEverythingBeforeClosingField(false);
+    if (!FileOpenField(fieldName, -1, -1)) return;
+    if (m_storeFieldId <= 0) field_load_json(fieldName);
+    storeStartNewJob(workType, notes, taskName);
+}
+
+void FormGPS::fieldDeleteJob(int jobId) {
+    if (jobId == m_storeJobId) return;   // can't delete the active job
+    FieldStore::instance()->deleteJob(jobId);
+}
+
+void FormGPS::fieldRequestJobList(const QString& fieldName) {
+    int fid = FieldStore::instance()->fieldIdByName(fieldName);
+    QList<QVariant> list;
+    if (fid > 0) {
+        const QList<JobSummary> jobs = FieldStore::instance()->jobsForField(fid);
+        for (const JobSummary &j : jobs) {
+            QVariantMap m;
+            m["id"] = j.id;
+            m["taskName"] = j.taskName;
+            m["workType"] = j.workType;
+            m["lastOpenedAt"] = j.lastOpenedAt;
+            m["status"] = j.status;
+            m["areaWorked"] = j.areaWorked;
+            list.append(m);
+        }
+    }
+    FieldInterface::instance()->set_job_list(list);
+}
+
 void FormGPS::fieldNew(const QString& fieldName) {
     // Modern implementation - same logic as field_new(QString)
     field_new(fieldName);
@@ -668,8 +713,9 @@ void FormGPS::deleteAppliedArea() {
         // Clear yield data too
         Yield::instance()->clearRecords();
         if (m_storeFieldId > 0) {
-            // Phase 1: clear coverage/contour/yield/elevation in the GeoPackage
-            FieldStore::instance()->clearCoverage(m_storeFieldId);
+            // Phase 3: clear the active job's coverage/contour/yield/recpath
+            if (m_storeJobId > 0)
+                FieldStore::instance()->clearCoverage(m_storeJobId);
         } else {
             Yield::instance()->deleteYieldData(currentFieldDirectory);
             FileCreateContour();

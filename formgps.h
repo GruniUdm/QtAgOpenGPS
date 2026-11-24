@@ -457,7 +457,7 @@ public:
         LOAD_LINES = 4,
         LOAD_FLAGS = 8
     };
-    bool FileOpenField(QString fieldDir, int flags = -1);
+    bool FileOpenField(QString fieldDir, int flags = -1, int jobId = -2);
     QMap<QString, QVariant> FileFieldInfo(QString fieldDir, bool showErrors = true);
     void FileCreateField();
     void FileCreateElevation();
@@ -511,8 +511,15 @@ public:
     // m_storeFieldId > 0 means the current field lives in the GeoPackage;
     // -1 means a legacy txt field (not yet imported).
     int m_storeFieldId = -1;
-    bool fileOpenFieldFromStore(int fieldId, int flags);
+    // Phase 3: active job (work session) of the open field; -1 = field-only
+    // (no active session, coverage writes blocked).
+    int m_storeJobId = -1;
+    bool fileOpenFieldFromStore(int fieldId, int flags, int jobId = -1);
     int storeCreateField();
+    // Phase 3: job lifecycle
+    int storeStartNewJob(const QString &workType, const QString &notes, const QString &taskName);
+    bool storeResumeJob(int jobId);
+    void storeCloseJob();
     void storeSaveBoundary();
     void storeSaveTracks();
     void storeSaveFlags();
@@ -570,6 +577,12 @@ public:
     Q_INVOKABLE void fieldUpdateList();
     Q_INVOKABLE void fieldClose();
     Q_INVOKABLE void fieldOpen(const QString& fieldName);
+    Q_INVOKABLE void fieldOpenOnly(const QString& fieldName);
+    Q_INVOKABLE void fieldOpenJob(const QString& fieldName, int jobId);
+    Q_INVOKABLE void fieldOpenNewJob(const QString& fieldName, const QString& workType,
+                                     const QString& notes, const QString& taskName);
+    Q_INVOKABLE void fieldDeleteJob(int jobId);
+    Q_INVOKABLE void fieldRequestJobList(const QString& fieldName);
     Q_INVOKABLE void fieldNew(const QString& fieldName);
     Q_INVOKABLE void fieldNewFrom(const QString& fieldName, const QString& sourceField, int fieldType);
     Q_INVOKABLE void fieldNewFromKML(const QString& fieldName, const QString& kmlPath);

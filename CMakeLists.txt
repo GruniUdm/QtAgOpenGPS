@@ -109,7 +109,10 @@ find_package(Qt6 REQUIRED COMPONENTS Core)
 find_package(Qt6 REQUIRED COMPONENTS Positioning)
 find_package(Qt6 REQUIRED COMPONENTS PositioningQuick)
 find_package(Qt6 REQUIRED COMPONENTS Location)
-find_package(Qt6 REQUIRED COMPONENTS LocationPrivate)
+# LocationPrivate is a separate package in Qt 6.9 but bundled into Location in
+# 6.8 (the cross-build target). QUIET keeps both working; Qt6::LocationPrivate
+# is defined either way.
+find_package(Qt6 QUIET COMPONENTS LocationPrivate)
 find_package(Qt6 REQUIRED COMPONENTS Sql)
 
 

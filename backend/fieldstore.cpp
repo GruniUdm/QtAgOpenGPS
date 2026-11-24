@@ -11,6 +11,7 @@
 #include <QFileInfo>
 #include <QSemaphore>
 #include <QDateTime>
+#include <QDate>
 #include <QDebug>
 #include <QtMath>
 #include <QJsonDocument>
@@ -355,6 +356,14 @@ CREATE TABLE IF NOT EXISTS fields (
   start_fix_lat DOUBLE, start_fix_lon DOUBLE,
   active_track_index INTEGER DEFAULT -1, area DOUBLE DEFAULT -10,
   settings_json TEXT, legacy_dir TEXT);
+CREATE TABLE IF NOT EXISTS jobs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  field_id INTEGER NOT NULL REFERENCES fields(id) ON DELETE CASCADE,
+  task_name TEXT NOT NULL, work_type TEXT DEFAULT '', notes TEXT DEFAULT '',
+  started_at TEXT, ended_at TEXT, last_opened_at TEXT,
+  status TEXT NOT NULL DEFAULT 'in_progress',
+  area_worked REAL DEFAULT 0, distance_m REAL DEFAULT 0,
+  UNIQUE(field_id, task_name));
 CREATE TABLE IF NOT EXISTS boundaries (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   field_id INTEGER NOT NULL REFERENCES fields(id) ON DELETE CASCADE,
@@ -389,18 +398,22 @@ CREATE TABLE IF NOT EXISTS tram_lines (
 CREATE TABLE IF NOT EXISTS patches (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   field_id INTEGER NOT NULL REFERENCES fields(id) ON DELETE CASCADE,
+  job_id INTEGER REFERENCES jobs(id) ON DELETE CASCADE,
   patch_index INTEGER, color INTEGER, geom BLOB, strip BLOB);
 CREATE TABLE IF NOT EXISTS contours (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   field_id INTEGER NOT NULL REFERENCES fields(id) ON DELETE CASCADE,
+  job_id INTEGER REFERENCES jobs(id) ON DELETE CASCADE,
   strip_index INTEGER, geom BLOB, headings TEXT);
 CREATE TABLE IF NOT EXISTS recpaths (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   field_id INTEGER NOT NULL REFERENCES fields(id) ON DELETE CASCADE,
+  job_id INTEGER REFERENCES jobs(id) ON DELETE CASCADE,
   name TEXT, geom BLOB, speeds TEXT, work_flags TEXT, headings TEXT);
 CREATE TABLE IF NOT EXISTS yield_records (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   field_id INTEGER NOT NULL REFERENCES fields(id) ON DELETE CASCADE,
+  job_id INTEGER REFERENCES jobs(id) ON DELETE CASCADE,
   pulse_count INTEGER, period_ms DOUBLE, low_time_ms DOUBLE, speed_kph DOUBLE,
   capture_ms INTEGER, yield_cen_ha DOUBLE, patch_area_m2 DOUBLE, cmds TEXT);
 CREATE TABLE IF NOT EXISTS elevation (
@@ -438,12 +451,34 @@ CREATE INDEX IF NOT EXISTS idx_contours_field ON contours(field_id);
 CREATE INDEX IF NOT EXISTS idx_recpaths_field ON recpaths(field_id);
 CREATE INDEX IF NOT EXISTS idx_yield_field ON yield_records(field_id);
 CREATE INDEX IF NOT EXISTS idx_elevation_field ON elevation(field_id);
+CREATE INDEX IF NOT EXISTS idx_jobs_field ON jobs(field_id);
 )SQL";
 
     const QStringList stmts = QString::fromLatin1(kSchema).split(';', Qt::SkipEmptyParts);
     for (const QString &s : stmts) {
         QString t = s.trimmed();
         if (!t.isEmpty() && !execSql(db, t)) return false;
+    }
+
+    // Migration: add job_id to pre-existing per-job tables (SQLite has no
+    // ALTER TABLE ... ADD COLUMN IF NOT EXISTS, so check table_info first).
+    for (const char *table : { "patches", "contours", "recpaths", "yield_records" }) {
+        QSqlQuery info(db);
+        info.exec(QStringLiteral("PRAGMA table_info(%1)").arg(QLatin1String(table)));
+        bool hasJobId = false;
+        while (info.next())
+            if (info.value(1).toString() == QLatin1String("job_id")) hasJobId = true;
+        if (!hasJobId) {
+            if (!execSql(db, QStringLiteral("ALTER TABLE %1 ADD COLUMN job_id INTEGER REFERENCES jobs(id) ON DELETE CASCADE")
+                                 .arg(QLatin1String(table))))
+                return false;
+        }
+    }
+    // job_id indexes must come after the ALTER migration above
+    for (const char *table : { "patches", "contours", "recpaths", "yield_records" }) {
+        if (!execSql(db, QStringLiteral("CREATE INDEX IF NOT EXISTS idx_%1_job ON %1(job_id)")
+                             .arg(QLatin1String(table))))
+            return false;
     }
 
     // required SRS rows
@@ -502,7 +537,7 @@ CREATE INDEX IF NOT EXISTS idx_elevation_field ON elevation(field_id);
         if (!g.exec()) { qWarning() << "FieldStore geomcols:" << g.lastError().text(); return false; }
     }
     // attribute-only tables
-    for (const char *t : { "yield_records", "elevation", "aog_meta" }) {
+    for (const char *t : { "jobs", "yield_records", "elevation", "aog_meta" }) {
         QSqlQuery c(db);
         c.prepare(QStringLiteral("INSERT OR IGNORE INTO gpkg_contents"
                                  "(table_name,data_type,identifier) VALUES(?,?,?)"));
@@ -750,6 +785,188 @@ QString FieldStore::meta(const QString &key)
     return v;
 }
 
+// ===========================================================================
+// Phase 3: jobs (work sessions)
+// ===========================================================================
+int FieldStore::createJob(int fieldId, const JobRec &rec)
+{
+    int newId = -1;
+    submitWriteSync([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral(
+            "INSERT INTO jobs(field_id,task_name,work_type,notes,started_at,ended_at,"
+            "last_opened_at,status,area_worked,distance_m) VALUES(?,?,?,?,?,?,?,?,?,?)"));
+        q.addBindValue(fieldId);
+        q.addBindValue(rec.taskName);
+        q.addBindValue(rec.workType);
+        q.addBindValue(rec.notes);
+        q.addBindValue(rec.startedAt.isEmpty() ? nowIso() : rec.startedAt);
+        q.addBindValue(rec.endedAt);
+        q.addBindValue(rec.lastOpenedAt.isEmpty() ? nowIso() : rec.lastOpenedAt);
+        q.addBindValue(rec.status);
+        q.addBindValue(rec.areaWorked);
+        q.addBindValue(rec.distanceM);
+        if (!q.exec()) { qWarning() << "createJob:" << q.lastError().text(); return false; }
+        newId = q.lastInsertId().toInt();
+        return true;
+    });
+    return newId;
+}
+
+QList<JobSummary> FieldStore::jobsForField(int fieldId)
+{
+    QList<JobSummary> out;
+    withReadDb([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("SELECT id,field_id,task_name,work_type,last_opened_at,status,area_worked"
+                                 " FROM jobs WHERE field_id=? ORDER BY last_opened_at DESC, id DESC"));
+        q.addBindValue(fieldId);
+        if (!q.exec()) return false;
+        while (q.next()) {
+            JobSummary s;
+            s.id = q.value(0).toInt();
+            s.fieldId = q.value(1).toInt();
+            s.taskName = q.value(2).toString();
+            s.workType = q.value(3).toString();
+            s.lastOpenedAt = q.value(4).toString();
+            s.status = q.value(5).toString();
+            s.areaWorked = q.value(6).toDouble();
+            out.append(s);
+        }
+        return true;
+    });
+    return out;
+}
+
+bool FieldStore::jobById(int id, JobRec &out)
+{
+    bool found = false;
+    withReadDb([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("SELECT * FROM jobs WHERE id=?"));
+        q.addBindValue(id);
+        if (!q.exec() || !q.next()) return false;
+        out.id = q.value("id").toInt();
+        out.fieldId = q.value("field_id").toInt();
+        out.taskName = q.value("task_name").toString();
+        out.workType = q.value("work_type").toString();
+        out.notes = q.value("notes").toString();
+        out.startedAt = q.value("started_at").toString();
+        out.endedAt = q.value("ended_at").toString();
+        out.lastOpenedAt = q.value("last_opened_at").toString();
+        out.status = q.value("status").toString();
+        out.areaWorked = q.value("area_worked").toDouble();
+        out.distanceM = q.value("distance_m").toDouble();
+        found = true;
+        return true;
+    });
+    return found;
+}
+
+bool FieldStore::updateJob(const JobRec &rec)
+{
+    return submitWriteSync([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral(
+            "UPDATE jobs SET task_name=?,work_type=?,notes=?,started_at=?,ended_at=?,"
+            "last_opened_at=?,status=?,area_worked=?,distance_m=? WHERE id=?"));
+        q.addBindValue(rec.taskName);
+        q.addBindValue(rec.workType);
+        q.addBindValue(rec.notes);
+        q.addBindValue(rec.startedAt);
+        q.addBindValue(rec.endedAt);
+        q.addBindValue(rec.lastOpenedAt);
+        q.addBindValue(rec.status);
+        q.addBindValue(rec.areaWorked);
+        q.addBindValue(rec.distanceM);
+        q.addBindValue(rec.id);
+        if (!q.exec()) { qWarning() << "updateJob:" << q.lastError().text(); return false; }
+        return true;
+    });
+}
+
+bool FieldStore::deleteJob(int id)
+{
+    return submitWriteSync([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("DELETE FROM jobs WHERE id=?"));
+        q.addBindValue(id);
+        if (!q.exec()) { qWarning() << "deleteJob:" << q.lastError().text(); return false; }
+        return true;
+    });
+}
+
+int FieldStore::lastJob(int fieldId)
+{
+    int id = -1;
+    withReadDb([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("SELECT id FROM jobs WHERE field_id=? ORDER BY last_opened_at DESC, id DESC LIMIT 1"));
+        q.addBindValue(fieldId);
+        if (q.exec() && q.next()) id = q.value(0).toInt();
+        return true;
+    });
+    return id;
+}
+
+int FieldStore::ensureDefaultJob(int fieldId)
+{
+    // If the field already has jobs, nothing to migrate.
+    int existing = lastJob(fieldId);
+    if (existing > 0) {
+        // Assign any orphan per-job rows (job_id NULL) to the most recent job.
+        submitWriteSync([&](QSqlDatabase &db) {
+            for (const char *t : { "patches", "contours", "recpaths", "yield_records" }) {
+                QSqlQuery q(db);
+                q.prepare(QStringLiteral("UPDATE %1 SET job_id=? WHERE field_id=? AND job_id IS NULL")
+                              .arg(QLatin1String(t)));
+                q.addBindValue(existing);
+                q.addBindValue(fieldId);
+                q.exec();
+            }
+            return true;
+        });
+        return existing;
+    }
+    // Does the field have any session data at all?
+    bool hasData = false;
+    withReadDb([&](QSqlDatabase &db) {
+        for (const char *t : { "patches", "contours", "recpaths", "yield_records" }) {
+            QSqlQuery q(db);
+            q.prepare(QStringLiteral("SELECT 1 FROM %1 WHERE field_id=? LIMIT 1").arg(QLatin1String(t)));
+            q.addBindValue(fieldId);
+            if (q.exec() && q.next()) { hasData = true; break; }
+        }
+        return true;
+    });
+    if (!hasData) return -1;
+
+    JobRec rec;
+    rec.fieldId = fieldId;
+    rec.taskName = QStringLiteral("imported-%1").arg(QDate::currentDate().toString(Qt::ISODate));
+    rec.workType = QStringLiteral("Unknown");
+    rec.notes = QStringLiteral("Imported from legacy field");
+    rec.status = QStringLiteral("done");
+    rec.startedAt = nowIso();
+    rec.endedAt = nowIso();
+    rec.lastOpenedAt = nowIso();
+    int id = createJob(fieldId, rec);
+    if (id > 0) {
+        submitWriteSync([&](QSqlDatabase &db) {
+            for (const char *t : { "patches", "contours", "recpaths", "yield_records" }) {
+                QSqlQuery q(db);
+                q.prepare(QStringLiteral("UPDATE %1 SET job_id=? WHERE field_id=? AND job_id IS NULL")
+                              .arg(QLatin1String(t)));
+                q.addBindValue(id);
+                q.addBindValue(fieldId);
+                q.exec();
+            }
+            return true;
+        });
+    }
+    return id;
+}
+
 bool FieldStore::backupTo(const QString &destPath)
 {
     if (!m_open) return false;
@@ -795,6 +1012,15 @@ gpkg::GeoRef fieldGeoRef(QSqlDatabase &db, int fieldId)
     if (q.exec() && q.next())
         return gpkg::makeGeoRef(q.value(0).toDouble(), q.value(1).toDouble());
     return gpkg::makeGeoRef(0, 0);
+}
+
+int jobFieldId(QSqlDatabase &db, int jobId)
+{
+    QSqlQuery q(db);
+    q.prepare(QStringLiteral("SELECT field_id FROM jobs WHERE id=?"));
+    q.addBindValue(jobId);
+    if (q.exec() && q.next()) return q.value(0).toInt();
+    return -1;
 }
 
 QByteArray headingsToJson(const QVector<StorePt> &pts)
@@ -1099,21 +1325,23 @@ QList<FlagRec> FieldStore::loadFlags(int fieldId)
 // ===========================================================================
 // patches / contours (append-only hot paths)
 // ===========================================================================
-bool FieldStore::appendPatches(int fieldId, const QList<PatchRec> &recs)
+bool FieldStore::appendPatches(int jobId, const QList<PatchRec> &recs)
 {
     if (recs.isEmpty()) return true;
     return submitWriteSync([&](QSqlDatabase &db) {
+        int fieldId = jobFieldId(db, jobId);
         gpkg::GeoRef ref = fieldGeoRef(db, fieldId);
         QSqlQuery cnt(db);
-        cnt.prepare(QStringLiteral("SELECT COALESCE(MAX(patch_index),-1) FROM patches WHERE field_id=?"));
-        cnt.addBindValue(fieldId);
+        cnt.prepare(QStringLiteral("SELECT COALESCE(MAX(patch_index),-1) FROM patches WHERE job_id=?"));
+        cnt.addBindValue(jobId);
         int idx = 0;
         if (cnt.exec() && cnt.next()) idx = cnt.value(0).toInt() + 1;
         for (const PatchRec &r : recs) {
             QSqlQuery q(db);
-            q.prepare(QStringLiteral("INSERT INTO patches(field_id,patch_index,color,geom,strip)"
-                                     " VALUES(?,?,?,?,?)"));
+            q.prepare(QStringLiteral("INSERT INTO patches(field_id,job_id,patch_index,color,geom,strip)"
+                                     " VALUES(?,?,?,?,?,?)"));
             q.addBindValue(fieldId);
+            q.addBindValue(jobId);
             q.addBindValue(idx++);
             q.addBindValue((int)r.color);
             q.addBindValue(gpkg::encodePolygon({ localToWgsPts(stripOutline(r.strip), ref) }, 4326));
@@ -1125,13 +1353,13 @@ bool FieldStore::appendPatches(int fieldId, const QList<PatchRec> &recs)
     });
 }
 
-QList<PatchRec> FieldStore::loadPatches(int fieldId)
+QList<PatchRec> FieldStore::loadPatches(int jobId)
 {
     QList<PatchRec> out;
     withReadDb([&](QSqlDatabase &db) {
         QSqlQuery q(db);
-        q.prepare(QStringLiteral("SELECT color,strip FROM patches WHERE field_id=? ORDER BY patch_index"));
-        q.addBindValue(fieldId);
+        q.prepare(QStringLiteral("SELECT color,strip FROM patches WHERE job_id=? ORDER BY patch_index"));
+        q.addBindValue(jobId);
         if (!q.exec()) return false;
         while (q.next()) {
             PatchRec r;
@@ -1146,21 +1374,23 @@ QList<PatchRec> FieldStore::loadPatches(int fieldId)
     return out;
 }
 
-bool FieldStore::appendContours(int fieldId, const QList<ContourRec> &recs)
+bool FieldStore::appendContours(int jobId, const QList<ContourRec> &recs)
 {
     if (recs.isEmpty()) return true;
     return submitWriteSync([&](QSqlDatabase &db) {
+        int fieldId = jobFieldId(db, jobId);
         gpkg::GeoRef ref = fieldGeoRef(db, fieldId);
         QSqlQuery cnt(db);
-        cnt.prepare(QStringLiteral("SELECT COALESCE(MAX(strip_index),-1) FROM contours WHERE field_id=?"));
-        cnt.addBindValue(fieldId);
+        cnt.prepare(QStringLiteral("SELECT COALESCE(MAX(strip_index),-1) FROM contours WHERE job_id=?"));
+        cnt.addBindValue(jobId);
         int idx = 0;
         if (cnt.exec() && cnt.next()) idx = cnt.value(0).toInt() + 1;
         for (const ContourRec &r : recs) {
             QSqlQuery q(db);
-            q.prepare(QStringLiteral("INSERT INTO contours(field_id,strip_index,geom,headings)"
-                                     " VALUES(?,?,?,?)"));
+            q.prepare(QStringLiteral("INSERT INTO contours(field_id,job_id,strip_index,geom,headings)"
+                                     " VALUES(?,?,?,?,?)"));
             q.addBindValue(fieldId);
+            q.addBindValue(jobId);
             q.addBindValue(idx++);
             q.addBindValue(ptsToLineBlob(r.pts, ref));
             q.addBindValue(headingsToJson(r.pts));
@@ -1170,14 +1400,15 @@ bool FieldStore::appendContours(int fieldId, const QList<ContourRec> &recs)
     });
 }
 
-QList<ContourRec> FieldStore::loadContours(int fieldId)
+QList<ContourRec> FieldStore::loadContours(int jobId)
 {
     QList<ContourRec> out;
     withReadDb([&](QSqlDatabase &db) {
+        int fieldId = jobFieldId(db, jobId);
         gpkg::GeoRef ref = fieldGeoRef(db, fieldId);
         QSqlQuery q(db);
-        q.prepare(QStringLiteral("SELECT geom,headings FROM contours WHERE field_id=? ORDER BY strip_index"));
-        q.addBindValue(fieldId);
+        q.prepare(QStringLiteral("SELECT geom,headings FROM contours WHERE job_id=? ORDER BY strip_index"));
+        q.addBindValue(jobId);
         if (!q.exec()) return false;
         while (q.next()) {
             ContourRec r;
@@ -1301,13 +1532,14 @@ TramRec FieldStore::loadTram(int fieldId)
     return out;
 }
 
-bool FieldStore::saveRecPaths(int fieldId, const QList<RecPathRec> &recs)
+bool FieldStore::saveRecPaths(int jobId, const QList<RecPathRec> &recs)
 {
     return submitWriteSync([&](QSqlDatabase &db) {
+        int fieldId = jobFieldId(db, jobId);
         gpkg::GeoRef ref = fieldGeoRef(db, fieldId);
         QSqlQuery del(db);
-        del.prepare(QStringLiteral("DELETE FROM recpaths WHERE field_id=?"));
-        del.addBindValue(fieldId);
+        del.prepare(QStringLiteral("DELETE FROM recpaths WHERE job_id=?"));
+        del.addBindValue(jobId);
         if (!del.exec()) return false;
         for (const RecPathRec &r : recs) {
             QVector<StorePt> pts;
@@ -1320,9 +1552,10 @@ bool FieldStore::saveRecPaths(int fieldId, const QList<RecPathRec> &recs)
                 headings.append(p.heading);
             }
             QSqlQuery q(db);
-            q.prepare(QStringLiteral("INSERT INTO recpaths(field_id,name,geom,speeds,work_flags,headings)"
-                                     " VALUES(?,?,?,?,?,?)"));
+            q.prepare(QStringLiteral("INSERT INTO recpaths(field_id,job_id,name,geom,speeds,work_flags,headings)"
+                                     " VALUES(?,?,?,?,?,?,?)"));
             q.addBindValue(fieldId);
+            q.addBindValue(jobId);
             q.addBindValue(r.name);
             q.addBindValue(ptsToLineBlob(pts, ref));
             q.addBindValue(QJsonDocument(speeds).toJson(QJsonDocument::Compact));
@@ -1334,15 +1567,16 @@ bool FieldStore::saveRecPaths(int fieldId, const QList<RecPathRec> &recs)
     });
 }
 
-QList<RecPathRec> FieldStore::loadRecPaths(int fieldId)
+QList<RecPathRec> FieldStore::loadRecPaths(int jobId)
 {
     QList<RecPathRec> out;
     withReadDb([&](QSqlDatabase &db) {
+        int fieldId = jobFieldId(db, jobId);
         gpkg::GeoRef ref = fieldGeoRef(db, fieldId);
         QSqlQuery q(db);
         q.prepare(QStringLiteral("SELECT name,geom,speeds,work_flags,headings FROM recpaths"
-                                 " WHERE field_id=? ORDER BY id"));
-        q.addBindValue(fieldId);
+                                 " WHERE job_id=? ORDER BY id"));
+        q.addBindValue(jobId);
         if (!q.exec()) return false;
         while (q.next()) {
             RecPathRec r;
@@ -1369,10 +1603,11 @@ QList<RecPathRec> FieldStore::loadRecPaths(int fieldId)
 // ===========================================================================
 // yield / elevation
 // ===========================================================================
-bool FieldStore::appendYieldRecords(int fieldId, const QList<YieldRecordRec> &recs)
+bool FieldStore::appendYieldRecords(int jobId, const QList<YieldRecordRec> &recs)
 {
     if (recs.isEmpty()) return true;
     return submitWriteSync([&](QSqlDatabase &db) {
+        int fieldId = jobFieldId(db, jobId);
         for (const YieldRecordRec &r : recs) {
             QJsonArray cmds;
             for (const YieldCmdRec &c : r.cmds) {
@@ -1382,10 +1617,11 @@ bool FieldStore::appendYieldRecords(int fieldId, const QList<YieldRecordRec> &re
                 cmds.append(a);
             }
             QSqlQuery q(db);
-            q.prepare(QStringLiteral("INSERT INTO yield_records(field_id,pulse_count,period_ms,low_time_ms,"
+            q.prepare(QStringLiteral("INSERT INTO yield_records(field_id,job_id,pulse_count,period_ms,low_time_ms,"
                                      "speed_kph,capture_ms,yield_cen_ha,patch_area_m2,cmds)"
-                                     " VALUES(?,?,?,?,?,?,?,?,?)"));
+                                     " VALUES(?,?,?,?,?,?,?,?,?,?)"));
             q.addBindValue(fieldId);
+            q.addBindValue(jobId);
             q.addBindValue(r.pulseCount);
             q.addBindValue(r.periodMs);
             q.addBindValue(r.lowTimeMs);
@@ -1400,15 +1636,15 @@ bool FieldStore::appendYieldRecords(int fieldId, const QList<YieldRecordRec> &re
     });
 }
 
-QList<YieldRecordRec> FieldStore::loadYieldRecords(int fieldId)
+QList<YieldRecordRec> FieldStore::loadYieldRecords(int jobId)
 {
     QList<YieldRecordRec> out;
     withReadDb([&](QSqlDatabase &db) {
         QSqlQuery q(db);
         q.prepare(QStringLiteral("SELECT pulse_count,period_ms,low_time_ms,speed_kph,capture_ms,"
                                  "yield_cen_ha,patch_area_m2,cmds FROM yield_records"
-                                 " WHERE field_id=? ORDER BY id"));
-        q.addBindValue(fieldId);
+                                 " WHERE job_id=? ORDER BY id"));
+        q.addBindValue(jobId);
         if (!q.exec()) return false;
         while (q.next()) {
             YieldRecordRec r;
@@ -1483,13 +1719,14 @@ QList<ElevationRowRec> FieldStore::loadElevation(int fieldId)
     return out;
 }
 
-bool FieldStore::clearCoverage(int fieldId)
+bool FieldStore::clearCoverage(int jobId)
 {
     return submitWriteSync([&](QSqlDatabase &db) {
-        for (const char *table : { "patches", "contours", "yield_records", "elevation" }) {
+        // per-job session data only; elevation is field-level (shared)
+        for (const char *table : { "patches", "contours", "yield_records", "recpaths" }) {
             QSqlQuery q(db);
-            q.prepare(QStringLiteral("DELETE FROM %1 WHERE field_id=?").arg(QLatin1String(table)));
-            q.addBindValue(fieldId);
+            q.prepare(QStringLiteral("DELETE FROM %1 WHERE job_id=?").arg(QLatin1String(table)));
+            q.addBindValue(jobId);
             if (!q.exec()) { qWarning() << "clearCoverage:" << q.lastError().text(); return false; }
         }
         return true;
