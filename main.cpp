@@ -22,6 +22,10 @@
 #include <QLoggingCategory>
 #include <QIcon>
 #include <QPermissions>
+#include <QtPlugin>
+
+// Phase 2: register the static GeoPackage-backed QtLocation plugin "aog"
+Q_IMPORT_PLUGIN(AogGeoPlugin)
 #include <QTimer>
 #include <QSurfaceFormat>
 #ifdef Q_OS_ANDROID

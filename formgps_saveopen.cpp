@@ -71,14 +71,20 @@ void FormGPS::setupFieldStore()
     });
 
     // Phase 1 (plan 3.5): one-way background import of legacy txt fields.
-    // The txt folders are left untouched; open/save still use them during
-    // the transition. The gpkg is populated and ready for the store switch.
-    QtConcurrent::run([store, fieldsRoot]() {
+    // The txt folders are left untouched as a backup. Phase 2: also import
+    // the legacy flat-file satellite tile cache into the GeoPackage once.
+    const QString cacheRoot = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    QtConcurrent::run([store, fieldsRoot, cacheRoot]() {
         int n = legacyimport::importAll(*store, fieldsRoot,
             [](int done, int total, const QString &name) {
                 qDebug() << "FieldStore migration:" << done << "/" << total << name;
             });
         qDebug() << "FieldStore migration complete, imported" << n << "new fields";
+
+        int tiles = store->importFlatTileCache(cacheRoot);
+        if (tiles > 0)
+            qDebug() << "FieldStore: imported" << tiles << "cached satellite tiles";
+        store->trimTiles(512LL * 1024 * 1024);
     });
 }
 

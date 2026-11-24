@@ -1,0 +1,9 @@
+{
+    "Keys": ["aog"],
+    "Provider": "aog",
+    "Version": 100,
+    "Experimental": false,
+    "Features": [
+        "OnlineMappingFeature"
+    ]
+}

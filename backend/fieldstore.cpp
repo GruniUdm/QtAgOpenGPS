@@ -7,6 +7,7 @@
 #include <QSqlRecord>
 #include <QDataStream>
 #include <QDir>
+#include <QDirIterator>
 #include <QFileInfo>
 #include <QSemaphore>
 #include <QDateTime>
@@ -1493,4 +1494,105 @@ bool FieldStore::clearCoverage(int fieldId)
         }
         return true;
     });
+}
+
+// ===========================================================================
+// Phase 2: satellite tiles. XYZ (Google) y is flipped to TMS tile_row.
+// ===========================================================================
+static inline int tmsRow(int z, int y) { return (1 << z) - 1 - y; }
+
+QByteArray FieldStore::tileData(int z, int x, int y)
+{
+    QByteArray data;
+    withReadDb([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("SELECT tile_data FROM tiles WHERE zoom_level=? AND tile_column=? AND tile_row=?"));
+        q.addBindValue(z);
+        q.addBindValue(x);
+        q.addBindValue(tmsRow(z, y));
+        if (q.exec() && q.next()) data = q.value(0).toByteArray();
+        return true;
+    });
+    return data;
+}
+
+void FieldStore::insertTile(int z, int x, int y, const QByteArray &data)
+{
+    if (data.isEmpty()) return;
+    submitWrite([=](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("INSERT INTO tiles(zoom_level,tile_column,tile_row,tile_data) VALUES(?,?,?,?)"
+                                 " ON CONFLICT(zoom_level,tile_column,tile_row) DO UPDATE SET tile_data=excluded.tile_data"));
+        q.addBindValue(z);
+        q.addBindValue(x);
+        q.addBindValue(tmsRow(z, y));
+        q.addBindValue(data);
+        if (!q.exec()) { qWarning() << "insertTile:" << q.lastError().text(); return false; }
+        return true;
+    });
+}
+
+qint64 FieldStore::tilesSize()
+{
+    qint64 size = 0;
+    withReadDb([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        if (q.exec(QStringLiteral("SELECT COALESCE(SUM(LENGTH(tile_data)),0) FROM tiles")) && q.next())
+            size = q.value(0).toLongLong();
+        return true;
+    });
+    return size;
+}
+
+void FieldStore::trimTiles(qint64 maxBytes)
+{
+    submitWrite([=](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        if (!q.exec(QStringLiteral("SELECT COALESCE(SUM(LENGTH(tile_data)),0) FROM tiles")) || !q.next())
+            return false;
+        qint64 size = q.value(0).toLongLong();
+        if (size <= maxBytes) return true;
+        // FIFO eviction: delete oldest rows (lowest id) until under budget
+        QSqlQuery del(db);
+        del.prepare(QStringLiteral("DELETE FROM tiles WHERE id IN (SELECT id FROM tiles ORDER BY id LIMIT ?)"));
+        while (size > maxBytes) {
+            QSqlQuery cnt(db);
+            cnt.exec(QStringLiteral("SELECT COUNT(*) FROM tiles"));
+            if (!cnt.next() || cnt.value(0).toInt() == 0) break;
+            del.addBindValue(64);
+            if (!del.exec()) break;
+            QSqlQuery sz(db);
+            sz.exec(QStringLiteral("SELECT COALESCE(SUM(LENGTH(tile_data)),0) FROM tiles"));
+            if (sz.next()) size = sz.value(0).toLongLong();
+        }
+        return true;
+    });
+}
+
+int FieldStore::importFlatTileCache(const QString &cacheRoot)
+{
+    if (meta(QStringLiteral("tiles_imported")) == QLatin1String("1"))
+        return 0;
+    int imported = 0;
+    QDirIterator it(cacheRoot, QStringList() << QStringLiteral("osm_*.png") << QStringLiteral("osm-*.png"),
+                    QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString path = it.next();
+        const QString base = QFileInfo(path).completeBaseName(); // osm_100-l-8-z-x-y
+        const QStringList parts = base.split(QLatin1Char('-'));
+        if (parts.size() < 6) continue;
+        bool okZ = false, okX = false, okY = false;
+        int z = parts[parts.size() - 3].toInt(&okZ);
+        int x = parts[parts.size() - 2].toInt(&okX);
+        int y = parts[parts.size() - 1].toInt(&okY);
+        if (!okZ || !okX || !okY || z < 0 || z > 22) continue;
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly)) continue;
+        const QByteArray bytes = f.readAll();
+        if (bytes.isEmpty()) continue;
+        insertTile(z, x, y, bytes);
+        imported++;
+    }
+    setMeta(QStringLiteral("tiles_imported"), QStringLiteral("1"));
+    return imported;
 }

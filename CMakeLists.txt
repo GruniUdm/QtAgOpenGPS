@@ -109,6 +109,7 @@ find_package(Qt6 REQUIRED COMPONENTS Core)
 find_package(Qt6 REQUIRED COMPONENTS Positioning)
 find_package(Qt6 REQUIRED COMPONENTS PositioningQuick)
 find_package(Qt6 REQUIRED COMPONENTS Location)
+find_package(Qt6 REQUIRED COMPONENTS LocationPrivate)
 find_package(Qt6 REQUIRED COMPONENTS Sql)
 
 
@@ -584,6 +585,20 @@ add_library(clipper2 STATIC
 target_include_directories(clipper2 PUBLIC thirdparty/clipper2/include)
 set_target_properties(clipper2 PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+# Phase 2: GeoPackage-backed QtLocation plugin "aog", built as a static plugin.
+# QT_STATICPLUGIN is scoped to this target only so the rest of the app still
+# loads shared Qt plugins (e.g. the QSQLITE driver) normally.
+add_library(aoggeoplugin STATIC
+    backend/aogtiles/aogtilecache.cpp
+    backend/aogtiles/aogtilefetcher.cpp
+    backend/aogtiles/aogtileengine.cpp
+    backend/aogtiles/aoggeoplugin.cpp
+)
+set_target_properties(aoggeoplugin PROPERTIES AUTOMOC ON POSITION_INDEPENDENT_CODE ON)
+target_compile_definitions(aoggeoplugin PRIVATE QT_STATICPLUGIN)
+target_include_directories(aoggeoplugin PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/backend)
+target_link_libraries(aoggeoplugin PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::LocationPrivate Qt6::Sql)
+
 # Regression test for the coverage path planner (desktop only)
 option(AOG_BUILD_TESTS "Build the coverage planner regression test" OFF)
 if(AOG_BUILD_TESTS AND NOT ANDROID)
@@ -663,6 +678,7 @@ target_include_directories(QtAgOpenGPS PRIVATE "${AOG_FFMPEG_INCLUDE_DIR}")
 # Libraries to link
 target_link_libraries(QtAgOpenGPS PRIVATE
     clipper2
+    aoggeoplugin
     ${AOG_AVFORMAT_LIBRARY}
     ${AOG_AVCODEC_LIBRARY}
     ${AOG_AVUTIL_LIBRARY}
@@ -682,6 +698,7 @@ target_link_libraries(QtAgOpenGPS PRIVATE
     Qt6::Positioning
     Qt6::PositioningQuick
     Qt6::Location
+    Qt6::LocationPrivate
     Qt6::Sql
 )
 

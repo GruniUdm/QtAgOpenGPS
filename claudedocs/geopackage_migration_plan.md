@@ -22,7 +22,7 @@
 |---|---|---|
 | 0. Быстрые победы (0.1-0.7) | ✅ **Выполнено** (2026-11-21) | `96aa2f42` |
 | 1. Хранилище GeoPackage (поля) | 🟩 **Готово** (слой данных, миграция, проводка, AgShare, бэкапы); остался ручной прогон с симулятором | — |
-| 2. Тайлы в GeoPackage | ⬜ Не начато | — |
+| 2. Тайлы в GeoPackage | 🟩 **Готово** — плагин `aog`, кэш в gpkg, импорт старого кэша | — |
 
 Проверка этапа 0: сборка Qt 6.9.3 Debug — успешно (576/576 целей);
 тест `coverageplanner` — Passed; smoke-запуск (offscreen) — QML грузится
@@ -586,7 +586,30 @@ LayerService: SELECT полигонов → сразу в слой. Это гл�
 
 ---
 
-## 4. Этап 2 — тайлы в том же GeoPackage
+## 4. Этап 2 — тайлы в том же GeoPackage — ✅ ВЫПОЛНЕНО (2026-11-24)
+
+Реализация: `backend/aogtiles/` (статический плагин QtLocation `aog`,
+отдельная static-библиотека с `QT_STATICPLUGIN`, чтобы не сломать загрузку
+shared-плагина QSQLITE), `Q_IMPORT_PLUGIN(AogGeoPlugin)` в `main.cpp`.
+- **4.1 Таблицы** ✅ — созданы ещё на этапе 1 (`tiles`, `gpkg_tile_matrix_set`,
+  `gpkg_tile_matrix` z0..22, srs 3857). TMS-переворот `tile_row = 2^z−1−y`
+  в `FieldStore::tileData/insertTile`.
+- **4.2 Плагин** ✅ — `AogTileEngine` (один satellite mapType, tileSize 256,
+  zoom 0..22), `AogTileFetcher` (сеть при промахе, Google URL), `AogTileCache`
+  (наследник `QGeoFileTileCache`: memory/texture-кэш reuse, диск → gpkg).
+  `FieldStore::tileData/insertTile/tilesSize/trimTiles` (FIFO-очистка).
+- **4.3 Интеграция** ✅ — `SatelliteMapPlugin.qml` переключён на `name:"aog"`
+  (все 3 карты: BoundaryOSM, SatelliteUnderlay дизайнеров, YieldDock).
+  Импорт старого плоского кэша `FieldStore::importFlatTileCache` (разово,
+  флаг `tiles_imported`): **278 тайлов (3.9 МБ, zoom 11-19) перенесены**.
+  Очистка `trimTiles(512 MiB)` при старте.
+
+Проверено end-to-end:
+- плагин регистрируется (`QGeoServiceProvider("aog")` error=0);
+- round-trip тайла insert→read, TMS корректен;
+- offline-чтение `AogTileCache::get` → валидная текстура 256×256 из gpkg;
+- **QML `Map` с плагином `aog` рендерится, скачивает тайлы из сети и пишет
+  их в gpkg** (tilesSize вырос на ~113 КБ за 6 с).
 
 ### 4.1. Таблицы спеки
 - `gpkg_tile_matrix_set`: table_name='tiles', srs_id=3857, границы

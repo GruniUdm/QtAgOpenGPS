@@ -186,6 +186,14 @@ public:
     // delete coverage/contour/yield/elevation rows (deleteAppliedArea)
     bool clearCoverage(int fieldId);
 
+    // ---- Phase 2: satellite tiles (XYZ in, TMS row stored) ----
+    QByteArray tileData(int z, int x, int y);
+    void insertTile(int z, int x, int y, const QByteArray &data);
+    qint64 tilesSize();
+    void trimTiles(qint64 maxBytes);   // FIFO eviction by insertion order
+    // one-time import of the legacy QtLocation flat-file tile cache
+    int importFlatTileCache(const QString &cacheRoot);
+
 private:
     bool ensureSchema(QSqlDatabase &db);
     static bool execSql(QSqlDatabase &db, const QString &sql);
