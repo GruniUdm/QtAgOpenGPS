@@ -77,13 +77,29 @@ Dialog {
                 }
             }
 
-            IconButtonTransparent {
-                id: newFieldBtn
-                icon.source: prefix + "/images/FileNew.png"
-                text: qsTr("New Field")
-                onClicked: {
-                    startWorkSession.visible = false
-                    fieldNew.visible = true
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 4
+                IconButtonTransparent {
+                    id: newFieldBtn
+                    icon.source: prefix + "/images/FileNew.png"
+                    text: qsTr("New Field")
+                    onClicked: {
+                        startWorkSession.visible = false
+                        fieldNew.visible = true
+                    }
+                }
+                IconButtonTransparent {
+                    id: deleteFieldBtn
+                    icon.source: prefix + "/images/skull.png"
+                    text: qsTr("Delete Field")
+                    enabled: startWorkSession.selectedField !== ""
+                    onClicked: {
+                        FieldInterface.deleteField(startWorkSession.selectedField)
+                        fieldTable.clear_selection()
+                        startWorkSession.selectedField = ""
+                        startWorkSession.selectedJobId = -1
+                    }
                 }
             }
         }
