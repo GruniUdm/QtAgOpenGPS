@@ -620,7 +620,8 @@ if(AOG_BUILD_TESTS AND NOT ANDROID)
         backend/legacyfieldimport.cpp
     )
     target_include_directories(fieldstore_test PRIVATE backend)
-    target_link_libraries(fieldstore_test PRIVATE Qt6::Core Qt6::Sql)
+    # fieldstore.cpp dissolves coverage with Clipper2
+    target_link_libraries(fieldstore_test PRIVATE clipper2 Qt6::Core Qt6::Sql)
     add_test(NAME fieldstore COMMAND fieldstore_test)
 endif()
 

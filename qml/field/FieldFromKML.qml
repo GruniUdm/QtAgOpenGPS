@@ -11,7 +11,7 @@ import "../components"
 
 Dialog{
     id: fieldFromKML
-    height: 400  * theme.scaleHeight
+    height: 560  * theme.scaleHeight
     width:700  * theme.scaleWidth
     anchors.centerIn: parent
     visible: false
@@ -20,6 +20,10 @@ Dialog{
     }
     function show(){
         parent.visible = true
+    }
+    onVisibleChanged: {
+        if (visible)
+            jobFields.reset()
     }
     TopLine{
         id: topLine
@@ -113,6 +117,24 @@ Dialog{
             }
         }
     }
+    // first job (work session) of the new field
+    Text {
+        id: jobLabel
+        anchors.left: jobFields.left
+        anchors.top: additives.bottom
+        anchors.topMargin: 10
+        font.bold: true
+        font.pixelSize: 15
+        color: aogInterface.textColor
+        text: qsTr("First Job")
+    }
+    JobFields {
+        id: jobFields
+        anchors.top: jobLabel.bottom
+        anchors.topMargin: 4
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: parent.width * 0.75
+    }
     IconButtonTransparent{
         objectName: "btnGetKML"
         icon.source: prefix + "/images/BoundaryLoadFromGE.png"
@@ -127,7 +149,8 @@ Dialog{
         id: fileDialog
         onAccepted: {
             console.log("Selected file:", fileDialog.selectedFile);
-            aog.fieldNewFromKML(newField.text.trim(), fileDialog.selectedFile); // Qt 6.8 MODERN: Direct Q_INVOKABLE call
+            aog.fieldNewFromKML(newField.text.trim(), fileDialog.selectedFile,
+                               jobFields.workType, jobFields.taskName, jobFields.notes)
         }
     }
 

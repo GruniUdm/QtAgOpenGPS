@@ -13,7 +13,7 @@ import "../components"
 
 Dialog {
     id: fieldFromExisting
-    height: 700  * theme.scaleHeight
+    height: 820  * theme.scaleHeight
     width:1000  * theme.scaleWidth
     anchors.centerIn: parent
     visible: false
@@ -25,6 +25,7 @@ Dialog {
         fieldFromExisting.visible = true
         btnKeepHeadland.isChecked = true
         btnKeepLines.isChecked = true
+        jobFields.reset()
     }
     TopLine{
         id: topLine
@@ -58,11 +59,31 @@ Dialog {
 
     Rectangle{
         id: bottomRect
-        height: parent.height*0.4
+        height: parent.height*0.5
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.right: parent.right
         color: aogInterface.backgroundColor
+
+        // first job (work session) of the new field
+        Text {
+            id: jobLabel
+            anchors.left: jobFields.left
+            anchors.top: parent.top
+            anchors.topMargin: 8
+            font.bold: true
+            font.pixelSize: 15
+            color: aogInterface.textColor
+            text: qsTr("First Job")
+        }
+        JobFields {
+            id: jobFields
+            anchors.top: jobLabel.bottom
+            anchors.topMargin: 4
+            anchors.left: parent.left
+            anchors.leftMargin: 10
+            width: parent.width * 0.6
+        }
         Rectangle{
             id: editFieldName
             height: 50  * theme.scaleHeight
@@ -261,7 +282,8 @@ Dialog {
                             flag |= FieldInterface.Flags.Mapping
 
                         fieldFromExisting.visible = false
-                        aog.fieldNewFrom(fieldView.currentFieldName, newField.text.trim(), flag) // Qt 6.8 MODERN: Direct Q_INVOKABLE call
+                        aog.fieldNewFrom(fieldView.currentFieldName, newField.text.trim(), flag,
+                                        jobFields.workType, jobFields.taskName, jobFields.notes)
                         newField.text = ""
                         existingField.text = ""
                         fieldView.clear_selection()

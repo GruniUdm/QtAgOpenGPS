@@ -31,14 +31,17 @@
 // and parameterised by the field origin so any field can be converted).
 namespace gpkg {
 
-enum GeomType { Point = 1, LineString = 2, Polygon = 3 };
+enum GeomType { Point = 1, LineString = 2, Polygon = 3, MultiPolygon = 6 };
 
 QByteArray encodePoint(double x, double y, int srsId = 4326);
 QByteArray encodeLineString(const QVector<QPointF> &pts, int srsId = 4326);
 // rings[0] = exterior, further rings = holes; rings are auto-closed
 QByteArray encodePolygon(const QVector<QVector<QPointF>> &rings, int srsId = 4326);
+// polygons[i] follows the same ring convention as encodePolygon
+QByteArray encodeMultiPolygon(const QVector<QVector<QVector<QPointF>>> &polygons, int srsId = 4326);
 // decoded geometry: points -> rings[0] has 1 point, lines -> 1 ring,
-// polygons -> one ring per ring
+// polygons -> one ring per ring; MultiPolygon -> every ring of every polygon,
+// in order (ring groups are delimited by the polygon part)
 bool decode(const QByteArray &blob, GeomType &type, QVector<QVector<QPointF>> &rings, int &srsId);
 
 struct GeoRef {
@@ -181,9 +184,20 @@ public:
     bool deleteJob(int id);
     int lastJob(int fieldId);                      // -1 if none
     int ensureDefaultJob(int fieldId);             // migration: imported job
+    // base, or base_2, base_3... if the field already has a job named base
+    QString uniqueTaskName(int fieldId, const QString &base);
+    // distinct non-empty work types used by any job (for suggestions)
+    QStringList distinctWorkTypes();
+
+    // Phase 3: friendly layer names for QGIS - one VIEW per field layer and
+    // per job coverage, registered in gpkg_contents. fieldId 0 = all fields.
+    bool rebuildGisViews(int fieldId = 0);
 
     // Phase 1 (3.7): consistent backup copy (VACUUM INTO) + integrity check
     bool backupTo(const QString &destPath);
+    // Recompute real WGS84 extents/last_change of gpkg_contents (full scan;
+    // called at clean shutdown so the file opens cleanly in QGIS)
+    bool refreshGpkgContents();
     bool integrityOk();
 
     // ---- entities: save* replaces all rows in one transaction, append* adds
@@ -214,6 +228,13 @@ public:
 
     // delete a job's coverage/contour/yield/recpath rows (deleteAppliedArea)
     bool clearCoverage(int jobId);
+    // Phase 3: dissolve the job's coverage patches into one MULTIPOLYGON for
+    // GIS (one row per job, rebuilt when the job closes)
+    bool rebuildCoverage(int jobId);
+    struct CoverageInfo { bool present = false; int patchCount = 0; double areaM2 = 0; };
+    CoverageInfo coverageInfo(int jobId);
+    // one-time backfill: build coverage for finished jobs that predate it
+    int rebuildMissingCoverage();
 
     // ---- Phase 2: satellite tiles (XYZ in, TMS row stored) ----
     QByteArray tileData(int z, int x, int y);
@@ -225,6 +246,13 @@ public:
 
 private:
     bool ensureSchema(QSqlDatabase &db);
+    // aog_meta.schema_version driven, sequential; also refreshes extents
+    bool applyMigrations(QSqlDatabase &db);
+    // real WGS84 extents + last_change for gpkg_contents (full scan; only
+    // after a migration and at clean shutdown)
+    bool refreshContents(QSqlDatabase &db);
+    // cheap: mark a table as changed without rescanning its geometries
+    static void touchContents(QSqlDatabase &db, const char *table);
     static bool execSql(QSqlDatabase &db, const QString &sql);
 
     static FieldStore *s_instance;

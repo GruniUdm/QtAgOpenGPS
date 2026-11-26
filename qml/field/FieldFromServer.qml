@@ -12,7 +12,7 @@ import "../components"
 
 Dialog{
     id: fieldFromServer
-    height: 500  * theme.scaleHeight
+    height: 600  * theme.scaleHeight
     width: 750  * theme.scaleWidth
     anchors.centerIn: parent
     visible: false
@@ -462,7 +462,8 @@ Dialog{
                                                    id: selectedZoneId,
                                                    name: selectedZoneName,
                                                    points: selectedZonePoints
-                                               }))
+                                               }),
+                                               jobFields.workType, jobFields.taskName, jobFields.notes)
                     } else if (sourceType === "geozone") {
                         // Geozone: переходим на страницу ввода имени
                         currentPage = "import"
@@ -483,6 +484,7 @@ Dialog{
     Rectangle{
         id: importPage
         visible: currentPage === "import"
+        onVisibleChanged: if (visible) jobFields.reset()
         anchors.top: topLine.bottom
         anchors.bottom: grid3.top
         anchors.left: parent.left
@@ -532,6 +534,16 @@ Dialog{
             Text{
                 text: qsTr("Field: %1 | Points: %2").arg(selectedZoneName).arg(selectedZonePoints.length)
                 font.pixelSize: 14
+            }
+
+            Text{
+                text: qsTr("First Job")
+                font.bold: true
+                font.pixelSize: 15
+            }
+            JobFields {
+                id: jobFields
+                Layout.fillWidth: true
             }
 
             Item{

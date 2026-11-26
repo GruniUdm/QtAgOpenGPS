@@ -436,10 +436,65 @@ void testJobs(FieldStore &fs)
           && got.workType == "spraying" && got.notes == "first pass"
           && got.status == "in_progress", "jobs", "jobById round-trip");
 
-    // unique task name per field
+    // dissolved coverage MULTIPOLYGON: two overlapping strips -> union of 300 m2
+    {
+        PatchRec s1; s1.strip = { {0,0},{0,10},{20,0},{20,10} };     // 200 m2
+        PatchRec s2; s2.strip = { {10,0},{10,10},{30,0},{30,10} };   // 200 m2, overlaps 100
+        fs.appendPatches(id2, { s1, s2 });
+        check(fs.rebuildCoverage(id2), "coverage", "rebuildCoverage");
+        FieldStore::CoverageInfo ci = fs.coverageInfo(id2);
+        check(ci.present && ci.patchCount == 2 && near(ci.areaM2, 300.0, 1.0),
+              "coverage", "overlapping strips dissolve (300 m2, not 400)");
+        bool oneMulti = false;
+        fs.withReadDb([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            q.prepare("SELECT geom FROM coverage WHERE job_id=?");
+            q.addBindValue(id2);
+            if (!q.exec() || !q.next()) return false;
+            gpkg::GeomType t; QVector<QVector<QPointF>> rings; int srs = 0;
+            oneMulti = gpkg::decode(q.value(0).toByteArray(), t, rings, srs) && t == gpkg::MultiPolygon;
+            return true;
+        });
+        check(oneMulti, "coverage", "coverage is a MULTIPOLYGON in WGS84");
+
+        // a job with no (or empty) strips gets no coverage row
+        FieldRecord er; er.name = "CoverageField";
+        er.originLat = 53.5; er.originLon = -111.0;
+        int efid = fs.createField(er);
+        JobRec ej; ej.fieldId = efid; ej.taskName = "empty";
+        int ejid = fs.createJob(efid, ej);
+        PatchRec empty; empty.strip.clear();
+        fs.appendPatches(ejid, { empty });
+        fs.rebuildCoverage(ejid);
+        check(!fs.coverageInfo(ejid).present, "coverage", "job without strips has no coverage row");
+
+        // clearCoverage drops the dissolved multipolygon
+        fs.rebuildCoverage(ejid);
+        fs.appendPatches(ejid, { s1 });
+        fs.rebuildCoverage(ejid);
+        check(fs.coverageInfo(ejid).present, "coverage", "rebuild creates the row");
+        fs.clearCoverage(ejid);
+        check(!fs.coverageInfo(ejid).present, "coverage", "clearCoverage drops the multipolygon");
+        fs.deleteField(efid);
+        fs.clearCoverage(id2);
+    }
+
     JobRec dup;
     dup.fieldId = fid; dup.taskName = "2026-01-01_spraying";
     check(fs.createJob(fid, dup) <= 0, "jobs", "duplicate task name rejected");
+
+    check(fs.uniqueTaskName(fid, "2026-03-01_tillage") == "2026-03-01_tillage",
+          "jobs", "uniqueTaskName: free name kept");
+    check(fs.uniqueTaskName(fid, "2026-01-01_spraying") == "2026-01-01_spraying_2",
+          "jobs", "uniqueTaskName: taken -> _2");
+    dup.taskName = "2026-01-01_spraying_2";
+    int idDup = fs.createJob(fid, dup);
+    check(fs.uniqueTaskName(fid, "2026-01-01_spraying") == "2026-01-01_spraying_3",
+          "jobs", "uniqueTaskName: _2 taken -> _3");
+    fs.deleteJob(idDup);
+    const QStringList wts = fs.distinctWorkTypes();
+    check(wts.contains("spraying") && wts.contains("seeding") && !wts.contains(""),
+          "jobs", "distinctWorkTypes");
 
     // isolation: two jobs do not share coverage
     PatchRec pa; pa.color = 0xFFFF0000u; pa.strip = { {0,0},{0,5},{10,0},{10,5} };
@@ -542,6 +597,53 @@ int main(int argc, char **argv)
     const QString backupPath = dir.path() + "/fields.backup.gpkg";
     check(fs4.backupTo(backupPath), "backup", "backupTo succeeds");
     check(fs4.backupTo(backupPath), "backup", "backupTo overwrites existing");
+
+    // Schema v1: EPSG:4326 definition must be valid WKT, schema_version set
+    auto readDb = [&](const QString &sql) -> QString {
+        QString out;
+        fs4.withReadDb([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            if (q.exec(sql) && q.next()) out = q.value(0).toString();
+            return true;
+        });
+        return out;
+    };
+    const QString wkt = readDb("SELECT definition FROM gpkg_spatial_ref_sys WHERE srs_id=4326");
+    check(wkt.contains("AUTHORITY[\"EPSG\",\"4326\"]") && wkt.count('[') == wkt.count(']'),
+          "schema", "EPSG:4326 WKT is balanced and authoritative");
+    check(readDb("SELECT value FROM aog_meta WHERE key='schema_version'") == "1",
+          "schema", "schema_version recorded");
+    // extents: a field with a boundary gets a real envelope (the entity
+    // tests delete their field, so build a fresh one here)
+    FieldRecord xr;
+    xr.name = "ExtentField"; xr.originLat = 53.5; xr.originLon = -111.0;
+    const int xid = fs4.createField(xr);
+    BoundaryRec xb;
+    xb.pts = { {0, 0, 0}, {100, 0, 0}, {100, 80, 0}, {0, 80, 0}, {0, 0, 0} };
+    fs4.saveBoundaries(xid, { xb });
+    check(fs4.refreshGpkgContents(), "schema", "refreshGpkgContents");
+    const QString minx = readDb("SELECT min_x FROM gpkg_contents WHERE table_name='boundaries'");
+    check(minx != "" && minx != "NULL", "schema", "boundaries extent filled");
+    check(readDb("SELECT last_change FROM gpkg_contents WHERE table_name='boundaries'").size() > 10,
+          "schema", "last_change updated");
+    // QGIS layers: one view per non-empty field layer, one per job coverage
+    check(fs4.rebuildGisViews(), "gis", "rebuildGisViews");
+    auto layerCount = [&](const QString &like) {
+        return readDb(QStringLiteral("SELECT count(*) FROM gpkg_contents WHERE table_name LIKE '%1%'")
+                          .arg(like)).toInt();
+    };
+    check(layerCount("ExtentField · ") >= 1, "gis", "field layers named '<Field> · <n> <thing>'");
+    check(readDb("SELECT count(*) FROM aog_gis_views") == QString::number(layerCount("ExtentField · ")),
+          "gis", "every view is registered");
+    check(layerCount("ExtentField · 1 Boundary") == 1, "gis", "boundary layer exists");
+    check(layerCount("ExtentField · 9 Flags") == 0, "gis", "empty layers are skipped");
+    // jobs with dissolved coverage show up as one layer each
+    const int gisJob = fs4.createJob(xid, [] { JobRec r; r.taskName = "gisjob"; r.workType = "spraying"; return r; }());
+    fs4.appendPatches(gisJob, { PatchRec{ 0, { {0,0},{0,5},{10,0},{10,5} } } });
+    fs4.rebuildCoverage(gisJob);
+    check(fs4.rebuildGisViews(), "gis", "rebuildGisViews after coverage");
+    check(layerCount("ExtentField · 8 Job gisjob") == 1, "gis", "job coverage layer exists");
+
     fs4.close();
     FieldStore fs5;
     check(fs5.open(backupPath), "backup", "backup opens as gpkg");

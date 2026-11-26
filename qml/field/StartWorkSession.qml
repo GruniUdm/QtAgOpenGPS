@@ -28,20 +28,13 @@ Dialog {
 
     function open() {
         FieldInterface.updateList()
+        jobFields.reset()
         visible = true
     }
 
     function refreshJobs() {
         if (selectedField !== "")
             aog.fieldRequestJobList(selectedField)
-    }
-
-    function defaultTaskName() {
-        var d = new Date()
-        var iso = d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0")
-                  + "-" + String(d.getDate()).padStart(2,"0")
-        var wt = workTypeBox.editText.trim()
-        return iso + "_" + (wt !== "" ? wt : "job")
     }
 
     TopLine {
@@ -210,36 +203,10 @@ Dialog {
                 visible: startWorkSession.selectedField !== ""
             }
 
-            GridLayout {
-                columns: 2
+            JobFields {
+                id: jobFields
                 Layout.fillWidth: true
                 visible: startWorkSession.selectedField !== ""
-                columnSpacing: 8
-                rowSpacing: 4
-
-                Text { text: qsTr("Work type"); color: aogInterface.textColor }
-                ComboBox {
-                    id: workTypeBox
-                    Layout.fillWidth: true
-                    editable: true
-                    model: ["fertilizing", "spraying", "seeding", "cultivating", "tillage", "harvesting"]
-                    onEditTextChanged: taskNameField.text = startWorkSession.defaultTaskName()
-                }
-
-                Text { text: qsTr("Task name"); color: aogInterface.textColor }
-                TextField {
-                    id: taskNameField
-                    Layout.fillWidth: true
-                    text: startWorkSession.defaultTaskName()
-                }
-
-                Text { text: qsTr("Notes"); color: aogInterface.textColor; Layout.alignment: Qt.AlignTop }
-                TextArea {
-                    id: notesField
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 60 * theme.scaleHeight
-                    wrapMode: TextEdit.Wrap
-                }
             }
 
             RowLayout {
@@ -258,9 +225,9 @@ Dialog {
                     text: qsTr("Start New Job")
                     onClicked: {
                         aog.fieldOpenNewJob(startWorkSession.selectedField,
-                                            workTypeBox.editText.trim(),
-                                            notesField.text,
-                                            taskNameField.text.trim())
+                                            jobFields.workType,
+                                            jobFields.notes,
+                                            jobFields.taskName)
                         startWorkSession.visible = false
                     }
                 }

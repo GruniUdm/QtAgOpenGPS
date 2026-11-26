@@ -692,8 +692,10 @@ void FormGPS::field_delete(QString field_name) {
 
     // Phase 1: remove from the GeoPackage (and the legacy folder if present)
     int sid = FieldStore::instance()->fieldIdByName(field_name);
-    if (sid > 0)
+    if (sid > 0) {
+        FieldStore::instance()->rebuildGisViews(sid);   // drops the field's views
         FieldStore::instance()->deleteField(sid);
+    }
 
     if (hadTxt) {
         if(!QFile::moveToTrash(directoryName)){

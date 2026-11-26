@@ -357,9 +357,14 @@ int FormGPS::storeCreateField()
     m_storeFieldId = id;
     m_storeJobId = -1;
     // A brand-new field starts its first work session so mapping works
-    // immediately (the StartWorkSession UI can also create further jobs).
-    if (id > 0)
-        storeStartNewJob(QString(), QString(), QString());
+    // immediately, using the job details entered in the create dialog
+    // (the StartWorkSession UI can also create further jobs).
+    const NewJobInfo job = m_newFieldJob;
+    m_newFieldJob = {};
+    if (id > 0) {
+        storeStartNewJob(job.workType, job.notes, job.taskName);
+        FieldStore::instance()->rebuildGisViews(id);
+    }
     return id;
 }
 
@@ -371,10 +376,10 @@ int FormGPS::storeStartNewJob(const QString &workType, const QString &notes, con
     if (m_storeFieldId <= 0) return -1;
     JobRec rec;
     rec.fieldId = m_storeFieldId;
-    rec.taskName = taskName.isEmpty()
+    rec.taskName = FieldStore::instance()->uniqueTaskName(m_storeFieldId, taskName.isEmpty()
         ? QStringLiteral("%1_%2").arg(QDate::currentDate().toString(Qt::ISODate),
                                       workType.isEmpty() ? QStringLiteral("job") : workType)
-        : taskName;
+        : taskName);
     rec.workType = workType;
     rec.notes = notes;
     rec.status = QStringLiteral("in_progress");
@@ -416,6 +421,9 @@ void FormGPS::storeCloseJob()
         rec.status = QStringLiteral("done");
         rec.endedAt = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
         FieldStore::instance()->updateJob(rec);
+        // one dissolved MULTIPOLYGON per finished job, for GIS/QGIS
+        FieldStore::instance()->rebuildCoverage(m_storeJobId);
+        FieldStore::instance()->rebuildGisViews(m_storeFieldId);
     }
     m_storeJobId = -1;
 }

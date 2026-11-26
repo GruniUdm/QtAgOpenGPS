@@ -19,6 +19,8 @@
 #include <QJsonObject>
 #include <cmath>
 
+#include <clipper2/clipper.h>
+
 // ===========================================================================
 // gpkg codec
 // ===========================================================================
@@ -77,6 +79,31 @@ QByteArray encodePolygon(const QVector<QVector<QPointF>> &rings, int srsId)
     return ba;
 }
 
+QByteArray encodeMultiPolygon(const QVector<QVector<QVector<QPointF>>> &polygons, int srsId)
+{
+    QByteArray ba;
+    QDataStream ds(&ba, QIODevice::WriteOnly);
+    ds.setByteOrder(QDataStream::LittleEndian);
+    ds << kMagic0 << kMagic1 << kVersion << kFlags;
+    ds << (qint32)srsId;
+    ds << (quint8)1;              // WKB byte order of the MultiPolygon
+    ds << (quint32)MultiPolygon;
+    ds << (quint32)polygons.size();
+    for (const QVector<QVector<QPointF>> &rings : polygons) {
+        ds << (quint8)1;          // every part repeats the byte order
+        ds << (quint32)Polygon;
+        ds << (quint32)rings.size();
+        for (const QVector<QPointF> &ring : rings) {
+            QVector<QPointF> closed = ring;
+            if (!closed.isEmpty() && closed.first() != closed.last())
+                closed.append(closed.first());
+            ds << (quint32)closed.size();
+            for (const QPointF &p : closed) ds << p.x() << p.y();
+        }
+    }
+    return ba;
+}
+
 bool decode(const QByteArray &blob, GeomType &type, QVector<QVector<QPointF>> &rings, int &srsId)
 {
     rings.clear();
@@ -118,6 +145,18 @@ bool decode(const QByteArray &blob, GeomType &type, QVector<QVector<QPointF>> &r
         type = Polygon;
         quint32 nr; ds >> nr;
         for (quint32 r = 0; r < nr; r++) { quint32 n; ds >> n; rings.append(readPts(n)); }
+    } else if (wkbType == MultiPolygon) {
+        type = MultiPolygon;
+        quint32 np; ds >> np;
+        for (quint32 p = 0; p < np; p++) {
+            quint8 partOrder; ds >> partOrder;
+            ds.setByteOrder(partOrder == 1 ? QDataStream::LittleEndian : QDataStream::BigEndian);
+            quint32 partType; ds >> partType;
+            if (partType != Polygon) return false;
+            quint32 nr; ds >> nr;
+            for (quint32 r = 0; r < nr; r++) { quint32 n; ds >> n; rings.append(readPts(n)); }
+            ds.setByteOrder(wkbOrder == 1 ? QDataStream::LittleEndian : QDataStream::BigEndian);
+        }
     } else {
         return false;
     }
@@ -314,6 +353,25 @@ bool FieldStore::withReadDb(const std::function<bool(QSqlDatabase &)> &fn)
 // ---------------------------------------------------------------------------
 // Schema
 // ---------------------------------------------------------------------------
+struct Srs { int id; const char *name; const char *org; int orgId; const char *def; };
+static const Srs kSrsTable[] = {
+        { -1, "Undefined cartesian SRS", "NONE", -1, "undefined" },
+        { 0, "Undefined geographic SRS", "NONE", 0, "undefined" },
+        { 4326, "WGS 84 geodetic", "EPSG", 4326,
+          "GEOGCS[\"WGS 84\",DATUM[\"WGS_1984\",SPHEROID[\"WGS 84\",6378137,298.257223563,"
+          "AUTHORITY[\"EPSG\",\"7030\"]],AUTHORITY[\"EPSG\",\"6326\"]],"
+          "PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],"
+          "UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],"
+          "AUTHORITY[\"EPSG\",\"4326\"]]" },
+        { 3857, "WGS 84 / Pseudo-Mercator", "EPSG", 3857,
+          "PROJCS[\"WGS 84 / Pseudo-Mercator\",GEOGCS[\"WGS 84\",DATUM[\"WGS_1984\","
+          "SPHEROID[\"WGS 84\",6378137,298.257223563]]],PRIMEM[\"Greenwich\",0],"
+          "UNIT[\"degree\",0.0174532925199433]],PROJECTION[\"Mercator_1SP\"],"
+          "PARAMETER[\"central_meridian\",0],PARAMETER[\"scale_factor\",1],"
+          "PARAMETER[\"false_easting\",0],PARAMETER[\"false_northing\",0],"
+          "UNIT[\"metre\",1]]" },
+    };
+
 bool FieldStore::ensureSchema(QSqlDatabase &db)
 {
     // application_id / user_version identify a GeoPackage 1.3 file
@@ -416,6 +474,10 @@ CREATE TABLE IF NOT EXISTS yield_records (
   job_id INTEGER REFERENCES jobs(id) ON DELETE CASCADE,
   pulse_count INTEGER, period_ms DOUBLE, low_time_ms DOUBLE, speed_kph DOUBLE,
   capture_ms INTEGER, yield_cen_ha DOUBLE, patch_area_m2 DOUBLE, cmds TEXT);
+CREATE TABLE IF NOT EXISTS coverage (
+  job_id INTEGER PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+  field_id INTEGER NOT NULL REFERENCES fields(id) ON DELETE CASCADE,
+  patch_count INTEGER DEFAULT 0, area_m2 REAL, updated_at TEXT, geom BLOB);
 CREATE TABLE IF NOT EXISTS elevation (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   field_id INTEGER NOT NULL REFERENCES fields(id) ON DELETE CASCADE,
@@ -439,6 +501,9 @@ CREATE TABLE IF NOT EXISTS tiles (
   zoom_level INTEGER NOT NULL, tile_column INTEGER NOT NULL, tile_row INTEGER NOT NULL,
   tile_data BLOB, UNIQUE (zoom_level, tile_column, tile_row));
 CREATE TABLE IF NOT EXISTS aog_meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS aog_gis_views (
+  name TEXT PRIMARY KEY, field_id INTEGER NOT NULL, job_id INTEGER,
+  base_table TEXT, created TEXT);
 CREATE INDEX IF NOT EXISTS idx_boundaries_field ON boundaries(field_id);
 CREATE INDEX IF NOT EXISTS idx_headlands_field ON headlands(field_id);
 CREATE INDEX IF NOT EXISTS idx_headlines_field ON headlines(field_id);
@@ -482,31 +547,16 @@ CREATE INDEX IF NOT EXISTS idx_jobs_field ON jobs(field_id);
     }
 
     // required SRS rows
-    struct Srs { int id; const char *name; const char *org; int orgId; const char *def; };
-    static const Srs kSrs[] = {
-        { -1, "Undefined cartesian SRS", "NONE", -1, "undefined" },
-        { 0, "Undefined geographic SRS", "NONE", 0, "undefined" },
-        { 4326, "WGS 84 geodetic", "EPSG", 4326,
-          "GEOGCS[\"WGS 84\",DATUM[\"WGS_1984\",SPHEROID[\"WGS 84\",6378137,298.257223563]]],"
-          "PRIMEM[\"Greenwich\",0],UNIT[\"degree\",0.0174532925199433]]" },
-        { 3857, "WGS 84 / Pseudo-Mercator", "EPSG", 3857,
-          "PROJCS[\"WGS 84 / Pseudo-Mercator\",GEOGCS[\"WGS 84\",DATUM[\"WGS_1984\","
-          "SPHEROID[\"WGS 84\",6378137,298.257223563]]],PRIMEM[\"Greenwich\",0],"
-          "UNIT[\"degree\",0.0174532925199433]],PROJECTION[\"Mercator_1SP\"],"
-          "PARAMETER[\"central_meridian\",0],PARAMETER[\"scale_factor\",1],"
-          "PARAMETER[\"false_easting\",0],PARAMETER[\"false_northing\",0],"
-          "UNIT[\"metre\",1]]" },
-    };
-    for (const Srs &s : kSrs) {
+    for (const Srs &sr : kSrsTable) {
         QSqlQuery q(db);
         q.prepare(QStringLiteral("INSERT OR IGNORE INTO gpkg_spatial_ref_sys"
                                  "(srs_name,srs_id,organization,organization_coordsys_id,definition)"
                                  " VALUES(?,?,?,?,?)"));
-        q.addBindValue(QString::fromLatin1(s.name));
-        q.addBindValue(s.id);
-        q.addBindValue(QString::fromLatin1(s.org));
-        q.addBindValue(s.orgId);
-        q.addBindValue(QString::fromLatin1(s.def));
+        q.addBindValue(QString::fromLatin1(sr.name));
+        q.addBindValue(sr.id);
+        q.addBindValue(QString::fromLatin1(sr.org));
+        q.addBindValue(sr.orgId);
+        q.addBindValue(QString::fromLatin1(sr.def));
         if (!q.exec()) { qWarning() << "FieldStore srs:" << q.lastError().text(); return false; }
     }
 
@@ -517,6 +567,7 @@ CREATE INDEX IF NOT EXISTS idx_jobs_field ON jobs(field_id);
         { "headlines", "LINESTRING" }, { "tracks", "LINESTRING" }, { "flags", "POINT" },
         { "tram", "LINESTRING" }, { "tram_lines", "LINESTRING" }, { "patches", "POLYGON" },
         { "contours", "LINESTRING" }, { "recpaths", "LINESTRING" },
+        { "coverage", "MULTIPOLYGON" },
     };
     for (const Feat &f : kFeat) {
         QSqlQuery c(db);
@@ -591,6 +642,114 @@ CREATE INDEX IF NOT EXISTS idx_jobs_field ON jobs(field_id);
             m.addBindValue(px);
             if (!m.exec()) return false;
         }
+    }
+
+    return applyMigrations(db);
+}
+
+// ---------------------------------------------------------------------------
+// Schema version (aog_meta.schema_version) and sequential migrations.
+// PRAGMA user_version stays untouched: it belongs to GeoPackage (10300).
+// ---------------------------------------------------------------------------
+static int schemaVersion(QSqlDatabase &db)
+{
+    QSqlQuery q(db);
+    if (q.exec(QStringLiteral("SELECT value FROM aog_meta WHERE key='schema_version'"))
+        && q.next())
+        return q.value(0).toInt();
+    return 0;
+}
+
+static bool setSchemaVersion(QSqlDatabase &db, int version)
+{
+    QSqlQuery q(db);
+    q.prepare(QStringLiteral("INSERT INTO aog_meta(key,value) VALUES('schema_version',?)"
+                             " ON CONFLICT(key) DO UPDATE SET value=excluded.value"));
+    q.addBindValue(QString::number(version));
+    return q.exec();
+}
+
+bool FieldStore::applyMigrations(QSqlDatabase &db)
+{
+    int version = schemaVersion(db);
+
+    // v1: rewrite the EPSG:4326 definition. Older files carry a malformed
+    // WKT (missing closure of DATUM) that GDAL refuses to parse; it was
+    // masked because organization='EPSG' let GDAL use its own database.
+    if (version < 1) {
+        for (const Srs &sr : kSrsTable) {
+            if (sr.id != 4326) continue;
+            QSqlQuery q(db);
+            q.prepare(QStringLiteral("UPDATE gpkg_spatial_ref_sys SET definition=?,"
+                                     "srs_name=?,organization=?,organization_coordsys_id=?"
+                                     " WHERE srs_id=4326"));
+            q.addBindValue(QString::fromLatin1(sr.def));
+            q.addBindValue(QString::fromLatin1(sr.name));
+            q.addBindValue(QString::fromLatin1(sr.org));
+            q.addBindValue(sr.orgId);
+            if (!q.exec()) { qWarning() << "FieldStore migration v1:" << q.lastError().text(); return false; }
+        }
+        version = 1;
+    }
+
+    if (!setSchemaVersion(db, version)) return false;
+    // extents / last_change of everything registered so far
+    return refreshContents(db);
+}
+
+// ---------------------------------------------------------------------------
+// gpkg_contents maintenance: real extents (WGS84) and last_change.
+// ---------------------------------------------------------------------------
+// Tables whose gpkg_contents row is kept up to date.
+static const char *const kExtentTables[] = {
+    "fields", "boundaries", "headlands", "headlines", "tracks", "flags",
+    "tram", "tram_lines", "patches", "contours", "recpaths", "coverage",
+};
+
+void FieldStore::touchContents(QSqlDatabase &db, const char *table)
+{
+    QSqlQuery q(db);
+    q.prepare(QStringLiteral("UPDATE gpkg_contents SET last_change=strftime('%Y-%m-%dT%H:%M:%fZ','now')"
+                             " WHERE table_name=?"));
+    q.addBindValue(QString::fromLatin1(table));
+    q.exec();
+}
+
+// Full scan: decode every geometry and store the real WGS84 envelope.
+// Only used when a migration changed the data layout and at clean shutdown -
+// too expensive to run on every save.
+bool FieldStore::refreshContents(QSqlDatabase &db)
+{
+    for (const char *table : kExtentTables) {
+        const QLatin1String name(table);
+        gpkg::GeomType t;
+        double minX = 0, minY = 0, maxX = 0, maxY = 0;
+        bool any = false;
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("SELECT geom FROM %1").arg(name));
+        if (!q.exec()) continue;
+        while (q.next()) {
+            QVector<QVector<QPointF>> rings; int srs = 0;
+            if (!gpkg::decode(q.value(0).toByteArray(), t, rings, srs)) continue;
+            for (const QVector<QPointF> &ring : rings)
+                for (const QPointF &p : ring) {
+                    if (!any) { minX = maxX = p.x(); minY = maxY = p.y(); any = true; }
+                    else {
+                        minX = qMin(minX, p.x()); maxX = qMax(maxX, p.x());
+                        minY = qMin(minY, p.y()); maxY = qMax(maxY, p.y());
+                    }
+                }
+        }
+        QSqlQuery u(db);
+        u.prepare(QStringLiteral("UPDATE gpkg_contents SET last_change=strftime('%Y-%m-%dT%H:%M:%fZ','now'),"
+                                 "min_x=?,min_y=?,max_x=?,max_y=? WHERE table_name=?"));
+        if (any) {
+            u.addBindValue(minX); u.addBindValue(minY); u.addBindValue(maxX); u.addBindValue(maxY);
+        } else {
+            for (int i = 0; i < 4; i++) u.addBindValue(QVariant(QMetaType(QMetaType::Double)));
+        }
+        u.addBindValue(name);
+        if (!u.exec()) { qWarning() << "refreshContents:" << name << u.lastError().text(); return false; }
     }
     return true;
 }
@@ -896,6 +1055,38 @@ bool FieldStore::deleteJob(int id)
     });
 }
 
+QString FieldStore::uniqueTaskName(int fieldId, const QString &base)
+{
+    QStringList taken;
+    withReadDb([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("SELECT task_name FROM jobs WHERE field_id=?"));
+        q.addBindValue(fieldId);
+        if (!q.exec()) return false;
+        while (q.next()) taken.append(q.value(0).toString());
+        return true;
+    });
+    if (!taken.contains(base)) return base;
+    for (int n = 2; ; n++) {
+        QString candidate = QStringLiteral("%1_%2").arg(base).arg(n);
+        if (!taken.contains(candidate)) return candidate;
+    }
+}
+
+QStringList FieldStore::distinctWorkTypes()
+{
+    QStringList out;
+    withReadDb([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        if (!q.exec(QStringLiteral("SELECT DISTINCT work_type FROM jobs"
+                                   " WHERE work_type<>'' AND work_type<>'Unknown' ORDER BY work_type")))
+            return false;
+        while (q.next()) out.append(q.value(0).toString());
+        return true;
+    });
+    return out;
+}
+
 int FieldStore::lastJob(int fieldId)
 {
     int id = -1;
@@ -965,6 +1156,191 @@ int FieldStore::ensureDefaultJob(int fieldId)
         });
     }
     return id;
+}
+
+// ---------------------------------------------------------------------------
+// QGIS layer names. GeoPackage has no folders, so the field name and an
+// ordinal prefix are baked into each layer name; QGIS then sorts them into
+// visual groups. Names are only cosmetic: the raw tables stay visible.
+// ---------------------------------------------------------------------------
+namespace {
+
+struct GisLayer {
+    const char *table;      // source table (field- or job-scoped)
+    const char *suffix;     // "<Field> · <suffix>"
+    const char *geomType;
+    const char *columns;
+};
+
+// field-level layers, in display order
+const GisLayer kFieldLayers[] = {
+    { "boundaries", "1 Boundary",   "POLYGON",
+      "id, field_id, sort_order, drive_thru, npts, geom" },
+    { "headlands",  "2 Headland",   "POLYGON",
+      "id, field_id, boundary_index, npts, geom" },
+    { "tracks",     "3 Tracks",     "LINESTRING",
+      "id, field_id, sort_order, name, mode, heading, geom" },
+    { "headlines",  "4 Headlines",  "LINESTRING",
+      "id, field_id, name, mode, move_distance, geom" },
+    { "flags",      "5 Flags",      "POINT",
+      "id, field_id, sort_order, color, flag_id, notes, geom" },
+    { "tram",       "6 Tramlines",  "LINESTRING",
+      "id, field_id, kind, geom" },
+    { "tram_lines", "7 Tramlines all", "LINESTRING",
+      "id, field_id, line_index, geom" },
+};
+
+QString sqlQuote(const QString &identifier)
+{
+    const QChar q(34);   // double quote
+    QString escaped = identifier;
+    escaped.replace(q, QString(q) + q);
+    return QString(q) + escaped + q;
+}
+
+// layer names are identifiers in SQL and file names to the user: drop what
+// breaks either; letters/digits, space, dash, underscore, dot, parentheses
+QString sanitizeLayerName(const QString &raw)
+{
+    QString out;
+    out.reserve(raw.size());
+    for (const QChar c : raw) {
+        if (c.isLetterOrNumber() || c == QLatin1Char(' ') || c == QLatin1Char('-')
+            || c == QLatin1Char('_') || c == QLatin1Char('.') || c == QLatin1Char('(')
+            || c == QLatin1Char(')'))
+            out.append(c);
+        else
+            out.append(QLatin1Char(' '));
+    }
+    out = out.simplified();
+    return out.isEmpty() ? QStringLiteral("field") : out;
+}
+
+} // namespace
+
+bool FieldStore::rebuildGisViews(int fieldId)
+{
+    return submitWriteSync([&](QSqlDatabase &db) {
+        // 1) load the fields to rebuild
+        struct FieldRow { int id; QString name; };
+        QVector<FieldRow> fields;
+        {
+            QSqlQuery q(db);
+            q.prepare(fieldId > 0 ? QStringLiteral("SELECT id,name FROM fields WHERE id=?")
+                                  : QStringLiteral("SELECT id,name FROM fields ORDER BY name"));
+            if (fieldId > 0) q.addBindValue(fieldId);
+            if (!q.exec()) return false;
+            while (q.next()) fields.append({ q.value(0).toInt(), q.value(1).toString() });
+        }
+
+        // 2) drop the old views of those fields (registry is the source of truth)
+        {
+            QSqlQuery q(db);
+            q.prepare(fieldId > 0 ? QStringLiteral("SELECT name FROM aog_gis_views WHERE field_id=?")
+                                  : QStringLiteral("SELECT name FROM aog_gis_views"));
+            if (fieldId > 0) q.addBindValue(fieldId);
+            if (!q.exec()) return false;
+            QStringList old;
+            while (q.next()) old.append(q.value(0).toString());
+            for (const QString &name : old) {
+                const QString quoted = sqlQuote(name);
+                execSql(db, QStringLiteral("DROP VIEW IF EXISTS %1").arg(quoted));
+                QSqlQuery d(db);
+                d.prepare(QStringLiteral("DELETE FROM gpkg_geometry_columns WHERE table_name=?"));
+                d.addBindValue(name); d.exec();
+                d.prepare(QStringLiteral("DELETE FROM gpkg_contents WHERE table_name=?"));
+                d.addBindValue(name); d.exec();
+            }
+            QSqlQuery d(db);
+            d.prepare(fieldId > 0 ? QStringLiteral("DELETE FROM aog_gis_views WHERE field_id=?")
+                                  : QStringLiteral("DELETE FROM aog_gis_views"));
+            if (fieldId > 0) d.addBindValue(fieldId);
+            if (!d.exec()) return false;
+        }
+
+        auto registerLayer = [&](const QString &name, const QString &source,
+                                 const QString &geomType, const QString &description,
+                                 int fid, int jid) -> bool {
+            QSqlQuery c(db);
+            c.prepare(QStringLiteral("INSERT OR REPLACE INTO gpkg_contents"
+                                     "(table_name,data_type,identifier,description,srs_id)"
+                                     " VALUES(?,'features',?,?,4326)"));
+            c.addBindValue(name); c.addBindValue(name); c.addBindValue(description);
+            if (!c.exec()) return false;
+            QSqlQuery g(db);
+            g.prepare(QStringLiteral("INSERT OR REPLACE INTO gpkg_geometry_columns"
+                                     "(table_name,column_name,geometry_type_name,srs_id,z,m)"
+                                     " VALUES(?,'geom',?,4326,0,0)"));
+            g.addBindValue(name); g.addBindValue(geomType);
+            if (!g.exec()) return false;
+            QSqlQuery r(db);
+            r.prepare(QStringLiteral("INSERT OR REPLACE INTO aog_gis_views(name,field_id,job_id,base_table,created)"
+                                     " VALUES(?,?,?,?,?)"));
+            r.addBindValue(name); r.addBindValue(fid);
+            r.addBindValue(jid > 0 ? QVariant(jid) : QVariant());
+            r.addBindValue(source); r.addBindValue(nowIso());
+            return r.exec();
+        };
+
+        for (const FieldRow &f : fields) {
+            const QString prefix = sanitizeLayerName(f.name);
+            for (const GisLayer &l : kFieldLayers) {
+                // skip layers that would be empty: less clutter in QGIS
+                QSqlQuery cnt(db);
+                cnt.prepare(QStringLiteral("SELECT 1 FROM %1 WHERE field_id=? LIMIT 1")
+                                .arg(QLatin1String(l.table)));
+                cnt.addBindValue(f.id);
+                if (!cnt.exec() || !cnt.next()) continue;
+
+                const QString name = QStringLiteral("%1 · %2").arg(prefix, QString::fromUtf8(l.suffix));
+                const QString quoted = sqlQuote(name);
+                const QString viewSql = QStringLiteral("CREATE VIEW %1 AS SELECT %2 FROM %3 WHERE field_id=%4")
+                    .arg(quoted, QString::fromUtf8(l.columns),
+                         QLatin1String(l.table)).arg(f.id);
+                if (!execSql(db, viewSql)) continue;
+                if (!registerLayer(name, QString::fromLatin1(l.table),
+                                   QString::fromLatin1(l.geomType),
+                                   QStringLiteral("Field \"%1\"").arg(f.name), f.id, -1))
+                    return false;
+            }
+
+            // one dissolved coverage layer per job that has one
+            QSqlQuery jobs(db);
+            jobs.prepare(QStringLiteral("SELECT c.job_id, j.task_name, j.work_type, c.area_m2"
+                                        " FROM coverage c JOIN jobs j ON j.id=c.job_id"
+                                        " WHERE c.field_id=? ORDER BY j.last_opened_at, c.job_id"));
+            jobs.addBindValue(f.id);
+            if (!jobs.exec()) return false;
+            while (jobs.next()) {
+                const int jid = jobs.value(0).toInt();
+                const QString task = jobs.value(1).toString();
+                const QString wt = jobs.value(2).toString();
+                const double area = jobs.value(3).toDouble();
+                const QString name = QStringLiteral("%1 · 8 Job %2")
+                    .arg(prefix, sanitizeLayerName(task));
+                const QString quoted = sqlQuote(name);
+                const QString viewSql = QStringLiteral("CREATE VIEW %1 AS SELECT job_id, field_id,"
+                                                       " patch_count, area_m2, updated_at, geom"
+                                                       " FROM coverage WHERE job_id=%2").arg(quoted).arg(jid);
+                if (!execSql(db, viewSql)) continue;
+                const QString desc = QStringLiteral("Field %1, job %2%3, %4 m2")
+                    .arg(f.name, task,
+                         wt.isEmpty() ? QString() : QStringLiteral(" (%1)").arg(wt))
+                    .arg(area, 0, 'f', 0);
+                if (!registerLayer(name, QStringLiteral("coverage"), QStringLiteral("MULTIPOLYGON"),
+                                   desc, f.id, jid))
+                    return false;
+            }
+        }
+
+        // 3) extents of the new layers + the raw tables they read from
+        return refreshContents(db);
+    });
+}
+
+bool FieldStore::refreshGpkgContents()
+{
+    return submitWriteSync([this](QSqlDatabase &db) { return refreshContents(db); });
 }
 
 bool FieldStore::backupTo(const QString &destPath)
@@ -1134,7 +1510,8 @@ bool FieldStore::saveBoundaries(int fieldId, const QList<BoundaryRec> &recs)
             q.addBindValue(headingsToJson(r.pts));
             if (!q.exec()) { qWarning() << "saveBoundaries:" << q.lastError().text(); return false; }
         }
-        return true;
+                touchContents(db, "boundaries");
+return true;
     });
 }
 
@@ -1179,7 +1556,8 @@ bool FieldStore::saveHeadlands(int fieldId, const QList<HeadlandRec> &recs)
             q.addBindValue(headingsToJson(r.pts));
             if (!q.exec()) return false;
         }
-        return true;
+                touchContents(db, "headlands");
+return true;
     });
 }
 
@@ -1236,7 +1614,8 @@ bool FieldStore::saveTracks(int fieldId, const QList<TrackRec> &recs)
             q.addBindValue(headingsToJson(r.curvePts));
             if (!q.exec()) { qWarning() << "saveTracks:" << q.lastError().text(); return false; }
         }
-        return true;
+                touchContents(db, "tracks");
+return true;
     });
 }
 
@@ -1290,7 +1669,8 @@ bool FieldStore::saveFlags(int fieldId, const QList<FlagRec> &recs)
             q.addBindValue(r.notes);
             if (!q.exec()) return false;
         }
-        return true;
+                touchContents(db, "flags");
+return true;
     });
 }
 
@@ -1349,7 +1729,8 @@ bool FieldStore::appendPatches(int jobId, const QList<PatchRec> &recs)
             q.addBindValue(gpkg::encodeLineString(r.strip, -1));
             if (!q.exec()) { qWarning() << "appendPatches:" << q.lastError().text(); return false; }
         }
-        return true;
+                touchContents(db, "patches");
+return true;
     });
 }
 
@@ -1396,7 +1777,8 @@ bool FieldStore::appendContours(int jobId, const QList<ContourRec> &recs)
             q.addBindValue(headingsToJson(r.pts));
             if (!q.exec()) return false;
         }
-        return true;
+                touchContents(db, "contours");
+return true;
     });
 }
 
@@ -1443,7 +1825,8 @@ bool FieldStore::saveHeadlines(int fieldId, const QList<HeadlineRec> &recs)
             q.addBindValue(ptsToLineBlob(r.pts, ref));
             if (!q.exec()) return false;
         }
-        return true;
+                touchContents(db, "headlines");
+return true;
     });
 }
 
@@ -1501,6 +1884,8 @@ bool FieldStore::saveTram(int fieldId, const TramRec &rec)
             q.addBindValue(gpkg::encodeLineString(localToWgsPts(line, ref), 4326));
             if (!q.exec()) return false;
         }
+        touchContents(db, "tram");
+        touchContents(db, "tram_lines");
         return true;
     });
 }
@@ -1563,7 +1948,8 @@ bool FieldStore::saveRecPaths(int jobId, const QList<RecPathRec> &recs)
             q.addBindValue(QJsonDocument(headings).toJson(QJsonDocument::Compact));
             if (!q.exec()) { qWarning() << "saveRecPaths:" << q.lastError().text(); return false; }
         }
-        return true;
+                touchContents(db, "recpaths");
+return true;
     });
 }
 
@@ -1632,6 +2018,7 @@ bool FieldStore::appendYieldRecords(int jobId, const QList<YieldRecordRec> &recs
             q.addBindValue(QJsonDocument(cmds).toJson(QJsonDocument::Compact));
             if (!q.exec()) return false;
         }
+        touchContents(db, "yield_records");
         return true;
     });
 }
@@ -1719,6 +2106,139 @@ QList<ElevationRowRec> FieldStore::loadElevation(int fieldId)
     return out;
 }
 
+// triangle-strip outline polygon (one side forward, other side reversed)
+static QVector<QPointF> stripOutlineForCoverage(const QVector<QPointF> &strip)
+{
+    QVector<QPointF> a, b;
+    for (int i = 0; i < strip.size(); i++) {
+        if (i % 2 == 0) a.append(strip[i]); else b.append(strip[i]);
+    }
+    QVector<QPointF> outline = a;
+    for (int i = b.size() - 1; i >= 0; i--) outline.append(b[i]);
+    return outline;
+}
+
+bool FieldStore::rebuildCoverage(int jobId)
+{
+    if (jobId <= 0) return false;
+    return submitWriteSync([&](QSqlDatabase &db) {
+        using namespace Clipper2Lib;
+        constexpr int kPrecision = 2;   // Clipper2 works in cm
+
+        // strips are stored in the field's local plane, so dissolve there
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("SELECT strip FROM patches WHERE job_id=? ORDER BY patch_index"));
+        q.addBindValue(jobId);
+        if (!q.exec()) return false;
+        PathsD subjects;
+        int patchCount = 0;
+        while (q.next()) {
+            gpkg::GeomType t; QVector<QVector<QPointF>> rings; int srs = 0;
+            if (!gpkg::decode(q.value(0).toByteArray(), t, rings, srs) || rings.isEmpty()) continue;
+            const QVector<QPointF> outline = stripOutlineForCoverage(rings[0]);
+            if (outline.size() < 3) continue;
+            PathD path;
+            path.reserve(outline.size());
+            for (const QPointF &p : outline) path.emplace_back(p.x(), p.y());
+            subjects.push_back(std::move(path));
+            patchCount++;
+        }
+
+        QSqlQuery del(db);
+        del.prepare(QStringLiteral("DELETE FROM coverage WHERE job_id=?"));
+        del.addBindValue(jobId);
+        if (!del.exec()) return false;
+        if (subjects.empty()) return true;   // field-only job: nothing to draw
+
+        const PathsD merged = Union(subjects, FillRule::NonZero, kPrecision);
+        const double areaM2 = std::fabs(Area(merged));
+
+        // group Clipper's rings back into polygons: outer rings are
+        // positive, holes are negative and belong to the outer that contains them
+        QVector<PathD> outers;
+        QVector<QVector<QVector<QPointF>>> polygons;
+        for (const PathD &ring : merged) {
+            QVector<QPointF> out;
+            out.reserve(ring.size());
+            for (const PointD &p : ring) out.append(QPointF(p.x, p.y));
+            if (out.size() < 3) continue;
+            if (IsPositive(ring)) {
+                outers.append(ring);
+                polygons.append({ out });
+                continue;
+            }
+            for (int i = 0; i < outers.size(); i++) {
+                if (PointInPolygon(ring.front(), outers[i]) == PointInPolygonResult::IsInside) {
+                    polygons[i].append(out);
+                    break;
+                }
+            }
+        }
+
+        // dissolve back to WGS84 for the GeoPackage geometry column
+        const int fieldId = jobFieldId(db, jobId);
+        if (fieldId <= 0) return true;   // orphan job: nothing to draw
+        const gpkg::GeoRef ref = fieldGeoRef(db, fieldId);
+        QVector<QVector<QVector<QPointF>>> wgsPolys;
+        for (const QVector<QVector<QPointF>> &poly : polygons) {
+            QVector<QVector<QPointF>> wgsRings;
+            for (const QVector<QPointF> &ring : poly) wgsRings.append(localToWgsPts(ring, ref));
+            wgsPolys.append(wgsRings);
+        }
+
+        QSqlQuery ins(db);
+        ins.prepare(QStringLiteral("INSERT INTO coverage(job_id,field_id,patch_count,area_m2,updated_at,geom)"
+                                   " VALUES(?,?,?,?,?,?)"));
+        ins.addBindValue(jobId);
+        ins.addBindValue(fieldId);
+        ins.addBindValue(patchCount);
+        ins.addBindValue(areaM2);
+        ins.addBindValue(nowIso());
+        ins.addBindValue(gpkg::encodeMultiPolygon(wgsPolys, 4326));
+        if (!ins.exec()) { qWarning() << "rebuildCoverage:" << ins.lastError().text(); return false; }
+        touchContents(db, "coverage");
+        return true;
+    });
+}
+
+int FieldStore::rebuildMissingCoverage()
+{
+    QList<int> jobs;
+    withReadDb([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        // a job whose field is gone cannot be drawn (legacy data may hold
+        // such orphans: the field was deleted before FK cascade was enforced)
+        if (!q.exec(QStringLiteral("SELECT j.id FROM jobs j"
+                                   " WHERE j.field_id IN (SELECT id FROM fields)"
+                                   " AND NOT EXISTS (SELECT 1 FROM coverage c WHERE c.job_id=j.id)"
+                                   " AND EXISTS (SELECT 1 FROM patches p WHERE p.job_id=j.id)")))
+            return false;
+        while (q.next()) jobs.append(q.value(0).toInt());
+        return true;
+    });
+    int done = 0;
+    for (int jid : jobs)
+        if (rebuildCoverage(jid)) done++;
+    return done;
+}
+
+FieldStore::CoverageInfo FieldStore::coverageInfo(int jobId)
+{
+    CoverageInfo info;
+    withReadDb([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("SELECT patch_count,area_m2 FROM coverage WHERE job_id=?"));
+        q.addBindValue(jobId);
+        if (q.exec() && q.next()) {
+            info.present = true;
+            info.patchCount = q.value(0).toInt();
+            info.areaM2 = q.value(1).toDouble();
+        }
+        return true;
+    });
+    return info;
+}
+
 bool FieldStore::clearCoverage(int jobId)
 {
     return submitWriteSync([&](QSqlDatabase &db) {
@@ -1729,6 +2249,12 @@ bool FieldStore::clearCoverage(int jobId)
             q.addBindValue(jobId);
             if (!q.exec()) { qWarning() << "clearCoverage:" << q.lastError().text(); return false; }
         }
+        // the dissolved multipolygon of that job is stale now
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("DELETE FROM coverage WHERE job_id=?"));
+        q.addBindValue(jobId);
+        if (!q.exec()) return false;
+        touchContents(db, "coverage");
         return true;
     });
 }

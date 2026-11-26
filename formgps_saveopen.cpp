@@ -65,7 +65,9 @@ void FormGPS::setupFieldStore()
         return;
     }
     connect(qApp, &QCoreApplication::aboutToQuit, store, [store, root]() {
-        // Phase 1 (3.7): consistent backup on clean shutdown, then close
+        // Phase 1 (3.7): consistent backup on clean shutdown, then close.
+        // Refresh extents first so the backup opens cleanly in QGIS.
+        store->refreshGpkgContents();
         store->backupTo(root + "/fields.backup.gpkg");
         store->close();
     });
@@ -85,6 +87,13 @@ void FormGPS::setupFieldStore()
         if (tiles > 0)
             qDebug() << "FieldStore: imported" << tiles << "cached satellite tiles";
         store->trimTiles(512LL * 1024 * 1024);
+
+        // Phase 3: coverage multipolygons for jobs that predate the feature
+        // (finished sessions only), then the QGIS layer set
+        int cov = store->rebuildMissingCoverage();
+        if (cov > 0)
+            qDebug() << "FieldStore: built coverage for" << cov << "jobs";
+        store->rebuildGisViews();
     });
 }
 

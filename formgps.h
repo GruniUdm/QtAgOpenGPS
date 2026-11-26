@@ -515,6 +515,11 @@ public:
     // (no active session, coverage writes blocked).
     int m_storeJobId = -1;
     bool fileOpenFieldFromStore(int fieldId, int flags, int jobId = -1);
+    // First job of a field being created; set by the fieldNew* invokables
+    // right before the (synchronous) field_new* call, consumed and cleared
+    // by storeCreateField().
+    struct NewJobInfo { QString workType, taskName, notes; };
+    NewJobInfo m_newFieldJob;
     int storeCreateField();
     // Phase 3: job lifecycle
     int storeStartNewJob(const QString &workType, const QString &notes, const QString &taskName);
@@ -583,10 +588,20 @@ public:
                                      const QString& notes, const QString& taskName);
     Q_INVOKABLE void fieldDeleteJob(int jobId);
     Q_INVOKABLE void fieldRequestJobList(const QString& fieldName);
-    Q_INVOKABLE void fieldNew(const QString& fieldName);
-    Q_INVOKABLE void fieldNewFrom(const QString& fieldName, const QString& sourceField, int fieldType);
-    Q_INVOKABLE void fieldNewFromKML(const QString& fieldName, const QString& kmlPath);
-    Q_INVOKABLE void fieldNewFromServer(const QString& fieldName, const QString& jsonData);
+    // workType/taskName/notes describe the first job of the new field
+    Q_INVOKABLE void fieldNew(const QString& fieldName, const QString& workType = QString(),
+                              const QString& taskName = QString(), const QString& notes = QString());
+    Q_INVOKABLE void fieldNewFrom(const QString& fieldName, const QString& sourceField, int fieldType,
+                                  const QString& workType = QString(), const QString& taskName = QString(),
+                                  const QString& notes = QString());
+    Q_INVOKABLE void fieldNewFromKML(const QString& fieldName, const QString& kmlPath,
+                                     const QString& workType = QString(), const QString& taskName = QString(),
+                                     const QString& notes = QString());
+    Q_INVOKABLE void fieldNewFromServer(const QString& fieldName, const QString& jsonData,
+                                        const QString& workType = QString(), const QString& taskName = QString(),
+                                        const QString& notes = QString());
+    // built-in work types + those already used in the store
+    Q_INVOKABLE QStringList fieldWorkTypeSuggestions();
     Q_INVOKABLE QString getFieldBoundaryJson(const QString& fieldName);
     Q_INVOKABLE int getFieldBoundaryCount(const QString& fieldName);
     Q_INVOKABLE QString getFieldFullJson(const QString& fieldName);

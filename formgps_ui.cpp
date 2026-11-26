@@ -433,6 +433,8 @@ void FormGPS::fieldOpenNewJob(const QString& fieldName, const QString& workType,
 void FormGPS::fieldDeleteJob(int jobId) {
     if (jobId == m_storeJobId) return;   // can't delete the active job
     FieldStore::instance()->deleteJob(jobId);
+    if (m_storeFieldId > 0)
+        FieldStore::instance()->rebuildGisViews(m_storeFieldId);   // drops its layer
 }
 
 void FormGPS::fieldRequestJobList(const QString& fieldName) {
@@ -454,25 +456,44 @@ void FormGPS::fieldRequestJobList(const QString& fieldName) {
     FieldInterface::instance()->set_job_list(list);
 }
 
-void FormGPS::fieldNew(const QString& fieldName) {
-    // Modern implementation - same logic as field_new(QString)
+void FormGPS::fieldNew(const QString& fieldName, const QString& workType,
+                       const QString& taskName, const QString& notes) {
+    m_newFieldJob = { workType.trimmed(), taskName.trimmed(), notes };
     field_new(fieldName);
+    m_newFieldJob = {};   // in case creation bailed out before storeCreateField
 }
 
-void FormGPS::fieldNewFrom(const QString& fieldName, const QString& sourceField, int fieldType) {
+void FormGPS::fieldNewFrom(const QString& fieldName, const QString& sourceField, int fieldType,
+                           const QString& workType, const QString& taskName, const QString& notes) {
     // Modern implementation - same logic as field_new_from(QString,QString,int)
+    m_newFieldJob = { workType.trimmed(), taskName.trimmed(), notes };
     field_new_from(fieldName, sourceField, fieldType);
+    m_newFieldJob = {};   // in case creation bailed out before storeCreateField
 }
 
-void FormGPS::fieldNewFromKML(const QString& fieldName, const QString& kmlPath) {
-    // Modern implementation - same logic as field_new_from_KML(QString,QString)
+void FormGPS::fieldNewFromKML(const QString& fieldName, const QString& kmlPath,
+                              const QString& workType, const QString& taskName, const QString& notes) {
     QDEBUG << fieldName << " " << kmlPath;
+    m_newFieldJob = { workType.trimmed(), taskName.trimmed(), notes };
     field_new_from_KML(fieldName, kmlPath);
+    m_newFieldJob = {};   // in case creation bailed out before storeCreateField
 }
 
-void FormGPS::fieldNewFromServer(const QString& fieldName, const QString& jsonData) {
+void FormGPS::fieldNewFromServer(const QString& fieldName, const QString& jsonData,
+                                 const QString& workType, const QString& taskName, const QString& notes) {
     QDEBUG << "Importing field from server:" << fieldName;
+    m_newFieldJob = { workType.trimmed(), taskName.trimmed(), notes };
     field_new_from_server(fieldName, jsonData);
+    m_newFieldJob = {};   // in case creation bailed out before storeCreateField
+}
+
+QStringList FormGPS::fieldWorkTypeSuggestions() {
+    QStringList list = { QStringLiteral("fertilizing"), QStringLiteral("spraying"),
+                         QStringLiteral("seeding"), QStringLiteral("cultivating"),
+                         QStringLiteral("tillage"), QStringLiteral("harvesting") };
+    for (const QString &wt : FieldStore::instance()->distinctWorkTypes())
+        if (!list.contains(wt, Qt::CaseInsensitive)) list.append(wt);
+    return list;
 }
 
 void FormGPS::pathNew(const QString& pathName) {
