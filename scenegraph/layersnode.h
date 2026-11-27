@@ -14,6 +14,7 @@
 #include <QVector>
 #include <QList>
 #include <QSize>
+#include <QVector3D>
 
 #include "layertypes.h"
 
@@ -23,6 +24,36 @@ class LayersProperties;
 // Larger = fewer draw calls, more memory waste for partial patches
 // Smaller = more draw calls, less memory waste
 #define COVERAGE_PATCH_SIZE 4096
+
+// ============================================================================
+// CoveragePatchNode - geometry node that knows its bounds and can be culled
+// ============================================================================
+//
+// A culled patch blocks its subtree, so the renderer skips it entirely
+// (no vertex processing). On a large field most patches are off screen.
+
+class CoveragePatchNode : public QSGGeometryNode
+{
+public:
+    bool isSubtreeBlocked() const override { return m_culled; }
+
+    void setBounds(const QVector3D &min, const QVector3D &max) { m_min = min; m_max = max; }
+    const QVector3D &boundsMin() const { return m_min; }
+    const QVector3D &boundsMax() const { return m_max; }
+
+    void setCulled(bool culled)
+    {
+        if (culled == m_culled)
+            return;
+        m_culled = culled;
+        markDirty(QSGNode::DirtySubtreeBlocked);
+    }
+
+private:
+    QVector3D m_min;
+    QVector3D m_max;
+    bool m_culled = false;
+};
 
 // ============================================================================
 // LayersNode - Renders coverage triangles using immutable patch nodes
@@ -61,12 +92,12 @@ public:
 private:
     // Per-layer patch tracking
     struct LayerPatches {
-        QVector<QSGGeometryNode*> filledPatches;  // Immutable patches
-        QSGGeometryNode* currentPatch = nullptr;   // Active patch receiving triangles
-        int currentPatchTriangleCount = 0;         // Triangles in current patch
-        int totalBuiltTriangles = 0;               // Total triangles across all patches
-        bool isPolygonsMode = false;               // Current rendering mode for this layer
-        QSGGeometryNode* liveNode = nullptr;       // Display-only follow-up quads, rebuilt every update
+        QVector<CoveragePatchNode*> filledPatches;  // Immutable patches
+        CoveragePatchNode* currentPatch = nullptr;   // Active patch receiving triangles
+        int currentPatchTriangleCount = 0;           // Triangles in current patch
+        int totalBuiltTriangles = 0;                 // Total triangles across all patches
+        bool isPolygonsMode = false;                 // Current rendering mode for this layer
+        CoveragePatchNode* liveNode = nullptr;       // Display-only follow-up quads, rebuilt every update
     };
 
     QHash<int, LayerPatches> m_layerPatches;
@@ -77,7 +108,7 @@ private:
     QHash<int, QSGNode*> m_layerGroups;
 
     // Create a new patch geometry node (appended to the layer's group)
-    QSGGeometryNode* createPatchNode(int layerId, bool isPolygons);
+    CoveragePatchNode* createPatchNode(int layerId, bool isPolygons);
 
     // Get or create the group node for a layer
     QSGNode* layerGroup(int layerId);
@@ -94,12 +125,16 @@ private:
     bool processNewTriangles(LayerPatches &lp, const CoverageLayer &layer,
                              bool isPolygons, int layerId);
 
-    // Fill vertex data for triangles into a patch
-    void fillPatchData(QSGGeometryNode *patch, const QVector<CoverageTriangle> &triangles,
+    // Fill vertex data for triangles into a patch (also sets the patch bounds)
+    void fillPatchData(CoveragePatchNode *patch, const QVector<CoverageTriangle> &triangles,
                        int startIdx, int count, float layerAlpha, bool isPolygons);
 
     // Update MVP matrix on all patches for a layer
     void updateLayerMvp(LayerPatches &lp, const QMatrix4x4 &mvp, const QSize &viewportSize);
+
+    // Block patches whose bounds are entirely outside the view frustum.
+    // clip = projection * modelview (OpenGL clip space, before the NDC->item matrix)
+    void cullLayerPatches(LayerPatches &lp, const QMatrix4x4 &clip);
 
     // Update MVP matrix on a single geometry node
     void updateNodeMvp(QSGGeometryNode *node, const QMatrix4x4 &mvp, const QSize &viewportSize);

@@ -9,6 +9,7 @@
 #include "aoggeometry.h"
 
 #include <QSGGeometry>
+#include <QVector4D>
 #include <algorithm>
 
 LayersNode::LayersNode()
@@ -50,6 +51,7 @@ void LayersNode::update(const QMatrix4x4 &mv,
     removeOrphanedLayers(layers);
 
     QMatrix4x4 mvp = ndc * p * mv;
+    QMatrix4x4 clip = p * mv;
 
     // Process layers in stacking order (zOrder asc, ties broken by layerId)
     QList<int> sortedIds;
@@ -88,6 +90,9 @@ void LayersNode::update(const QMatrix4x4 &mv,
         // Update MVP matrix on all patches (filled + current)
         updateLayerMvp(lp, mvp, viewportSize);
 
+        // Skip patches that are entirely off screen
+        cullLayerPatches(lp, clip);
+
         // Mark current patch dirty if geometry changed
         if (geometryChanged && lp.currentPatch) {
             lp.currentPatch->markDirty(QSGNode::DirtyGeometry);
@@ -123,13 +128,13 @@ QSGNode* LayersNode::layerGroup(int layerId)
     return group;
 }
 
-QSGGeometryNode* LayersNode::createPatchNode(int layerId, bool isPolygons)
+CoveragePatchNode* LayersNode::createPatchNode(int layerId, bool isPolygons)
 {
     QSGGeometry *geometry = new QSGGeometry(AOGGeometry::colorVertexAttributes(), 0);
     geometry->setDrawingMode(isPolygons ? QSGGeometry::DrawLines : QSGGeometry::DrawTriangles);
     geometry->setVertexDataPattern(QSGGeometry::DynamicPattern);
 
-    QSGGeometryNode *node = new QSGGeometryNode();
+    CoveragePatchNode *node = new CoveragePatchNode();
     node->setGeometry(geometry);
     node->setFlag(QSGNode::OwnsGeometry);
 
@@ -144,7 +149,7 @@ QSGGeometryNode* LayersNode::createPatchNode(int layerId, bool isPolygons)
 
 void LayersNode::clearLayerPatches(LayerPatches &lp, QSGNode *group)
 {
-    for (QSGGeometryNode *patch : std::as_const(lp.filledPatches)) {
+    for (CoveragePatchNode *patch : std::as_const(lp.filledPatches)) {
         group->removeChildNode(patch);
         delete patch;
     }
@@ -238,7 +243,7 @@ void LayersNode::orderLayerGroups(const QList<int> &sortedLayerIds)
     }
 }
 
-void LayersNode::fillPatchData(QSGGeometryNode *patch, const QVector<CoverageTriangle> &triangles,
+void LayersNode::fillPatchData(CoveragePatchNode *patch, const QVector<CoverageTriangle> &triangles,
                                 int startIdx, int count, float layerAlpha, bool isPolygons)
 {
     if (count <= 0) {
@@ -254,8 +259,17 @@ void LayersNode::fillPatchData(QSGGeometryNode *patch, const QVector<CoverageTri
 
     ColorVertex *data = static_cast<ColorVertex*>(geometry->vertexData());
 
+    QVector3D bmin = triangles[startIdx].v0;
+    QVector3D bmax = bmin;
+
     for (int i = 0; i < count; ++i) {
         const CoverageTriangle &tri = triangles[startIdx + i];
+
+        for (const QVector3D &v : { tri.v0, tri.v1, tri.v2 }) {
+            bmin.setX(qMin(bmin.x(), v.x())); bmax.setX(qMax(bmax.x(), v.x()));
+            bmin.setY(qMin(bmin.y(), v.y())); bmax.setY(qMax(bmax.y(), v.y()));
+            bmin.setZ(qMin(bmin.z(), v.z())); bmax.setZ(qMax(bmax.z(), v.z()));
+        }
 
         // Apply layer alpha to the triangle color
         float a = tri.color.alphaF() * layerAlpha;
@@ -298,6 +312,47 @@ void LayersNode::fillPatchData(QSGGeometryNode *patch, const QVector<CoverageTri
             data->r = r; data->g = g; data->b = b; data->a = a; data++;
         }
     }
+
+    patch->setBounds(bmin, bmax);
+}
+
+// True if the box is entirely on the outer side of one of the six clip
+// planes. Testing in homogeneous clip space (-w <= x,y,z <= w) stays correct
+// for corners behind the camera, where w is negative.
+static bool boxOutsideFrustum(const QMatrix4x4 &clip, const QVector3D &bmin, const QVector3D &bmax)
+{
+    QVector4D c[8];
+    for (int i = 0; i < 8; ++i) {
+        c[i] = clip.map(QVector4D((i & 1) ? bmax.x() : bmin.x(),
+                                  (i & 2) ? bmax.y() : bmin.y(),
+                                  (i & 4) ? bmax.z() : bmin.z(),
+                                  1.0f));
+    }
+
+    auto allOutside = [&c](auto plane) {
+        for (const QVector4D &v : c) {
+            if (plane(v) >= 0.0f)
+                return false;
+        }
+        return true;
+    };
+
+    return allOutside([](const QVector4D &v) { return v.w() + v.x(); })
+        || allOutside([](const QVector4D &v) { return v.w() - v.x(); })
+        || allOutside([](const QVector4D &v) { return v.w() + v.y(); })
+        || allOutside([](const QVector4D &v) { return v.w() - v.y(); })
+        || allOutside([](const QVector4D &v) { return v.w() + v.z(); })
+        || allOutside([](const QVector4D &v) { return v.w() - v.z(); });
+}
+
+void LayersNode::cullLayerPatches(LayerPatches &lp, const QMatrix4x4 &clip)
+{
+    for (CoveragePatchNode *patch : std::as_const(lp.filledPatches)) {
+        patch->setCulled(boxOutsideFrustum(clip, patch->boundsMin(), patch->boundsMax()));
+    }
+
+    // The current patch grows every fix and is almost always on screen
+    // next to the vehicle, so it is never culled. Neither is the live node.
 }
 
 void LayersNode::updateLayerMvp(LayerPatches &lp, const QMatrix4x4 &mvp, const QSize &viewportSize)
