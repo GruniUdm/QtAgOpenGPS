@@ -133,6 +133,7 @@ QtObject {
     property var _current: null
     property int _savedCursor: 0
     property string _savedText: ""
+    property bool _freshEntry: false
 
     // Turning the setting off has to drop the current target, or a stale field
     // would still be "open" the next time the setting is turned back on.  The
@@ -179,6 +180,7 @@ QtObject {
         _savedCursor = item.cursorPosition
         _savedText = item.text
         _current = item
+        _freshEntry = _pickLayout(item) === mgr.layoutNumeric
     }
 
     function release(dropFocus) {
@@ -186,6 +188,7 @@ QtObject {
             return
         var item = _current
         _current = null
+        _freshEntry = false
         // setReadOnly() is not involved any more, but the caret still has to go
         // back where the user left it after all those edits.
         if (item.cursorPosition !== _savedCursor)
@@ -297,18 +300,32 @@ QtObject {
         if (str.length === 0)
             return true
 
+        var replace = _freshEntry && mgr.layout === mgr.layoutNumeric
+        _freshEntry = false
+
         // The first character replaces the selection, so only the remainder
         // makes the text grow.
         var selLen = (t.selectedText !== undefined) ? t.selectedText.length : 0
-        if (t.maximumLength > 0 && (t.text.length - selLen + str.length) > t.maximumLength)
+        var baseLen = replace ? 0 : t.text.length - selLen
+        if (t.maximumLength > 0 && (baseLen + str.length) > t.maximumLength)
             return false
 
         var before = t.text
         _edit(t, function() {
+            if (replace) {
+                t.remove(0, t.text.length)
+                t.insert(0, str)
+                return
+            }
             if (t.selectedText !== undefined && t.selectedText.length > 0)
                 t.remove(t.selectionStart, t.selectionEnd)
             t.insert(t.cursorPosition, str)
         })
+        if (replace && before.length > 0 && t.text.length === 0) {
+            _edit(t, function() { t.text = before })
+            _freshEntry = true
+            return false
+        }
         return t.text !== before
     }
 
@@ -318,6 +335,7 @@ QtObject {
         var t = _current
         if (!isTextInput(t))
             return false
+        _freshEntry = false
         if (t.selectedText !== undefined && t.selectedText.length === 0
                 && t.cursorPosition <= 0)
             return false
@@ -336,6 +354,7 @@ QtObject {
     function clearAll() {
         if (_current === null || !isTextInput(_current))
             return false
+        _freshEntry = false
         var t = _current
         if (t.text.length === 0)
             return false
@@ -379,6 +398,7 @@ QtObject {
     function stepValue(delta) {
         if (_current === null || !isTextInput(_current))
             return false
+        _freshEntry = false
         var t = _current
         var before = t.text
         if (before.length === 0)
