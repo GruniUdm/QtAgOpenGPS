@@ -754,6 +754,23 @@ void FormGPS::field_load_json(QString field_name) {
 
 QString FormGPS::getFieldBoundaryJson(const QString &fieldName)
 {
+    // GeoPackage fields have no Boundary.txt: outer boundary straight from the store
+    int sid = FieldStore::instance()->fieldIdByName(fieldName);
+    if (sid > 0) {
+        FieldRecord rec;
+        if (!FieldStore::instance()->fieldById(sid, rec)) return "[]";
+        const QList<BoundaryRec> bs = FieldStore::instance()->loadBoundaries(sid);
+        if (bs.isEmpty() || bs[0].pts.isEmpty()) return "[]";
+        const gpkg::GeoRef ref = gpkg::makeGeoRef(rec.originLat, rec.originLon);
+        QStringList pts;
+        pts.reserve(bs[0].pts.size());
+        for (const StorePt &p : bs[0].pts) {
+            QPointF w = gpkg::toWgs(ref, p.e, p.n);   // x = lon, y = lat
+            pts.append(QString("[%1,%2]").arg(w.y(), 0, 'f', 7).arg(w.x(), 0, 'f', 7));
+        }
+        return "[" + pts.join(',') + "]";
+    }
+
 #ifdef __ANDROID__
     QString dir = androidDirectory + QCoreApplication::applicationName() + "/Fields/" + fieldName;
 #else
@@ -961,6 +978,10 @@ static QJsonObject readBoundary(const QString &dir, double latStart, double lonS
 
 int FormGPS::getFieldBoundaryCount(const QString &fieldName)
 {
+    int sid = FieldStore::instance()->fieldIdByName(fieldName);
+    if (sid > 0)
+        return FieldStore::instance()->loadBoundaries(sid).size();
+
     QString dir = fieldDirPath(fieldName, androidDirectory);
     QDir d(dir);
     d.setNameFilters(QStringList() << "Boundary.txt");
