@@ -562,10 +562,16 @@ quint64 CBoundary::calculateFingerprint() const {
     return hash;
 }
 
+void CBoundary::invalidateInterface() {
+    BoundaryInterface::instance()->properties()->clearAll();
+    m_interfaceInvalid = true;
+}
+
 void CBoundary::updateInterface() {
     quint64 currentFingerprint = calculateFingerprint();
 
-    if (currentFingerprint != m_lastFingerprint) {
+    if (m_interfaceInvalid || currentFingerprint != m_lastFingerprint) {
+        m_interfaceInvalid = false;
         BoundariesProperties *props = BoundaryInterface::instance()->properties();
 
         props->clearAll();

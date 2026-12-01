@@ -36,6 +36,11 @@ private:
 
     quint64 m_lastFingerprint = 0;
     quint64 calculateFingerprint() const;
+    // Set when the properties have been cleared behind updateInterface()'s
+    // back (field close, boundary swap).  The fingerprint alone cannot catch
+    // that: the next field can have the same boundary/point counts, and then
+    // the cleared properties are never rebuilt.
+    bool m_interfaceInvalid = true;
 
 public:
     // Singleton access
@@ -91,6 +96,10 @@ public:
     static double getSavedFieldArea(const QString &boundarytxt_path);
 
     void updateInterface();
+    // Drop the geometry handed to the scene graph (field close).  Must be used
+    // instead of clearing BoundaryInterface::properties() directly, so the
+    // next updateInterface() rebuilds even when the fingerprint is unchanged.
+    void invalidateInterface();
 
 
 public slots:

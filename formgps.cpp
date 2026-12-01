@@ -656,7 +656,7 @@ void FormGPS::JobClose()
     LayerService::instance()->clearAllLayers();
 
     //turn off all boundaries.
-    BoundaryInterface::instance()->properties()->clearAll();
+    bnd.invalidateInterface();
 
     //invalidate all GPU patch list buffers. Must be destroyed
     //in the OpenGL context, so deferred to the next drawing
