@@ -848,7 +848,10 @@ void FormGPS::UpdateFixPosition()
     // Phase 6.3.1: Use PropertyWrapper for safe QObject access
     pn.ConvertLocalToWGS84(pn.fix.northing, pn.fix.easting, rollCorrectedLat, rollCorrectedLon);
 
-    // Phase 6.0.??: Forward corrected position to NTRIP as GGA
+    // Phase 6.0.??: Forward corrected position to NTRIP as GGA.
+    // NOTE: sent in simulator mode too — the caster needs a GGA to keep the
+    // stream alive and to pick the VRS mountpoint. In sim the reported point is
+    // the simulated one, so corrections are computed for that spot.
     if (m_agioService) {
         m_agioService->updateGgaFromCorrectedPosition(
             rollCorrectedLat, rollCorrectedLon, pn.altitude,

@@ -205,6 +205,12 @@ void FormGPS::field_new(QString field_name) {
     // Phase 6.3.1: Use PropertyWrapper for safe QObject access
     pn.SetLocalMetersPerDegree();
 
+    if (!newFieldOriginOk()) {
+        lock.unlock();
+        abortNewField();
+        return;
+    }
+
     storeCreateField();   // Phase 1: new field lives in the GeoPackage
     if (m_storeFieldId <= 0) {   // legacy fallback only if the store is unavailable
         FileCreateField();
@@ -238,6 +244,10 @@ void FormGPS::field_new_from(QString existing, QString field_name, int flags) {
                                                                 existing);
     }
     qDebug() << "After FileOpenField, acquiring lock for field creation operations";
+    if (!newFieldOriginOk()) {
+        abortNewField();
+        return;
+    }
 
     // STEP 3: Create new field with lock
     lock.lockForWrite();
@@ -302,6 +312,7 @@ bool parseDouble(const std::string& input, double& output) {
 void FormGPS::FindLatLon(QString filename)
 {
     qDebug() << "Finding average Lat/Lon from KML file:" << filename;
+    latK = lonK = 0;   // a failed parse must not reuse the previous field's centre
 
     QFile file(filename);
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
@@ -519,6 +530,10 @@ void FormGPS::field_new_from_KML(QString field_name, QString file_name) {
     pn.setLatStart(latK);
     // Phase 6.3.1: Use PropertyWrapper for safe property access
     pn.setLonStart(lonK);
+    if (!newFieldOriginOk()) {
+        abortNewField();
+        return;
+    }
     if (SimInterface::instance()->isRunning())
         {
             pn.latitude = pn.latStart();
@@ -591,6 +606,7 @@ void FormGPS::field_new_from_server(QString field_name, QString json_data) {
 
     if (validCount == 0) {
         qWarning() << "No valid coordinates in server field data";
+        abortNewField();
         return;
     }
 
@@ -599,6 +615,10 @@ void FormGPS::field_new_from_server(QString field_name, QString json_data) {
 
     pn.setLatStart(latK);
     pn.setLonStart(lonK);
+    if (!newFieldOriginOk()) {
+        abortNewField();
+        return;
+    }
     if (SimInterface::instance()->isRunning()) {
         pn.latitude = pn.latStart();
         pn.longitude = pn.lonStart();

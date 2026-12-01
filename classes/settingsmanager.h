@@ -65,6 +65,9 @@ public:
     // Phase 1: string variants + GeoPackage-backed field profile
     QString toJsonString();
     bool loadJsonString(const QString &json);
+    // Drop device-state keys (sim position, sim on/off) that must not live
+    // in a field profile: loading them would move the simulator or flip modes.
+    static QString stripFieldProfileKeys(const QString &json);
     void setActiveStoreFieldProfile(int fieldId);
     int activeStoreFieldProfile() const;
     void clearActiveStoreFieldProfile();

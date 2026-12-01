@@ -242,8 +242,17 @@ void SettingsManager::setActiveStoreFieldProfile(int fieldId)
     if (fieldId > 0) {
         FieldRecord rec;
         if (FieldStore::instance()->fieldById(fieldId, rec) && !rec.settingsJson.isEmpty())
-            loadJsonString(rec.settingsJson);
+            loadJsonString(stripFieldProfileKeys(rec.settingsJson));
     }
+}
+
+QString SettingsManager::stripFieldProfileKeys(const QString &json)
+{
+    QJsonObject j = QJsonDocument::fromJson(json.toUtf8()).object();
+    j.remove(QStringLiteral("gps/simLatitude"));
+    j.remove(QStringLiteral("gps/simLongitude"));
+    j.remove(QStringLiteral("menu/isSimulatorOn"));
+    return QString::fromUtf8(QJsonDocument(j).toJson(QJsonDocument::Compact));
 }
 
 int SettingsManager::activeStoreFieldProfile() const
@@ -365,7 +374,8 @@ void SettingsManager::initDebounceTimers()
         // Phase 1: GeoPackage-backed field profile takes precedence over file
         if (m_activeStoreFieldId > 0) {
             m_qsettings->sync();
-            FieldStore::instance()->setFieldSettingsJson(m_activeStoreFieldId, toJsonString());
+            FieldStore::instance()->setFieldSettingsJson(m_activeStoreFieldId,
+                                                         stripFieldProfileKeys(toJsonString()));
             return;
         }
         QString profilePath = getActiveFieldProfile();

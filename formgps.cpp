@@ -286,7 +286,10 @@ void FormGPS::ResetGPSState(bool toSimMode)
     Backend::instance()->m_fixFrame.sentenceCounter = 0;
 
     if (toSimMode) {
-        // Initialize with simulation coordinates
+        // Initialize with simulation coordinates (the sim may not have been
+        // started yet, so load its start point from settings first)
+        if (!SimInterface::instance()->isRunning())
+            SimInterface::instance()->loadStartPosition();
         pn.latitude = SimInterface::instance()->latitude;
         pn.longitude = SimInterface::instance()->longitude;
         pn.headingTrue = 0;
@@ -404,6 +407,7 @@ void FormGPS::tmrWatchdog_timeout()
     } else if (isSimulatorOn && ! SimInterface::instance()->isRunning() ) {
         qDebug() << "Starting up simulator.";
         // Old initialization removed - now done in ResetGPSState()
+        SimInterface::instance()->loadStartPosition();
         pn.latitude = SimInterface::instance()->latitude;
         pn.longitude = SimInterface::instance()->longitude;
         pn.headingTrue = 0;

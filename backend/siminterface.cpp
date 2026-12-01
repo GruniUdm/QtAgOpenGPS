@@ -7,6 +7,8 @@
 #include "recordedpath.h"
 #include "cvehicle.h"
 #include "glm.h"
+#include "fieldstore.h"
+#include <QDebug>
 
 SimInterface *SimInterface::s_instance = nullptr;
 QMutex SimInterface::s_mutex;
@@ -70,6 +72,19 @@ void SimInterface::CalculateNewPositionFromBearingDistance(double lat, double ln
 }
 
 
+void SimInterface::loadStartPosition() {
+    SettingsManager *settings = SettingsManager::instance();
+    latitude = settings->gps_simLatitude();
+    longitude = settings->gps_simLongitude();
+    if (!gpkg::isValidOrigin(latitude, longitude)) {
+        qWarning() << "Simulator start position" << latitude << longitude << "is invalid, using default";
+        latitude = 53.4360564;
+        longitude = -111.160047;
+        settings->setGps_simLatitude(latitude);
+        settings->setGps_simLongitude(longitude);
+    }
+}
+
 void SimInterface::startUp() {
     //start or reset timer
 
@@ -79,8 +94,7 @@ void SimInterface::startUp() {
     // actual calculations in FormGPS.
     simTimer.setTimerType(Qt::PreciseTimer);
 
-    latitude = SettingsManager::instance()->gps_simLatitude();
-    longitude = SettingsManager::instance()->gps_simLongitude();
+    loadStartPosition();
 
     simTimer.start(100); //10 hz
 }
@@ -145,7 +159,7 @@ void SimInterface::onTimeout() {
 
     temp = fabs(latitude * 100);
     temp -= ((int)(temp));
-    temp *= 00;
+    temp *= 100;
     double altitude = temp + 200;
 
     temp = fabs(longitude * 100);
@@ -211,7 +225,7 @@ void SimInterface::reset() {
 
 void SimInterface::rotate() {
     headingTrue += M_PI;
-    if (headingTrue > M_2_PI) {
-        headingTrue -= M_2_PI;
+    if (headingTrue > glm::twoPI) {
+        headingTrue -= glm::twoPI;
     }
 }

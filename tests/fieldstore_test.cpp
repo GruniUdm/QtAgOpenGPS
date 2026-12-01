@@ -79,6 +79,14 @@ void testGeoRef()
     GeoRef ref = makeGeoRef(53.5, -111.0);
     QPointF w = toWgs(ref, 0, ref.mPerDegreeLat);
     check(near(w.y(), 54.5, 1e-9), "georef", "1 deg northing = 1 deg lat");
+
+    check(isValidOrigin(56.5053805, 52.4812114) && isValidOrigin(53.4, -111.1)
+          && isValidOrigin(0.0, 52.5) && isValidOrigin(-33.9, 0.0),
+          "georef", "isValidOrigin accepts real positions");
+    check(!isValidOrigin(0.0, 0.0) && !isValidOrigin(1e-9, -1e-9)
+          && !isValidOrigin(91.0, 10.0) && !isValidOrigin(10.0, 181.0)
+          && !isValidOrigin(std::nan(""), 10.0),
+          "georef", "isValidOrigin rejects (0,0) and out-of-range");
 }
 
 void testStore(FieldStore &fs)

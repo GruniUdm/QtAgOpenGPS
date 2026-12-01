@@ -50,6 +50,10 @@ public:
     SIMPLE_BINDABLE_PROPERTY(double, steerAngleActual)
     SIMPLE_BINDABLE_PROPERTY(double, stepDistance)
 
+    // latitude/longitude <- gps/simLatitude/simLongitude; (0,0) is replaced
+    // by the default start point and written back so it does not persist
+    void loadStartPosition();
+
     Q_INVOKABLE void startUp();
     Q_INVOKABLE void shutDown();
 

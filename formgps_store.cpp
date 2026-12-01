@@ -342,9 +342,34 @@ bool FormGPS::fileOpenFieldFromStore(int fieldId, int flags, int jobId)
 // ===========================================================================
 // Create
 // ===========================================================================
+bool FormGPS::newFieldOriginOk()
+{
+    CNMEA &pn = *Backend::instance()->pn();
+    if (gpkg::isValidOrigin(pn.latStart(), pn.lonStart()))
+        return true;
+    qWarning() << "Refusing to create field" << currentFieldDirectory
+               << "with invalid origin" << pn.latStart() << pn.lonStart();
+    TimedMessageBox(8000, tr("No position"),
+                    tr("Field position is unknown (%1, %2). Wait for a GPS fix or set the simulator coordinates, then create the field again.")
+                        .arg(pn.latStart(), 0, 'f', 7).arg(pn.lonStart(), 0, 'f', 7));
+    return false;
+}
+
+// call without holding `lock` (JobClose takes it)
+void FormGPS::abortNewField()
+{
+    JobClose();
+    m_storeFieldId = -1;
+    m_storeJobId = -1;
+    m_newFieldJob = {};
+    SettingsManager::instance()->setF_currentDir("Default");
+}
+
 int FormGPS::storeCreateField()
 {
     CNMEA &pn = *Backend::instance()->pn();
+    qDebug() << "storeCreateField:" << currentFieldDirectory
+             << "origin" << qSetRealNumberPrecision(10) << pn.latStart() << pn.lonStart();
     FieldRecord rec;
     rec.name = currentFieldDirectory;
     rec.originLat = pn.latStart();
@@ -607,7 +632,8 @@ void FormGPS::storeSaveElevation()
 void FormGPS::storeSaveSettings()
 {
     if (m_storeFieldId <= 0) return;
-    FieldStore::instance()->setFieldSettingsJson(m_storeFieldId, SettingsManager::instance()->toJsonString());
+    FieldStore::instance()->setFieldSettingsJson(m_storeFieldId,
+        SettingsManager::stripFieldProfileKeys(SettingsManager::instance()->toJsonString()));
     FieldRecord rec;
     if (FieldStore::instance()->fieldById(m_storeFieldId, rec)) {
         BACKEND_TRACK(track);
@@ -935,6 +961,23 @@ bool FormGPS::storeImportFieldFromJson(const QString &fieldName, const QJsonObje
     QJsonObject startFix = field["startFix"].toObject();
     double latStart = startFix["lat"].toDouble();
     double lonStart = startFix["lon"].toDouble();
+    if (!gpkg::isValidOrigin(latStart, lonStart)) {
+        // missing/zero startFix: anchor on the first boundary vertex instead
+        const QJsonArray polys = root["boundary"].toObject()["polygons"].toArray();
+        const QJsonArray pts = polys.isEmpty() ? QJsonArray()
+                                               : polys[0].toObject()["points"].toArray();
+        const QJsonArray p0 = pts.isEmpty() ? QJsonArray() : pts[0].toArray();
+        if (p0.size() >= 2) {
+            latStart = p0[0].toDouble();
+            lonStart = p0[1].toDouble();
+        }
+        if (!gpkg::isValidOrigin(latStart, lonStart)) {
+            qWarning() << "storeImportFieldFromJson:" << fieldName << "has no valid origin, refusing import";
+            return false;
+        }
+        qWarning() << "storeImportFieldFromJson:" << fieldName
+                   << "invalid startFix, using first boundary point" << latStart << lonStart;
+    }
     gpkg::GeoRef ref = gpkg::makeGeoRef(latStart, lonStart);
     auto toLocal = [&ref](double lat, double lon, double &e, double &n) {
         gpkg::toLocal(ref, lat, lon, e, n);

@@ -196,6 +196,13 @@ void toLocal(const GeoRef &ref, double lat, double lon, double &easting, double 
     easting = (lon - ref.lonStart) * mPerDegreeLon(lat);
 }
 
+bool isValidOrigin(double lat, double lon)
+{
+    if (!std::isfinite(lat) || !std::isfinite(lon)) return false;
+    if (std::fabs(lat) > 90.0 || std::fabs(lon) > 180.0) return false;
+    return std::fabs(lat) > 1e-6 || std::fabs(lon) > 1e-6;
+}
+
 } // namespace gpkg
 
 // ===========================================================================

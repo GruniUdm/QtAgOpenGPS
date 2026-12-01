@@ -54,6 +54,8 @@ GeoRef makeGeoRef(double latStart, double lonStart);
 double mPerDegreeLon(double lat);
 QPointF toWgs(const GeoRef &ref, double easting, double northing); // -> (lon, lat)
 void toLocal(const GeoRef &ref, double lat, double lon, double &easting, double &northing);
+// false for (0,0)-ish or out-of-range origins (no GPS fix / sim never positioned)
+bool isValidOrigin(double lat, double lon);
 
 } // namespace gpkg
 

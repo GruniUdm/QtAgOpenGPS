@@ -521,6 +521,10 @@ public:
     struct NewJobInfo { QString workType, taskName, notes; };
     NewJobInfo m_newFieldJob;
     int storeCreateField();
+    // A new field's origin is latStart/lonStart at creation; (0,0) means no
+    // fix yet and would place the field (and its RTKBase geozone) at null island.
+    bool newFieldOriginOk();
+    void abortNewField();
     // Phase 3: job lifecycle
     int storeStartNewJob(const QString &workType, const QString &notes, const QString &taskName);
     bool storeResumeJob(int jobId);
@@ -684,7 +688,7 @@ private:
     double m_lastKnownLatitude = 0;
     double m_lastKnownLongitude = 0;
     const double GPS_JUMP_THRESHOLD_KM = 1.0;  // 1 km threshold for jump detection
-    double latK, lonK = 0.0;
+    double latK = 0.0, lonK = 0.0;
 
 private:
     void setupGui();
