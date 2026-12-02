@@ -984,7 +984,7 @@ QList<JobSummary> FieldStore::jobsForField(int fieldId)
     QList<JobSummary> out;
     withReadDb([&](QSqlDatabase &db) {
         QSqlQuery q(db);
-        q.prepare(QStringLiteral("SELECT id,field_id,task_name,work_type,last_opened_at,status,area_worked"
+        q.prepare(QStringLiteral("SELECT id,field_id,task_name,work_type,last_opened_at,status,area_worked,started_at"
                                  " FROM jobs WHERE field_id=? ORDER BY last_opened_at DESC, id DESC"));
         q.addBindValue(fieldId);
         if (!q.exec()) return false;
@@ -997,6 +997,7 @@ QList<JobSummary> FieldStore::jobsForField(int fieldId)
             s.lastOpenedAt = q.value(4).toString();
             s.status = q.value(5).toString();
             s.areaWorked = q.value(6).toDouble();
+            s.startedAt = q.value(7).toString();
             out.append(s);
         }
         return true;

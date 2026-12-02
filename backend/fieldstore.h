@@ -133,7 +133,7 @@ struct JobRec {
 struct JobSummary {
     int id = -1;
     int fieldId = -1;
-    QString taskName, workType, lastOpenedAt, status;
+    QString taskName, workType, lastOpenedAt, startedAt, status;
     double areaWorked = 0;
 };
 

@@ -1382,10 +1382,6 @@ Window {
                 id: fieldOpen
                 x: 100
             }
-            Field.StartWorkSession{
-                id: startWorkSession
-                x: 100
-            }
             Field.Flags{
                 id: flags
             }

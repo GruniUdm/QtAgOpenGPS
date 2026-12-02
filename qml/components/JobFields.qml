@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GNU General Public License v3.0 or later
 //
 // Job (work session) details: work type, task name and notes. Used by the
-// field-create dialogs (first job of the new field) and StartWorkSession.
+// field-create dialogs (first job of the new field) and FieldOpen.
 // The task name follows "YYYY-MM-DD_<work type>" until the user edits it.
 import QtQuick
 import QtQuick.Controls.Fusion

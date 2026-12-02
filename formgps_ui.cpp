@@ -409,7 +409,7 @@ void FormGPS::fieldOpen(const QString& fieldName) {
     field_open(fieldName);
 }
 
-// Phase 3: job-aware open variants used by StartWorkSession.qml
+// Phase 3: job-aware open variants used by FieldOpen.qml
 void FormGPS::fieldOpenOnly(const QString& fieldName) {
     FileSaveEverythingBeforeClosingField(false);
     if (FileOpenField(fieldName, -1, -1) && m_storeFieldId <= 0)
@@ -448,6 +448,7 @@ void FormGPS::fieldRequestJobList(const QString& fieldName) {
             m["taskName"] = j.taskName;
             m["workType"] = j.workType;
             m["lastOpenedAt"] = j.lastOpenedAt;
+            m["startedAt"] = j.startedAt;
             m["status"] = j.status;
             m["areaWorked"] = j.areaWorked;
             list.append(m);

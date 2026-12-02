@@ -383,7 +383,7 @@ int FormGPS::storeCreateField()
     m_storeJobId = -1;
     // A brand-new field starts its first work session so mapping works
     // immediately, using the job details entered in the create dialog
-    // (the StartWorkSession UI can also create further jobs).
+    // (the Open Field dialog can also create further jobs).
     const NewJobInfo job = m_newFieldJob;
     m_newFieldJob = {};
     if (id > 0) {

@@ -86,6 +86,7 @@ Drawer {
             IconButtonTextBeside{
                 objectName: "btnFieldFromExisting"
                 isChecked: false
+                visible: false
                 text: qsTr("From Existing")
                 icon.source: prefix + "/images/FileExisting.png"
                 onClicked: {
@@ -145,7 +146,7 @@ Drawer {
                 icon.source: prefix + "/images/FileOpen.png"
                 onClicked: {
                     fieldMenu.visible = false
-                    startWorkSession.open();
+                    fieldOpen.show();
                 }
             }
         }

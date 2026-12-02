@@ -21,6 +21,9 @@ ListView {
 
     property int sortBy: 1 //1 = name, 2 = distance, negative is reverse
 
+    // the user tapped a row; the owner decides what to do with it
+    signal fieldActivated(string fieldName)
+
     onSortByChanged: sort()
 
     function clear_selection() {
@@ -276,6 +279,7 @@ ListView {
             onClicked: {
                 tableView.currentIndex = fieldDelegate.index
                 tableView.currentFieldName = fieldDelegate.name
+                tableView.fieldActivated(fieldDelegate.name)
             }
         }
     }
