@@ -6,6 +6,8 @@ menu_language|menu/language|"en"|QString|
 feature_isOffsetFixOn|feature/isOffsetFixOn|false|bool|
 # KEEP OFFSET FIX ON - persist GPS drift offset across field sessions
 feature_isKeepOffsetFixOn|feature/isKeepOffsetFixOn|false|bool|
+# TERMS OF USE - accepted for the current run only (5th field = session, never saved to ini)
+feature_isTermsAccepted|feature/isTermsAccepted|false|bool|session
 ab_lineLength|ab/lineLength|1600|double|
 ardMac_hydLowerTime|ardMac/hydLowerTime|4|int|
 ardMac_hydRaiseTime|ardMac/hydRaiseTime|3|int|

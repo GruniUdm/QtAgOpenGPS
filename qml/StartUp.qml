@@ -147,7 +147,12 @@ Rectangle{
         Comp.IconButtonTransparent{
 			id: ok
             icon.source: prefix + "/images/OK64.png"
-            onClicked: startUp.visible = false
+            onClicked: {
+                // Session-only acceptance: this is not written to the settings
+                // file, so the screen is shown again on the next launch. The
+                // change also starts the Android permission requests.
+                SettingsManager.feature_isTermsAccepted = true
+            }
             Text{
                 text: qsTr("I Agree to the Terms<br> and Conditions")
                 font.pointSize: 13

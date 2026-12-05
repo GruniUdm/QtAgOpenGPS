@@ -6,7 +6,7 @@
 #include "settingsmanager.h"
 
 // Generated implementations with Qt6 + QSettings persistence
-// Total implementations: 449
+// Total implementations: 450
 
 
 // QString Implementations (64 properties)
@@ -76,9 +76,10 @@ SETTINGS_PROPERTY_STRING_IMPL(transport_yield, transport, "transport/yield", "UD
 SETTINGS_PROPERTY_STRING_IMPL(transport_machine, transport, "transport/machine", "UDP", setTransport_machine)
 
 
-// bool Implementations (143 properties)
+// bool Implementations (144 properties)
 SETTINGS_PROPERTY_IMPL(bool, feature_isOffsetFixOn, feature, "feature/isOffsetFixOn", false, setFeature_isOffsetFixOn)
 SETTINGS_PROPERTY_IMPL(bool, feature_isKeepOffsetFixOn, feature, "feature/isKeepOffsetFixOn", false, setFeature_isKeepOffsetFixOn)
+SETTINGS_PROPERTY_SESSION_IMPL(bool, feature_isTermsAccepted, feature, setFeature_isTermsAccepted)
 SETTINGS_PROPERTY_IMPL(bool, ardMac_isDanFoss, ardMac, "ardMac/isDanFoss", false, setArdMac_isDanFoss)
 SETTINGS_PROPERTY_IMPL(bool, ardMac_isHydEnabled, ardMac, "ardMac/isHydEnabled", 0, setArdMac_isHydEnabled)
 SETTINGS_PROPERTY_IMPL(bool, as_isAutoSteerAutoOn, as, "as/isAutoSteerAutoOn", false, setAs_isAutoSteerAutoOn)

@@ -7,12 +7,13 @@
 
 void SettingsManager::initializeFromSettings()
 {
-    // Load all 449 properties from QSettings with default fallback
+    // Load all 450 properties from QSettings with default fallback
     // IMPORTANT: Uses QSettings second parameter for defaults (not hardcoded 0/false)
 
     m_menu_language.setValue(m_qsettings->value("menu/language", "en").toString());
     m_feature_isOffsetFixOn.setValue(m_qsettings->value("feature/isOffsetFixOn", false).toBool());
     m_feature_isKeepOffsetFixOn.setValue(m_qsettings->value("feature/isKeepOffsetFixOn", false).toBool());
+    // feature_isTermsAccepted: session-only, not loaded from QSettings
     m_ab_lineLength.setValue(m_qsettings->value("ab/lineLength", 1600).toDouble());
     m_ardMac_hydLowerTime.setValue(m_qsettings->value("ardMac/hydLowerTime", 4).toInt());
     m_ardMac_hydRaiseTime.setValue(m_qsettings->value("ardMac/hydRaiseTime", 3).toInt());
@@ -561,5 +562,5 @@ void SettingsManager::initializeFromSettings()
     m_transport_machine.setValue(m_qsettings->value("transport/machine", "UDP").toString());
 
     // All properties loaded with proper defaults
-    qDebug() << "SettingsManager: initialized" << 449 << "properties from" << m_qsettings->fileName();
+    qDebug() << "SettingsManager: initialized" << 450 << "properties from" << m_qsettings->fileName();
 }

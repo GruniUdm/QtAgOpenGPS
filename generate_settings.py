@@ -26,18 +26,22 @@ def load_properties(config_file: str) -> List[Dict[str, str]]:
             if not line or line.startswith('#'):
                 continue
 
-            # Split by | and handle trailing |
-            parts = [p.strip() for p in line.split('|') if p.strip()]
+            # Split by |, keep the optional 5th field (session-only marker)
+            raw = line.split('|')
+            parts = [p.strip() for p in raw[:4]]
 
-            if len(parts) != 4:
-                print(f"WARNING: Line {line_num} invalid format (expected 4 fields, got {len(parts)}): {line}")
+            if len(parts) != 4 or not all(parts):
+                print(f"WARNING: Line {line_num} invalid format (expected 4 fields, got {len(raw)}): {line}")
                 continue
 
             prop = {
                 'name': parts[0],
                 'iniKey': parts[1],
                 'defaultValue': parts[2],
-                'type': parts[3]
+                'type': parts[3],
+                # 5th field "session": value lives only in memory for this run.
+                # It is never written to QSettings and never restored on start.
+                'session': len(raw) > 4 and raw[4].strip().lower() == 'session'
             }
             properties.append(prop)
 
@@ -196,7 +200,8 @@ def generate_properties_declarations_file(properties: List[Dict[str, str]], outp
         for prop in props:
             setter_name = generate_setter_name(prop["name"])
 
-            # Use DECLARATIONS macros only
+            # Type-appropriate declaration (session-only differs only in the
+            # generated implementation, the QML-facing declaration is identical)
             if prop_type == 'QString':
                 content += f'SETTINGS_PROPERTY_STRING_DECLARATIONS({prop["name"]}, {setter_name})\n'
             elif prop_type == 'QColor':
@@ -249,6 +254,11 @@ def generate_implementations_file(properties: List[Dict[str, str]], output_file:
             formatted_default = format_default_value(prop_type, prop['defaultValue'])
             setter_name = generate_setter_name(prop["name"])
             iniGroup = prop["iniKey"].split('/')[0]
+
+            # Session-only properties keep their default and are never persisted
+            if prop.get('session'):
+                content += f'SETTINGS_PROPERTY_SESSION_IMPL({prop_type}, {prop["name"]}, {iniGroup}, {setter_name})\n'
+                continue
 
             # Use IMPLEMENTATION macros
             if prop_type == 'QString':
@@ -309,6 +319,12 @@ void SettingsManager::initializeFromSettings()
 
     for prop in properties:
         formatted_default = format_default_value(prop['type'], prop['defaultValue'])
+
+        # Session-only properties never read QSettings; the member keeps its
+        # compile-time default for the whole run.
+        if prop.get('session'):
+            content += f'    // {prop["name"]}: session-only, not loaded from QSettings\n'
+            continue
 
         if prop['type'] == 'QVector<int>':
             # Convert QStringList from INI to QVector<int> with proper default

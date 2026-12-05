@@ -6,7 +6,7 @@
 #include "settingsmanager_macros.h"
 
 // Generated Q_PROPERTY declarations with Qt6 bindable support
-// Total properties: 449
+// Total properties: 450
 
 
 // QString Properties (64 properties) - DECLARATIONS ONLY
@@ -75,9 +75,10 @@ SETTINGS_PROPERTY_STRING_DECLARATIONS(transport_rateControl, setTransport_rateCo
 SETTINGS_PROPERTY_STRING_DECLARATIONS(transport_yield, setTransport_yield)
 SETTINGS_PROPERTY_STRING_DECLARATIONS(transport_machine, setTransport_machine)
 
-// bool Properties (143 properties) - DECLARATIONS ONLY
+// bool Properties (144 properties) - DECLARATIONS ONLY
 SETTINGS_PROPERTY_DECLARATIONS(bool, feature_isOffsetFixOn, setFeature_isOffsetFixOn)
 SETTINGS_PROPERTY_DECLARATIONS(bool, feature_isKeepOffsetFixOn, setFeature_isKeepOffsetFixOn)
+SETTINGS_PROPERTY_DECLARATIONS(bool, feature_isTermsAccepted, setFeature_isTermsAccepted)
 SETTINGS_PROPERTY_DECLARATIONS(bool, ardMac_isDanFoss, setArdMac_isDanFoss)
 SETTINGS_PROPERTY_DECLARATIONS(bool, ardMac_isHydEnabled, setArdMac_isHydEnabled)
 SETTINGS_PROPERTY_DECLARATIONS(bool, as_isAutoSteerAutoOn, setAs_isAutoSteerAutoOn)

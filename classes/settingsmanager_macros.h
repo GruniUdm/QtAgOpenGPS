@@ -56,6 +56,21 @@
         return &m_##name; \
     }
 
+// Session-only property: the value lives in memory for the current run and is
+// never written to QSettings, so every launch starts from the default again.
+// Used for state that must not outlive the session (e.g. the terms acceptance).
+#define SETTINGS_PROPERTY_SESSION_IMPL(type, name, iniGroup, setterName) \
+    type SettingsManager::name() const { \
+        return m_##name.value(); \
+    } \
+    void SettingsManager::setterName(const type& value) { \
+        m_##name.setValue(value); \
+        emit iniGroup##GroupChanged(); \
+    } \
+    QBindable<type> SettingsManager::bindable##name() { \
+        return &m_##name; \
+    }
+
 // Specialized implementation macros
 #define SETTINGS_PROPERTY_STRING_IMPL(name, iniGroup, iniKey, defaultVal, setterName) \
     SETTINGS_PROPERTY_IMPL(QString, name, iniGroup, iniKey, QString(defaultVal), setterName)

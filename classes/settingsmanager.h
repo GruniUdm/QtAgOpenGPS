@@ -86,11 +86,12 @@ public:
     #include "settingsmanager_properties.h"
 
 signals:
-    // ===== GENERATED NOTIFY SIGNALS (449 signals) =====
+    // ===== GENERATED NOTIFY SIGNALS (450 signals) =====
     // Required for Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS signal references
     void menu_languageChanged();
     void feature_isOffsetFixOnChanged();
     void feature_isKeepOffsetFixOnChanged();
+    void feature_isTermsAcceptedChanged();
     void ab_lineLengthChanged();
     void ardMac_hydLowerTimeChanged();
     void ardMac_hydRaiseTimeChanged();

@@ -31,6 +31,7 @@ Q_IMPORT_PLUGIN(AogGeoPlugin)
 #ifdef Q_OS_ANDROID
 #include <QJniObject>
 #include <QJniEnvironment>
+#include "classes/androidpermissionflow.h"
 #endif
 
 Q_LOGGING_CATEGORY (mainLog, "main.qtagopengps")
@@ -76,37 +77,6 @@ int main(int argc, char *argv[])
                 serviceName.object());
 
             if (powerManager.isValid()) {
-                // Check if battery optimization is disabled
-                QJniObject packageName = activity.callObjectMethod(
-                    "getPackageName",
-                    "()Ljava/lang/String;");
-
-                bool isIgnoringBatteryOptimizations = powerManager.callMethod<jboolean>(
-                    "isIgnoringBatteryOptimizations",
-                    "(Ljava/lang/String;)Z",
-                    packageName.object<jstring>());
-
-                if (!isIgnoringBatteryOptimizations) {
-                    qDebug(mainLog) << "Battery optimization is enabled - opening settings for user to disable it";
-
-                    // Open battery optimization settings
-                    QJniObject intent("android/content/Intent", "(Ljava/lang/String;)V",
-                        QJniObject::fromString("android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS").object());
-
-                    QJniObject uri = QJniObject::callStaticObjectMethod(
-                        "android/net/Uri",
-                        "parse",
-                        "(Ljava/lang/String;)Landroid/net/Uri;",
-                        QJniObject::fromString("package:org.qtagopengps.qtagopengps").object());
-
-                    intent.callObjectMethod("setData", "(Landroid/net/Uri;)Landroid/content/Intent;", uri.object());
-
-                    activity.callMethod<void>("startActivity", "(Landroid/content/Intent;)V", intent.object());
-                    qDebug(mainLog) << "Battery optimization settings opened";
-                } else {
-                    qDebug(mainLog) << "Battery optimization already disabled - app can run unrestricted";
-                }
-
                 // PARTIAL_WAKE_LOCK = 1 (keeps CPU running but allows screen to turn off)
                 QJniObject tag = QJniObject::fromString("QtAgOpenGPS:WakeLock");
                 QJniObject wakeLock = powerManager.callObjectMethod(
@@ -121,95 +91,11 @@ int main(int argc, char *argv[])
                 }
             }
 
-            // Create and show a persistent notification to indicate the app is running
-            // This helps prevent Android from killing the app
-            QJniObject notificationService = QJniObject::getStaticObjectField(
-                "android/content/Context",
-                "NOTIFICATION_SERVICE",
-                "Ljava/lang/String;");
-
-            QJniObject notificationManager = activity.callObjectMethod(
-                "getSystemService",
-                "(Ljava/lang/String;)Ljava/lang/Object;",
-                notificationService.object());
-
-            if (notificationManager.isValid()) {
-                // Check Android version
-                jint sdkInt = QJniObject::getStaticField<jint>("android/os/Build$VERSION", "SDK_INT");
-
-                // Create notification channel for Android 8.0+ (API 26+)
-                if (sdkInt >= 26) {
-                    QJniObject channelId = QJniObject::fromString("qtagopengps_service");
-                    QJniObject channelName = QJniObject::fromString("QtAgOpenGPS Service");
-                    jint importance = 2; // IMPORTANCE_LOW - no sound
-
-                    QJniObject channel("android/app/NotificationChannel",
-                        "(Ljava/lang/String;Ljava/lang/CharSequence;I)V",
-                        channelId.object<jstring>(),
-                        channelName.object<jstring>(),
-                        importance);
-
-                    QJniObject description = QJniObject::fromString("Shows when QtAgOpenGPS is running");
-                    channel.callMethod<void>("setDescription", "(Ljava/lang/String;)V",
-                        description.object<jstring>());
-
-                    notificationManager.callMethod<void>("createNotificationChannel",
-                        "(Landroid/app/NotificationChannel;)V",
-                        channel.object());
-                }
-
-                // Create notification builder
-                QJniObject builder;
-                if (sdkInt >= 26) {
-                    QJniObject channelId = QJniObject::fromString("qtagopengps_service");
-                    builder = QJniObject("android/app/Notification$Builder",
-                        "(Landroid/content/Context;Ljava/lang/String;)V",
-                        activity.object(),
-                        channelId.object<jstring>());
-                } else {
-                    builder = QJniObject("android/app/Notification$Builder",
-                        "(Landroid/content/Context;)V",
-                        activity.object());
-                }
-
-                // Set notification content
-                QJniObject title = QJniObject::fromString("QtAgOpenGPS Running");
-                QJniObject text = QJniObject::fromString("GPS guidance active");
-
-                builder.callObjectMethod("setContentTitle",
-                    "(Ljava/lang/CharSequence;)Landroid/app/Notification$Builder;",
-                    title.object());
-                builder.callObjectMethod("setContentText",
-                    "(Ljava/lang/CharSequence;)Landroid/app/Notification$Builder;",
-                    text.object());
-
-                // Get the application icon from the manifest
-                QJniObject appInfo = activity.callObjectMethod("getApplicationInfo",
-                    "()Landroid/content/pm/ApplicationInfo;");
-                jint iconResId = appInfo.getField<jint>("icon");
-
-                qDebug(mainLog) << "Using application icon resource ID:" << iconResId;
-
-                builder.callObjectMethod("setSmallIcon",
-                    "(I)Landroid/app/Notification$Builder;",
-                    iconResId);
-
-                // Set ongoing = true to make it persistent
-                builder.callObjectMethod("setOngoing",
-                    "(Z)Landroid/app/Notification$Builder;",
-                    true);
-
-                // Build and show notification
-                QJniObject notification = builder.callObjectMethod("build",
-                    "()Landroid/app/Notification;");
-
-                notificationManager.callMethod<void>("notify",
-                    "(ILandroid/app/Notification;)V",
-                    1, // notification ID
-                    notification.object());
-
-                qDebug(mainLog) << "Persistent notification created - app marked as running in background";
-            }
+            // Runtime permission requests are handled by AndroidPermissionFlow
+            // once the operator accepts the terms. The notification is shown
+            // here as well: on Android 13+ it only appears after the flow got
+            // POST_NOTIFICATIONS, which calls showPersistentNotification() again.
+            AndroidPermissionFlow::showPersistentNotification();
         }
     });
 #endif
@@ -315,126 +201,20 @@ int main(int argc, char *argv[])
     extern void qml_register_types_AOG();
     qml_register_types_AOG();
 
+    // Runtime permissions are requested by AndroidPermissionFlow, and only
+    // after the operator accepts the terms of use: the system dialogs must not
+    // pop up over the agreement screen. The acceptance is session-only and the
+    // flag starts false on every launch, so the flow always waits for it.
 #ifdef Q_OS_ANDROID
-    // Request storage permissions for accessing Documents folder on Android
-    // Use QTimer to defer the request slightly to ensure proper context
-    QTimer::singleShot(100, []() {
-        qDebug(mainLog) << "Checking storage permissions...";
-
-        // Check Android version
-        jint sdkInt = QJniObject::getStaticField<jint>("android/os/Build$VERSION", "SDK_INT");
-        qDebug(mainLog) << "Android SDK version:" << sdkInt;
-
-        bool hasPermission = false;
-
-        if (sdkInt >= 30) { // Android 11+
-            // Check for MANAGE_EXTERNAL_STORAGE permission
-            hasPermission = QJniObject::callStaticMethod<jboolean>(
-                "android/os/Environment",
-                "isExternalStorageManager",
-                "()Z");
-            qDebug(mainLog) << "MANAGE_EXTERNAL_STORAGE permission:" << hasPermission;
-
-            if (!hasPermission) {
-                qDebug(mainLog) << "Opening Settings to request MANAGE_EXTERNAL_STORAGE...";
-
-                // For Android 11+, need to open Settings for MANAGE_EXTERNAL_STORAGE
-                QJniObject activity = QJniObject::callStaticObjectMethod(
-                    "org/qtproject/qt/android/QtNative",
-                    "activity",
-                    "()Landroid/app/Activity;");
-
-                if (activity.isValid()) {
-                    QJniObject intent("android/content/Intent", "(Ljava/lang/String;)V",
-                        QJniObject::fromString("android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION").object());
-
-                    QJniObject uri = QJniObject::callStaticObjectMethod(
-                        "android/net/Uri",
-                        "parse",
-                        "(Ljava/lang/String;)Landroid/net/Uri;",
-                        QJniObject::fromString("package:org.qtagopengps.qtagopengps").object());
-
-                    intent.callObjectMethod("setData", "(Landroid/net/Uri;)Landroid/content/Intent;", uri.object());
-
-                    activity.callMethod<void>("startActivity", "(Landroid/content/Intent;)V", intent.object());
-                    qDebug(mainLog) << "Settings activity started";
-                }
-            }
-        } else { // Android 10 and below
-            QJniObject activity = QJniObject::callStaticObjectMethod(
-                "org/qtproject/qt/android/QtNative",
-                "activity",
-                "()Landroid/app/Activity;");
-
-            if (activity.isValid()) {
-                auto checkPermission = [&](const char* perm) -> bool {
-                    QJniObject permStr = QJniObject::fromString(perm);
-                    jint res = activity.callMethod<jint>("checkSelfPermission", "(Ljava/lang/String;)I",
-                                                         permStr.object<jstring>());
-                    qDebug(mainLog) << perm << "check result:" << res << "(0 = granted)";
-                    return (res == 0);
-                };
-
-                hasPermission = checkPermission("android.permission.READ_EXTERNAL_STORAGE")
-                             && checkPermission("android.permission.WRITE_EXTERNAL_STORAGE");
-
-                if (!hasPermission) {
-                    qDebug(mainLog) << "Storage permissions not granted for Android <11, requesting...";
-
-                    QJniEnvironment env;
-                    const int permCount = 2;
-                    jobjectArray permArray = env->NewObjectArray(
-                        permCount,
-                        env->FindClass("java/lang/String"),
-                        nullptr);
-
-                    jstring readPerm = env->NewStringUTF("android.permission.READ_EXTERNAL_STORAGE");
-                    jstring writePerm = env->NewStringUTF("android.permission.WRITE_EXTERNAL_STORAGE");
-                    env->SetObjectArrayElement(permArray, 0, readPerm);
-                    env->SetObjectArrayElement(permArray, 1, writePerm);
-                    env->DeleteLocalRef(readPerm);
-                    env->DeleteLocalRef(writePerm);
-
-                    activity.callMethod<void>("requestPermissions",
-                        "([Ljava/lang/String;I)V",
-                        permArray,
-                        1001);
-
-                    env->DeleteLocalRef(permArray);
-                }
-            }
-        }
-
-        if (hasPermission) {
-            qDebug(mainLog) << "Storage permissions already granted";
-        }
+    QObject::connect(SettingsManager::instance(),
+                     &SettingsManager::feature_isTermsAcceptedChanged,
+                     qApp, []() {
+        if (SettingsManager::instance()->feature_isTermsAccepted())
+            AndroidPermissionFlow::start();
     });
+    if (SettingsManager::instance()->feature_isTermsAccepted())
+        AndroidPermissionFlow::start();
 #endif
-
-    // Request location permissions for GPS functionality
-    // Use Always availability to get background location access
-    QLocationPermission locationPermission;
-    locationPermission.setAccuracy(QLocationPermission::Precise);
-    locationPermission.setAvailability(QLocationPermission::Always);
-
-    switch (a.checkPermission(locationPermission)) {
-    case Qt::PermissionStatus::Undetermined:
-        qDebug(mainLog) << "Location permission undetermined, requesting...";
-        a.requestPermission(locationPermission, [](const QPermission &permission) {
-            if (qApp->checkPermission(permission) == Qt::PermissionStatus::Granted) {
-                qDebug(mainLog) << "Location permission granted";
-            } else {
-                qWarning() << "Location permission denied - GPS functionality will not work";
-            }
-        });
-        break;
-    case Qt::PermissionStatus::Denied:
-        qWarning() << "Location permission denied - GPS functionality will not work";
-        break;
-    case Qt::PermissionStatus::Granted:
-        qDebug(mainLog) << "Location permission already granted";
-        break;
-    }
 
     FormGPS *w = new FormGPS();
     if (!w) {

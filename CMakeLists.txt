@@ -452,6 +452,7 @@ qt_add_qml_module(QtAgOpenGPS
     SOURCES backend/devicemanager.h backend/devicemanager.cpp
     SOURCES classes/bluetoothserialdevice.h classes/bluetoothserialdevice.cpp
     SOURCES classes/bluetoothscanner.h classes/bluetoothscanner.cpp
+    SOURCES classes/androidpermissionflow.h classes/androidpermissionflow.cpp
     SOURCES classes/devicefactory.h classes/devicefactory.cpp
     SOURCES classes/androidserial/androidserialport.h classes/androidserial/androidserialport.cpp
     SOURCES classes/androidserial/androidcanserialport.h classes/androidserial/androidcanserialport.cpp

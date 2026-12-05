@@ -1042,11 +1042,10 @@ Window {
             visible: false
         }
 
-        StartUp{ //splash we show on startup
+        StartUp{ //terms of use, shown on every launch until accepted for this run
             id: startUp
             z:10
-            //visible: true
-            visible: false  //no reason to look at this until release
+            visible: !SettingsManager.feature_isTermsAccepted
         }
 
 
