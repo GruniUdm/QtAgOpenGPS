@@ -150,6 +150,7 @@ private:
 public slots:
     void on_autoBtnChanged();
     void onSectionButtonStatechanged(int toolIndex, int sectionButtonNo, SectionState::State new_state);
+    void onJobStartedChanged();
     void resetTool();
 
 signals:

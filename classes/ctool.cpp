@@ -155,6 +155,10 @@ CTool::CTool()
     connect(Backend::instance(), &Backend::resetTool,
             this, &CTool::resetTool);
 
+    //sections must not survive the job they belong to
+    connect(Backend::instance(), &Backend::isJobStartedChanged,
+            this, &CTool::onJobStartedChanged);
+
     //load our local cached copies whenever the settings change
     connect(SettingsManager::instance(), &SettingsManager::toolGroupChanged, this, &CTool::loadSettings);
     connect(SettingsManager::instance(), &SettingsManager::vehicleGroupChanged, this, &CTool::loadSettings);
@@ -1357,7 +1361,8 @@ void CTool::on_autoBtnChanged() {
 
     // When Master Auto button activated, set all sections to Auto mode
     // This allows automatic section activation based on boundary and coverage
-    // Only changes sections currently in Off state - respects manual On state
+    // Only changes sections currently in Off state - respects manual On state.
+    // Guarded by isJobStarted(): there is nothing to auto-drive without a job.
     if (autoBtnState == SectionState::Auto && Backend::instance()->isJobStarted()) {
         for (int j = 0; j < numOfSections; j++) {
             if (sectionButtonState[j] == SectionState::Off) {
@@ -1366,15 +1371,44 @@ void CTool::on_autoBtnChanged() {
             }
         }
     }
-    // When Master Auto turned off, set all Auto sections back to Off
-    // Respects manual On state
-    else if (autoBtnState == SectionState::Off && Backend::instance()->isJobStarted()) {
+    // When Master Auto turned off, set all Auto sections back to Off.
+    // Deliberately NOT guarded by isJobStarted(): JobClose() stops the job
+    // before it drops the master Auto state, so a guard here would skip the
+    // reset and leave the buttons green into the next field.
+    // Manual On sections keep their state, as before.
+    else if (autoBtnState == SectionState::Off) {
+        const int whichTool = SettingsManager::instance()->tool_isTBT() ? 1 : 0;
+        Tool *tool = Tools::instance()->toolAt(whichTool);
+        SectionButtonsModel *model = tool ? tool->sectionButtonsModel() : nullptr;
         for (int j = 0; j < numOfSections; j++) {
-            if (sectionButtonState[j] == SectionState::Auto) {
-                sectionButtonState[j] = SectionState::Off;
-                section[j].sectionBtnState = SectionState::Off;
-            }
+            if (sectionButtonState[j] != SectionState::Auto)
+                continue;
+            sectionButtonState[j] = SectionState::Off;
+            section[j].sectionBtnState = SectionState::Off;
+            // the UI renders the model, not sectionButtonState[]
+            if (model && j < model->count())
+                model->setState(j, SectionButtonsModel::State::Off);
         }
+    }
+}
+
+void CTool::onJobStartedChanged() {
+    // Covers every way a job can end (field close, new field, app shutdown):
+    // sections must not stay in Auto/On once there is no job. Without this the
+    // buttons come back green into the next field and ProcessLookAhead keeps
+    // driving the sections on its own.
+    if (Backend::instance()->isJobStarted())
+        return;
+
+    const int whichTool = SettingsManager::instance()->tool_isTBT() ? 1 : 0;
+    Tools::instance()->setAllSectionButtonsToState(whichTool, SectionButtonsModel::State::Off);
+
+    for (int j = 0; j < numOfSections; j++) {
+        sectionButtonState[j] = SectionState::Off;
+        section[j].sectionBtnState = SectionState::Off;
+        section[j].isSectionOn = false;
+        section[j].sectionOnRequest = false;
+        section[j].sectionOffRequest = true;
     }
 }
 
