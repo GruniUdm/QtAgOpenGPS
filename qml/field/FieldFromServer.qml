@@ -25,7 +25,7 @@ Dialog{
     property string selectedZoneName: ""
     property var selectedZonePoints: []
     property string currentPage: "login"
-    property string sourceType: "geozone"
+    property string sourceType: "fullfield"
 
     property string fullFieldName: ""
     property string fullFieldJson: ""
@@ -70,11 +70,11 @@ Dialog{
         loadingOverlay.visible = false
         geozoneList.model = []
         clearSelection()
-        sourceType = "geozone"
+        sourceType = "fullfield"
 
         if (ServerImportService.loggedIn) {
             currentPage = "list"
-            loadGeozones()
+            loadFullFields()
         } else if (ServerImportService.loginPending) {
             loadingOverlay.visible = true
         } else if (serverUrlField.text && passwordField.text) {
@@ -307,17 +307,17 @@ Dialog{
                 Layout.fillWidth: true
                 spacing: 5
 
-                Button{
-                    id: geoBtn
-                    text: qsTr("Geozones")
-                    flat: true
-                    highlighted: fieldFromServer.sourceType === "geozone"
-                    onClicked: {
-                        fieldFromServer.sourceType = "geozone"
-                        errorText.visible = false
-                        loadGeozones()
-                    }
-                }
+                // Button{
+                //     id: geoBtn
+                //     text: qsTr("Geozones")
+                //     flat: true
+                //     highlighted: fieldFromServer.sourceType === "geozone"
+                //     onClicked: {
+                //         fieldFromServer.sourceType = "geozone"
+                //         errorText.visible = false
+                //         loadGeozones()
+                //     }
+                // }
                 Button{
                     id: fullBtn
                     text: qsTr("Full Fields")

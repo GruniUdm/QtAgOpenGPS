@@ -752,12 +752,14 @@ QString FormGPS::storeFieldFullJson(int fieldId)
 
     // Phase 3: per-job session data (sections/yield/contour/recPath) lives
     // under a `jobs` array; field-level geometry stays at the root.
+    // Coverage is sent as groups keyed by tractor uuid, chunked so a payload
+    // never carries more than kSectionsPerGroup strips at once: after a merge
+    // the server holds several machines' coverage in one job.
     auto sectionsJson = [&](int jobId) {
         QJsonObject sections;
-        const QList<PatchRec> ps = store->loadPatches(jobId);
-        if (ps.isEmpty()) return sections;
-        QJsonArray sectionsArray;
-        for (const PatchRec &p : ps) {
+        const QList<PatchGroupRec> groups = store->loadPatchGroups(jobId);
+        if (groups.isEmpty()) return sections;
+        auto sectionArray = [](const PatchRec &p) {
             QJsonArray section;
             QColor c = QColor::fromRgba(p.color);
             QJsonArray cv;
@@ -768,9 +770,22 @@ QString FormGPS::storeFieldFullJson(int fieldId)
                 v.append(pt.x()); v.append(pt.y()); v.append(0.0);
                 section.append(v);
             }
-            sectionsArray.append(section);
+            return section;
+        };
+        QJsonArray groupsArray;
+        for (const PatchGroupRec &g : groups) {
+            for (int i = 0; i < g.patches.size(); i += FieldStore::kSectionsPerGroup) {
+                QJsonArray chunk;
+                const int end = qMin(i + FieldStore::kSectionsPerGroup, g.patches.size());
+                for (int j = i; j < end; j++)
+                    chunk.append(sectionArray(g.patches[j]));
+                QJsonObject group;
+                group["uuid"] = g.tractorUuid;
+                group["sections"] = chunk;
+                groupsArray.append(group);
+            }
         }
-        sections["sections"] = sectionsArray;
+        sections["groups"] = groupsArray;
         return sections;
     };
     auto yieldJson = [&](int jobId) {
@@ -846,6 +861,7 @@ QString FormGPS::storeFieldFullJson(int fieldId)
             JobRec jr;
             store->jobById(js.id, jr);
             QJsonObject job;
+            job["uuid"] = jr.uuid;
             job["taskName"] = jr.taskName;
             job["workType"] = jr.workType;
             job["notes"] = jr.notes;
@@ -996,9 +1012,20 @@ bool FormGPS::storeImportFieldFromJson(const QString &fieldName, const QJsonObje
     rec.created = field["date"].toString();
     rec.activeTrackIndex = field["activeTrackIndex"].toInt(-1);
 
-    int existing = store->fieldIdByName(fieldName);
-    if (existing > 0) store->deleteField(existing);
-    int id = store->createField(rec);
+    // Import into the existing field when the name is already known: its
+    // geometry is replaced, but its id survives so the jobs already recorded
+    // there (by this or another tractor) stay and can be merged into.
+    int id = store->fieldIdByName(fieldName);
+    if (id > 0) {
+        FieldRecord cur;
+        store->fieldById(id, cur);
+        rec.id = id;
+        rec.created = cur.created;               // keep the original date
+        rec.settingsJson = cur.settingsJson;     // and the vehicle/tool profile
+        if (!store->updateField(rec)) return false;
+    } else {
+        id = store->createField(rec);
+    }
     if (id <= 0) return false;
 
     // boundary
@@ -1074,13 +1101,13 @@ bool FormGPS::storeImportFieldFromJson(const QString &fieldName, const QJsonObje
     store->saveTracks(id, trs);
 
     // Phase 3: per-job parsers (src = a job object, or root for legacy JSON)
+    // Sections carry the tractor that recorded them: new payloads group them
+    // by uuid, old ones have a flat list and belong to this machine.
     auto parseSections = [](const QJsonObject &src) {
-        QList<PatchRec> ps;
+        QList<PatchGroupRec> groups;
         QJsonObject sections = src["sections"].toObject();
-        for (const auto &sv : sections["sections"].toArray()) {
-            QJsonArray section = sv.toArray();
-            if (section.size() < 4) continue;
-            PatchRec p;
+        auto parseOne = [](const QJsonArray &section, PatchRec &p) {
+            if (section.size() < 4) return false;
             QJsonArray cv = section[0].toArray();
             auto toByte = [](double c) { return c > 1.0 ? qBound(0, (int)std::lround(c), 255)
                                                        : qBound(0, (int)std::lround(c * 255.0), 255); };
@@ -1091,9 +1118,31 @@ bool FormGPS::storeImportFieldFromJson(const QString &fieldName, const QJsonObje
                 if (tri.size() < 2) continue;
                 p.strip.append(QPointF(tri[0].toDouble(), tri[1].toDouble()));
             }
-            if (!p.strip.isEmpty()) ps.append(p);
+            return !p.strip.isEmpty();
+        };
+        for (const auto &gv : sections["groups"].toArray()) {
+            QJsonObject g = gv.toObject();
+            PatchGroupRec rec;
+            rec.tractorUuid = g["uuid"].toString();
+            if (rec.tractorUuid.isEmpty()) rec.tractorUuid = FieldStore::localTractorUuid();
+            for (const auto &sv : g["sections"].toArray()) {
+                PatchRec p;
+                if (parseOne(sv.toArray(), p)) rec.patches.append(p);
+            }
+            if (!rec.patches.isEmpty()) groups.append(rec);
         }
-        return ps;
+        // pre-group format: one flat list, recorded by this machine
+        QJsonArray flat = sections["sections"].toArray();
+        if (!flat.isEmpty()) {
+            PatchGroupRec rec;
+            rec.tractorUuid = FieldStore::localTractorUuid();
+            for (const auto &sv : flat) {
+                PatchRec p;
+                if (parseOne(sv.toArray(), p)) rec.patches.append(p);
+            }
+            if (!rec.patches.isEmpty()) groups.append(rec);
+        }
+        return groups;
     };
     auto parseYield = [](const QJsonObject &src) {
         QList<YieldRecordRec> yrs;
@@ -1232,11 +1281,15 @@ bool FormGPS::storeImportFieldFromJson(const QString &fieldName, const QJsonObje
 
     // Phase 3: create jobs and attach per-job session data. New format has a
     // `jobs` array; legacy JSON has root-level session data -> one default job.
+    // importJob merges into an existing job (same uuid, or same task name -
+    // two tractors doing the same work), so its rows are appended, never
+    // replaced: the other tractor's coverage and paths stay.
     auto importJobData = [&](int jobId, const QJsonObject &src) {
-        store->appendPatches(jobId, parseSections(src));
+        for (const PatchGroupRec &g : parseSections(src))
+            store->appendPatchesFrom(jobId, g.tractorUuid, g.patches, /*dedup=*/true);
         store->appendYieldRecords(jobId, parseYield(src));
         store->appendContours(jobId, parseContour(src));
-        store->saveRecPaths(jobId, parseRecPaths(src));
+        store->saveRecPaths(jobId, parseRecPaths(src), /*replace=*/false);
     };
     QJsonArray jobsArr = root["jobs"].toArray();
     if (!jobsArr.isEmpty()) {
@@ -1244,6 +1297,7 @@ bool FormGPS::storeImportFieldFromJson(const QString &fieldName, const QJsonObje
             QJsonObject job = jv.toObject();
             JobRec jr;
             jr.fieldId = id;
+            jr.uuid = job["uuid"].toString();
             jr.taskName = job["taskName"].toString();
             jr.workType = job["workType"].toString();
             jr.notes = job["notes"].toString();
@@ -1255,12 +1309,19 @@ bool FormGPS::storeImportFieldFromJson(const QString &fieldName, const QJsonObje
             jr.distanceM = job["distanceM"].toDouble();
             if (jr.taskName.isEmpty())
                 jr.taskName = QStringLiteral("imported-%1").arg(QDate::currentDate().toString(Qt::ISODate));
-            int jobId = store->createJob(id, jr);
-            if (jobId > 0) importJobData(jobId, job);
+            bool created = false;
+            int jobId = store->importJob(id, jr, &created);
+            if (jobId <= 0) {
+                qWarning() << "storeImportFieldFromJson: could not import job" << jr.taskName;
+                continue;
+            }
+            // a merged job has no area of its own yet; rebuildCoverage when it
+            // closes, same as a job created by hand
+            importJobData(jobId, job);
         }
     } else {
         // legacy root-level session data
-        QList<PatchRec> ps = parseSections(root);
+        QList<PatchGroupRec> ps = parseSections(root);
         QList<YieldRecordRec> yrs = parseYield(root);
         QList<ContourRec> cs = parseContour(root);
         QList<RecPathRec> rps = parseRecPaths(root);
@@ -1271,12 +1332,13 @@ bool FormGPS::storeImportFieldFromJson(const QString &fieldName, const QJsonObje
             jr.workType = QStringLiteral("Unknown");
             jr.notes = QStringLiteral("Imported from legacy field");
             jr.status = QStringLiteral("done");
-            int jobId = store->createJob(id, jr);
+            int jobId = store->importJob(id, jr);
             if (jobId > 0) {
-                store->appendPatches(jobId, ps);
+                for (const PatchGroupRec &g : ps)
+                    store->appendPatchesFrom(jobId, g.tractorUuid, g.patches, /*dedup=*/true);
                 store->appendYieldRecords(jobId, yrs);
                 store->appendContours(jobId, cs);
-                store->saveRecPaths(jobId, rps);
+                store->saveRecPaths(jobId, rps, /*replace=*/false);
             }
         }
     }
@@ -1297,6 +1359,8 @@ bool FormGPS::storeImportFieldFromJson(const QString &fieldName, const QJsonObje
         r.roll = row.size() > 7 ? row[7].toDouble() : 0;
         ers.append(r);
     }
+    // the imported elevation grid replaces the one already stored
+    store->clearElevation(id);
     store->appendElevation(id, ers);
 
     // Do NOT set m_storeFieldId here: the currently open field must keep its

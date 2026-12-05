@@ -1985,8 +1985,15 @@ bool FormGPS::importFieldFromJson(const QString &fieldName, const QString &jsonD
     }
 
     // ===== Sections.txt =====
+    // New payloads group coverage by tractor uuid; the flat text file does not
+    // record origin, so all groups are written in order.
     QJsonObject sections = root["sections"].toObject();
     QJsonArray sectionsArr = sections["sections"].toArray();
+    if (sectionsArr.isEmpty()) {
+        for (const auto &gv : sections["groups"].toArray())
+            for (const auto &sv : gv.toObject()["sections"].toArray())
+                sectionsArr.append(sv);
+    }
     if (!sectionsArr.isEmpty()) {
         QSaveFile seFile(dir + "/Sections.txt");
         if (seFile.open(QIODevice::WriteOnly)) {

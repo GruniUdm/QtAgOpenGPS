@@ -7,7 +7,7 @@
 
 void SettingsManager::initializeFromSettings()
 {
-    // Load all 447 properties from QSettings with default fallback
+    // Load all 449 properties from QSettings with default fallback
     // IMPORTANT: Uses QSettings second parameter for defaults (not hardcoded 0/false)
 
     m_menu_language.setValue(m_qsettings->value("menu/language", "en").toString());
@@ -488,6 +488,8 @@ void SettingsManager::initializeFromSettings()
     m_serverImport_serverUrl.setValue(m_qsettings->value("serverImport/serverUrl", "").toString());
     m_serverImport_password.setValue(m_qsettings->value("serverImport/password", "").toString());
     m_serverImport_autoLogin.setValue(m_qsettings->value("serverImport/autoLogin", false).toBool());
+    m_serverImport_tractorUuid.setValue(m_qsettings->value("serverImport/tractorUuid", "").toString());
+    m_serverImport_tractorName.setValue(m_qsettings->value("serverImport/tractorName", "").toString());
     m_yield_isOn.setValue(m_qsettings->value("yield/isOn", false).toBool());
     m_yield_cropName0.setValue(m_qsettings->value("yield/cropName0", "Wheat").toString());
     m_yield_cropName1.setValue(m_qsettings->value("yield/cropName1", "Barley").toString());
@@ -559,5 +561,5 @@ void SettingsManager::initializeFromSettings()
     m_transport_machine.setValue(m_qsettings->value("transport/machine", "UDP").toString());
 
     // All properties loaded with proper defaults
-    qDebug() << "SettingsManager: initialized" << 447 << "properties from" << m_qsettings->fileName();
+    qDebug() << "SettingsManager: initialized" << 449 << "properties from" << m_qsettings->fileName();
 }

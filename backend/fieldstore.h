@@ -100,6 +100,10 @@ struct FlagRec {
     int color = 0; int flagId = 0; QString notes;
 };
 struct PatchRec { quint32 color = 0; QVector<QPointF> strip; }; // local e/n vertices; color = QRgb value
+// One tractor's share of a job's coverage. Grouped by origin machine so an
+// export can hand the server each tractor's strips separately: after a merge
+// the server holds coverage from several machines in one job.
+struct PatchGroupRec { QString tractorUuid; QList<PatchRec> patches; };
 struct ContourRec { QVector<StorePt> pts; };
 struct HeadlandRec { int boundaryIndex = 0; QVector<StorePt> pts; };
 struct HeadlineRec { QString name; int mode = 0; double moveDistance = 0; int aPoint = 0; QVector<StorePt> pts; };
@@ -124,6 +128,7 @@ struct ElevationRowRec { double e = 0, n = 0, elev = 0; int quality = 0; double 
 struct JobRec {
     int id = -1;
     int fieldId = -1;
+    QString uuid;   // stable identity across export/import and server merge
     QString taskName, workType, notes;
     QString startedAt, endedAt, lastOpenedAt;   // ISO timestamps
     QString status = QStringLiteral("in_progress");  // in_progress | done
@@ -141,6 +146,9 @@ class FieldStore : public QObject
 {
     Q_OBJECT
 public:
+    // export paging: how many coverage strips one JSON section group carries
+    static constexpr int kSectionsPerGroup = 10;
+
     static FieldStore *instance();
 
     // public ctor/dtor so tests (and future per-file stores) can create
@@ -180,6 +188,13 @@ public:
 
     // ---- Phase 3: jobs (work sessions) ----
     int createJob(int fieldId, const JobRec &rec);
+    // Import path: find the job an imported payload entry belongs to, or
+    // create it. Matching is by uuid first, then by task name inside the
+    // field - two tractors may name the same work identically and their
+    // coverage belongs in one job. Reusing a job sums its work totals with
+    // rec's and keeps the earliest start / latest end. *created reports
+    // whether a new row was inserted.
+    int importJob(int fieldId, JobRec rec, bool *created = nullptr);
     QList<JobSummary> jobsForField(int fieldId);   // most-recent first
     bool jobById(int id, JobRec &out);
     bool updateJob(const JobRec &rec);
@@ -211,8 +226,24 @@ public:
     QList<TrackRec> loadTracks(int fieldId);
     bool saveFlags(int fieldId, const QList<FlagRec> &recs);
     QList<FlagRec> loadFlags(int fieldId);
-    bool appendPatches(int jobId, const QList<PatchRec> &recs);
+    // dedup only for imports: skips strips this job already holds, so a
+    // re-imported payload does not double the coverage. The live recording
+    // path leaves it off - there a repeat is real work, not a duplicate.
+    bool appendPatches(int jobId, const QList<PatchRec> &recs, bool dedup = false);
+    // Same, but the strips are stamped with the machine they came from.
+    // Live recording uses appendPatches (local tractor); imports use this so
+    // another tractor's coverage keeps its origin.
+    bool appendPatchesFrom(int jobId, const QString &tractorUuid,
+                           const QList<PatchRec> &recs, bool dedup = false);
     QList<PatchRec> loadPatches(int jobId);
+    // Coverage of a job split by the tractor that recorded it, in patch order
+    QList<PatchGroupRec> loadPatchGroups(int jobId);
+    // This machine's stable id (serverImport/tractorUuid in the ini, created
+    // on first use). The app installs the persisted value at startup via
+    // setLocalTractorUuid; without it a random id is generated and kept for
+    // the life of the process (unit tests, tools).
+    static QString localTractorUuid();
+    static void setLocalTractorUuid(const QString &uuid);
     bool appendContours(int jobId, const QList<ContourRec> &recs);
     QList<ContourRec> loadContours(int jobId);
     bool saveHeadlands(int fieldId, const QList<HeadlandRec> &recs);
@@ -221,12 +252,16 @@ public:
     QList<HeadlineRec> loadHeadlines(int fieldId);
     bool saveTram(int fieldId, const TramRec &rec);
     TramRec loadTram(int fieldId);
-    bool saveRecPaths(int jobId, const QList<RecPathRec> &recs);
+    // replace=false appends, so importing a second tractor's session into a
+    // shared job merges its paths instead of dropping the first one's
+    bool saveRecPaths(int jobId, const QList<RecPathRec> &recs, bool replace = true);
     QList<RecPathRec> loadRecPaths(int jobId);
     bool appendYieldRecords(int jobId, const QList<YieldRecordRec> &recs);
     QList<YieldRecordRec> loadYieldRecords(int jobId);
     bool appendElevation(int fieldId, const QList<ElevationRowRec> &recs);
     QList<ElevationRowRec> loadElevation(int fieldId);
+    // drop a field's elevation rows (import replaces them wholesale)
+    bool clearElevation(int fieldId);
 
     // delete a job's coverage/contour/yield/recpath rows (deleteAppliedArea)
     bool clearCoverage(int jobId);

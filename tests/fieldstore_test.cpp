@@ -443,6 +443,7 @@ void testJobs(FieldStore &fs)
     check(fs.jobById(id1, got) && got.taskName == "2026-01-01_spraying"
           && got.workType == "spraying" && got.notes == "first pass"
           && got.status == "in_progress", "jobs", "jobById round-trip");
+    check(!got.uuid.isEmpty() && got.uuid != got.taskName, "jobs", "createJob assigns a uuid");
 
     // dissolved coverage MULTIPOLYGON: two overlapping strips -> union of 300 m2
     {
@@ -558,6 +559,63 @@ void testJobs(FieldStore &fs)
     check(dj.status == "done" && dj.workType == "Unknown", "jobs", "imported job metadata");
     check(fs.ensureDefaultJob(fid3) == defJob, "jobs", "ensureDefaultJob idempotent");
 
+    // coverage groups by tractor: live strips are stamped with this machine,
+    // an import can put another machine's strips alongside them
+    {
+        FieldRecord gr;
+        gr.name = "GroupField"; gr.originLat = 53.5; gr.originLon = -111.0;
+        const int gfid = fs.createField(gr);
+        JobRec gj; gj.taskName = "groupjob"; gj.workType = "spraying";
+        const int gid = fs.createJob(gfid, gj);
+
+        const QString local = FieldStore::localTractorUuid();
+        check(!local.isEmpty(), "groups", "local tractor uuid exists");
+        check(local == FieldStore::localTractorUuid(), "groups", "local tractor uuid is stable");
+
+        PatchRec g1; g1.color = 0xFFFF0000u; g1.strip = { {0,0},{0,5},{10,0},{10,5} };
+        fs.appendPatches(gid, { g1 });
+        PatchRec g2; g2.color = 0xFF00FF00u; g2.strip = { {20,0},{20,5},{30,0},{30,5} };
+        fs.appendPatchesFrom(gid, "other-tractor-uuid", { g2 });
+        PatchRec g3; g3.color = 0xFF0000FFu; g3.strip = { {40,0},{40,5},{50,0},{50,5} };
+        fs.appendPatches(gid, { g3 });
+
+        const QList<PatchGroupRec> groups = fs.loadPatchGroups(gid);
+        check(groups.size() == 2, "groups", "one group per tractor");
+        check(groups.size() == 2 && groups[0].tractorUuid == local && groups[0].patches.size() == 2,
+              "groups", "local tractor group holds its strips");
+        check(groups.size() == 2 && groups[1].tractorUuid == "other-tractor-uuid"
+              && groups[1].patches.size() == 1, "groups", "imported strips keep their tractor");
+        check(groups.size() == 2 && groups[1].patches[0].strip == g2.strip,
+              "groups", "grouped strips stay lossless");
+        // the flat loader still sees them all, in patch order
+        const QList<PatchRec> flat = fs.loadPatches(gid);
+        check(flat.size() == 3 && flat[0].strip == g1.strip && flat[1].strip == g2.strip
+              && flat[2].strip == g3.strip, "groups", "loadPatches spans all tractors");
+
+        // dedup is per job, not per tractor: the same strip from another
+        // machine does not come in twice
+        fs.appendPatchesFrom(gid, "third-tractor-uuid", { g1 }, /*dedup=*/true);
+        check(fs.loadPatches(gid).size() == 3, "groups", "dedup ignores the tractor");
+        fs.clearCoverage(gid);
+        check(fs.loadPatches(gid).isEmpty() && fs.loadPatchGroups(gid).isEmpty(),
+              "groups", "clearCoverage drops every tractor");
+
+        // survives a reopen: the stamp is a column, not a runtime annotation
+        fs.close();
+        FieldStore fsRe;
+        check(fsRe.open(fs.filePath()), "groups", "reopen with tractor column");
+        const QList<PatchGroupRec> empty = fsRe.loadPatchGroups(gid);
+        check(empty.isEmpty(), "groups", "reopened store agrees on cleared coverage");
+        fsRe.appendPatchesFrom(gid, "other-tractor-uuid", { g2 });
+        check(fsRe.loadPatchGroups(gid).size() == 1
+              && fsRe.loadPatchGroups(gid)[0].tractorUuid == "other-tractor-uuid",
+              "groups", "tractor uuid persisted");
+        fsRe.close();
+        check(fs.open(fs.filePath()), "groups", "reopen for the remaining checks");
+
+        fs.deleteField(gfid);   // later tests count the fields in this store
+    }
+
     fs.deleteField(fid);
     fs.deleteField(fid3);
 }
@@ -597,6 +655,113 @@ int main(int argc, char **argv)
     fs3.open(path);
     check(fs3.fieldIdByName("Persisted") == id, "reopen", "data persists across open/close");
     fs3.close();
+
+    // migration: a job row without uuid (old file) gets one on the next open
+    {
+        const QString migPath = dir.path() + "/migrate.gpkg";
+        int mjid = -1;
+        {
+            FieldStore fsm;
+            fsm.open(migPath);
+            FieldRecord mr;
+            mr.name = "MigField"; mr.originLat = 53.5; mr.originLon = -111.0;
+            int mfid = fsm.createField(mr);
+            JobRec mj;
+            mj.fieldId = mfid; mj.taskName = "old";
+            mjid = fsm.createJob(mfid, mj);
+            fsm.submitWriteSync([mjid](QSqlDatabase &db) {
+                QSqlQuery q(db);
+                q.prepare("UPDATE jobs SET uuid=NULL WHERE id=?");
+                q.addBindValue(mjid);
+                return q.exec();
+            });
+            fsm.close();
+        }
+        FieldStore fsm2;
+        fsm2.open(migPath);
+        JobRec mig;
+        check(fsm2.jobById(mjid, mig) && !mig.uuid.isEmpty(),
+              "jobs", "migration backfills job uuid");
+        fsm2.close();
+    }
+
+    // import: two tractors record the same task name -> one job, both coverages
+    {
+        const QString mrgPath = dir.path() + "/merge.gpkg";
+        FieldStore mfs;
+        mfs.open(mrgPath);
+        FieldRecord mrec;
+        mrec.name = "MergeField"; mrec.originLat = 53.5; mrec.originLon = -111.0;
+        const int mfid = mfs.createField(mrec);
+
+        JobRec a;
+        a.fieldId = mfid; a.taskName = "2026-02-01_spraying"; a.workType = "spraying";
+        a.uuid = "aaaa-1111"; a.status = "done";
+        a.startedAt = "2026-02-01T08:00:00.000Z"; a.endedAt = "2026-02-01T09:00:00.000Z";
+        a.areaWorked = 100; a.distanceM = 10;
+        bool createdA = false;
+        const int ja = mfs.importJob(mfid, a, &createdA);
+        mfs.appendPatches(ja, { PatchRec{ 0xFF00FF00u, { {0,0},{0,10},{20,0},{20,10} } } });
+
+        // second tractor: different uuid, same task name, overlapping window
+        JobRec b;
+        b.fieldId = mfid; b.taskName = "2026-02-01_spraying"; b.workType = "spraying";
+        b.uuid = "bbbb-2222"; b.status = "done";
+        b.startedAt = "2026-02-01T08:30:00.000Z"; b.endedAt = "2026-02-01T10:00:00.000Z";
+        b.areaWorked = 50; b.distanceM = 5;
+        bool createdB = true;
+        const int jb = mfs.importJob(mfid, b, &createdB);
+        mfs.appendPatches(jb, { PatchRec{ 0xFF00FF00u, { {30,0},{30,10},{50,0},{50,10} } } });
+
+        check(createdA && !createdB && ja == jb, "import", "same task name merges into one job");
+        check(mfs.jobsForField(mfid).size() == 1, "import", "merged job is not duplicated");
+        check(mfs.loadPatches(ja).size() == 2, "import", "both tractors' coverage kept");
+
+        JobRec merged;
+        mfs.jobById(ja, merged);
+        check(near(merged.areaWorked, 150.0, 1e-9) && near(merged.distanceM, 15.0, 1e-9),
+              "import", "merged work totals summed");
+        check(merged.startedAt == "2026-02-01T08:00:00.000Z"
+              && merged.endedAt == "2026-02-01T10:00:00.000Z",
+              "import", "merged window spans earliest start, latest end");
+        check(merged.uuid == "aaaa-1111", "import", "merged job keeps its own uuid");
+
+        // a second import of the same uuid is the same job, not a new one
+        bool createdAgain = true;
+        mfs.importJob(mfid, a, &createdAgain);
+        check(!createdAgain && mfs.jobsForField(mfid).size() == 1,
+              "import", "re-import by uuid does not duplicate");
+
+        // import dedup: re-importing the same payload adds no second copy of
+        // a strip this job already holds
+        const int before = mfs.loadPatches(ja).size();
+        const int jaAgain = mfs.importJob(mfid, a);
+        mfs.appendPatches(jaAgain, { PatchRec{ 0xFF00FF00u, { {0,0},{0,10},{20,0},{20,10} } } },
+                          /*dedup=*/true);
+        check(jaAgain == ja && mfs.loadPatches(ja).size() == before,
+              "import", "import dedups a strip already present");
+
+        // live recording is not deduped: the same strip twice is real work
+        mfs.appendPatches(ja, { PatchRec{ 0xFF0000FFu, { {70,0},{70,10},{90,0},{90,10} } } });
+        mfs.appendPatches(ja, { PatchRec{ 0xFF0000FFu, { {70,0},{70,10},{90,0},{90,10} } } });
+        check(mfs.loadPatches(ja).size() == before + 2,
+              "import", "live append keeps repeated strips");
+
+        // a genuinely different strip from the second tractor still lands
+        mfs.appendPatches(ja, { PatchRec{ 0xFF00FF00u, { {110,0},{110,10},{130,0},{130,10} } } },
+                          /*dedup=*/true);
+        check(mfs.loadPatches(ja).size() == before + 3,
+              "import", "dedup keeps new strips");
+
+        // recpaths append instead of replacing
+        RecPathRec p1, p2;
+        p1.name = "a"; p1.pts = { { 0, 0, 0, 5, true } };
+        p2.name = "b"; p2.pts = { { 1, 1, 0, 5, true } };
+        mfs.saveRecPaths(ja, { p1 }, false);
+        mfs.saveRecPaths(ja, { p2 }, false);
+        check(mfs.loadRecPaths(ja).size() == 2, "import", "recPaths append on merge");
+        mfs.close();
+    }
 
     // backup + integrity (3.7)
     FieldStore fs4;

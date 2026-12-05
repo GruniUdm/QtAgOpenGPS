@@ -86,7 +86,7 @@ public:
     #include "settingsmanager_properties.h"
 
 signals:
-    // ===== GENERATED NOTIFY SIGNALS (447 signals) =====
+    // ===== GENERATED NOTIFY SIGNALS (449 signals) =====
     // Required for Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS signal references
     void menu_languageChanged();
     void feature_isOffsetFixOnChanged();
@@ -506,6 +506,8 @@ signals:
     void serverImport_serverUrlChanged();
     void serverImport_passwordChanged();
     void serverImport_autoLoginChanged();
+    void serverImport_tractorUuidChanged();
+    void serverImport_tractorNameChanged();
     void yield_isOnChanged();
     void yield_cropName0Changed();
     void yield_cropName1Changed();

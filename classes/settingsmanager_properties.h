@@ -6,10 +6,10 @@
 #include "settingsmanager_macros.h"
 
 // Generated Q_PROPERTY declarations with Qt6 bindable support
-// Total properties: 447
+// Total properties: 449
 
 
-// QString Properties (62 properties) - DECLARATIONS ONLY
+// QString Properties (64 properties) - DECLARATIONS ONLY
 SETTINGS_PROPERTY_STRING_DECLARATIONS(menu_language, setMenu_language)
 SETTINGS_PROPERTY_STRING_DECLARATIONS(brand_HBrand, setBrand_HBrand)
 SETTINGS_PROPERTY_STRING_DECLARATIONS(brand_TBrand, setBrand_TBrand)
@@ -62,6 +62,8 @@ SETTINGS_PROPERTY_STRING_DECLARATIONS(rate_productName2, setRate_productName2)
 SETTINGS_PROPERTY_STRING_DECLARATIONS(rate_productName3, setRate_productName3)
 SETTINGS_PROPERTY_STRING_DECLARATIONS(serverImport_serverUrl, setServerImport_serverUrl)
 SETTINGS_PROPERTY_STRING_DECLARATIONS(serverImport_password, setServerImport_password)
+SETTINGS_PROPERTY_STRING_DECLARATIONS(serverImport_tractorUuid, setServerImport_tractorUuid)
+SETTINGS_PROPERTY_STRING_DECLARATIONS(serverImport_tractorName, setServerImport_tractorName)
 SETTINGS_PROPERTY_STRING_DECLARATIONS(yield_cropName0, setYield_cropName0)
 SETTINGS_PROPERTY_STRING_DECLARATIONS(yield_cropName1, setYield_cropName1)
 SETTINGS_PROPERTY_STRING_DECLARATIONS(yield_cropName2, setYield_cropName2)

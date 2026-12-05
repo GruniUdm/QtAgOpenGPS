@@ -6,10 +6,10 @@
 #include "settingsmanager.h"
 
 // Generated implementations with Qt6 + QSettings persistence
-// Total implementations: 447
+// Total implementations: 449
 
 
-// QString Implementations (62 properties)
+// QString Implementations (64 properties)
 SETTINGS_PROPERTY_STRING_IMPL(menu_language, menu, "menu/language", "en", setMenu_language)
 SETTINGS_PROPERTY_STRING_IMPL(brand_HBrand, brand, "brand/HBrand", "AgOpenGPS", setBrand_HBrand)
 SETTINGS_PROPERTY_STRING_IMPL(brand_TBrand, brand, "brand/TBrand", "AGOpenGPS", setBrand_TBrand)
@@ -62,6 +62,8 @@ SETTINGS_PROPERTY_STRING_IMPL(rate_productName2, rate, "rate/productName2", "2",
 SETTINGS_PROPERTY_STRING_IMPL(rate_productName3, rate, "rate/productName3", "3", setRate_productName3)
 SETTINGS_PROPERTY_STRING_IMPL(serverImport_serverUrl, serverImport, "serverImport/serverUrl", "", setServerImport_serverUrl)
 SETTINGS_PROPERTY_STRING_IMPL(serverImport_password, serverImport, "serverImport/password", "", setServerImport_password)
+SETTINGS_PROPERTY_STRING_IMPL(serverImport_tractorUuid, serverImport, "serverImport/tractorUuid", "", setServerImport_tractorUuid)
+SETTINGS_PROPERTY_STRING_IMPL(serverImport_tractorName, serverImport, "serverImport/tractorName", "", setServerImport_tractorName)
 SETTINGS_PROPERTY_STRING_IMPL(yield_cropName0, yield, "yield/cropName0", "Wheat", setYield_cropName0)
 SETTINGS_PROPERTY_STRING_IMPL(yield_cropName1, yield, "yield/cropName1", "Barley", setYield_cropName1)
 SETTINGS_PROPERTY_STRING_IMPL(yield_cropName2, yield, "yield/cropName2", "Canola", setYield_cropName2)

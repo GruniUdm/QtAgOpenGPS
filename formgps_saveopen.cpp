@@ -5,6 +5,7 @@
 #include "formgps.h"
 #include <QDir>
 #include <QSaveFile>
+#include <QUuid>
 #include <algorithm>
 #include "cboundarylist.h"
 #include "classes/settingsmanager.h"
@@ -58,6 +59,19 @@ void FormGPS::setupFieldStore()
 #endif
     const QString fieldsRoot = root + "/Fields";
     const QString gpkgPath = root + "/fields.gpkg";
+
+    // Coverage strips are stamped with the machine that recorded them, so an
+    // export can keep each tractor's work apart after a merge. The id lives in
+    // the ini and is created once; install it before the store opens.
+    {
+        auto *settings = SettingsManager::instance();
+        QString tractorUuid = settings->serverImport_tractorUuid();
+        if (tractorUuid.isEmpty()) {
+            tractorUuid = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            settings->setServerImport_tractorUuid(tractorUuid);
+        }
+        FieldStore::setLocalTractorUuid(tractorUuid);
+    }
 
     FieldStore *store = FieldStore::instance();
     if (!store->open(gpkgPath)) {

@@ -421,6 +421,8 @@ display_isPolygons|display/isPolygons|false|bool|
 serverImport_serverUrl|serverImport/serverUrl|""|QString|
 serverImport_password|serverImport/password|""|QString|
 serverImport_autoLogin|serverImport/autoLogin|false|bool|
+serverImport_tractorUuid|serverImport/tractorUuid|""|QString|
+serverImport_tractorName|serverImport/tractorName|""|QString|
 yield_isOn|yield/isOn|false|bool|
 yield_cropName0|yield/cropName0|"Wheat"|QString|
 yield_cropName1|yield/cropName1|"Barley"|QString|
