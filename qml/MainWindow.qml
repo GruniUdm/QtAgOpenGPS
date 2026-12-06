@@ -1152,6 +1152,16 @@ Window {
             //width:1024
             visible:false
         }
+
+        // The drawer belongs to the field that was open when it was shown.
+        // Leaving it up across a field switch showed the previous field's
+        // boundary and line.
+        Connections {
+            target: FieldInterface
+            function onOpenField() { lineDrawer.visible = false }
+            function onCloseField() { lineDrawer.visible = false }
+            function onNewField() { lineDrawer.visible = false }
+        }
         Tracks.LineNudge{
             id: lineNudge
             visible: false

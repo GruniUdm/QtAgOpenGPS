@@ -674,6 +674,7 @@ void FormGPS::JobClose()
     //tracks
     track.gArr.clear();
     track.setIdx(-1);
+    track.invalidateDrawer();   // drop the old field's projected line/zoom
     track.reloadModel();
 
     //clean up tram

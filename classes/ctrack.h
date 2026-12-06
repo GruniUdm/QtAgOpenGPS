@@ -309,6 +309,11 @@ public slots:
     Q_INVOKABLE void bshrink();
     Q_INVOKABLE void setTrackVisible(bool visible);
     Q_INVOKABLE void saveExit();
+    // Drop everything the drawer holds for the previous field (projected
+    // track line, A/B points, zoom/pan).  Call on field close, instead of
+    // clearing gArr alone: the drawer properties are not derived from gArr,
+    // so nothing else would remove the stale green line.
+    Q_INVOKABLE void invalidateDrawer();
 
     Q_INVOKABLE void ref_nudge(double dist_m);
     Q_INVOKABLE void nudge_zero();

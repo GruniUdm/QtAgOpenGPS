@@ -107,6 +107,35 @@ void CTrack::close() {
 
     start = 99999;
     end = 99999;
+
+    // Nothing may redraw the track once the drawer is gone: loading a field
+    // while the drawer is closed would otherwise resurrect the old line.
+    set_currentTrackLine(QVariantList());
+    set_refLine(QVariantList());
+    set_isTrackVisible(false);
+}
+
+void CTrack::invalidateDrawer() {
+    start = 99999;
+    end = 99999;
+    isA = true;
+    bndSelect = 0;
+
+    set_showa(false);
+    set_showb(false);
+    set_sliceCount(0);
+    set_currentTrackLine(QVariantList());
+    set_refLine(QVariantList());
+    set_isTrackVisible(false);
+
+    // The zoom/pan belong to the previous field's extent; the new field has a
+    // different centre and maxDistance, so the old projection is meaningless.
+    set_zoom(1);
+    set_sX(0);
+    set_sY(0);
+
+    if (m_boundaryLineModel)
+        m_boundaryLineModel->setFenceLines({});
 }
 
 void CTrack::updateLines() {
@@ -162,6 +191,7 @@ void CTrack::updateLines() {
     set_currentTrackIndex(idx());
 
     updateABPoints();
+    updateCurrentTrackLine(idx());
 }
 
 void CTrack::mouseClicked(int mouseX, int mouseY) {
@@ -248,7 +278,15 @@ void CTrack::updateABPoints() {
 }
 
 void CTrack::updateCurrentTrackLine(int index) {
-    if (index < 0 || index >= gArr.count()) return;
+    if (index < 0 || index >= gArr.count()) {
+        // Nothing selected: the previous line must go, or it stays on screen.
+        set_currentTrackLine(QVariantList());
+        set_refLine(QVariantList());
+        set_isTrackVisible(false);
+        set_showa(false);
+        set_showb(false);
+        return;
+    }
 
     QMatrix4x4 modelview, projection;
     QVector3D p, s;
@@ -258,9 +296,19 @@ void CTrack::updateCurrentTrackLine(int index) {
     int width = viewportWidth();
     int height = viewportHeight();
 
+    // Before the drawer's renderer reports its size, projecting into a 0x0
+    // viewport yields garbage points.  The size change triggers updateLines()
+    // again, so nothing is lost by waiting.
+    if (width <= 0 || height <= 0) return;
+
     QVariantList trackLine;
     QVariantList refLine;
     CTrk &t = gArr[index];
+
+    // Keep the drawer's eye toggle in step with the track it now shows;
+    // invalidateDrawer()/close() leave it off, and without this the line of
+    // the freshly opened field would stay hidden until the button was pressed.
+    set_isTrackVisible(t.isVisible);
 
     if (t.curvePts.count() > 0) {
         for (const Vec3 &pt : std::as_const(t.curvePts)) {
