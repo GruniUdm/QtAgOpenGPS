@@ -792,30 +792,32 @@ QString FormGPS::storeFieldFullJson(int fieldId)
         QJsonObject yieldData;
         const QList<YieldRecordRec> yrs = store->loadYieldRecords(jobId);
         if (yrs.isEmpty()) return yieldData;
-        QJsonArray records;
+        QJsonArray samples;
         for (const YieldRecordRec &r : yrs) {
-            QJsonObject recj;
-            recj["pulseCount"] = r.pulseCount;
-            recj["periodMs"] = r.periodMs;
-            recj["lowTimeMs"] = r.lowTimeMs;
-            recj["speedKph"] = r.speedKph;
-            recj["captureMs"] = r.captureMs;
-            recj["yieldCenHa"] = r.yieldCenHa;
-            recj["patchAreaM2"] = r.patchAreaM2;
-            QJsonArray cmds;
-            for (const YieldCmdRec &c : r.cmds) {
-                QJsonArray cmd;
-                cmd.append(c.type); cmd.append(c.index);
-                cmd.append(c.startSection); cmd.append(c.endSection);
-                cmd.append(c.lx); cmd.append(c.ly); cmd.append(c.lz);
-                cmd.append(c.rx); cmd.append(c.ry); cmd.append(c.rz);
-                cmd.append((qint64)c.color);
-                cmds.append(cmd);
+            QJsonObject sj;
+            sj["pulseCount"] = r.pulseCount;
+            sj["captureMs"] = r.captureMs;
+            sj["periodMs"] = r.periodMs;
+            sj["lowTimeMs"] = r.lowTimeMs;
+            sj["speedKph"] = r.speedKph;
+            sj["yieldCenHa"] = r.yieldCenHa;
+            sj["massKg"] = r.massKg;
+            sj["areaM2"] = r.patchAreaM2;
+            QJsonArray strips;
+            for (const YieldStripRec &s : r.strips) {
+                QJsonObject strip;
+                strip["type"] = s.type;               // 0 = single section, 1 = zone
+                strip["index"] = s.index;
+                strip["startSection"] = s.startSection;
+                strip["endSection"] = s.endSection;
+                strip["left"] = wgsPt2(s.lx, s.ly);   // [lat, lon]
+                strip["right"] = wgsPt2(s.rx, s.ry);
+                strips.append(strip);
             }
-            recj["cmds"] = cmds;
-            records.append(recj);
+            sj["strips"] = strips;
+            samples.append(sj);
         }
-        yieldData["records"] = records;
+        yieldData["samples"] = samples;
         return yieldData;
     };
     auto contourJson = [&](int jobId) {
@@ -1144,29 +1146,35 @@ bool FormGPS::storeImportFieldFromJson(const QString &fieldName, const QJsonObje
         }
         return groups;
     };
-    auto parseYield = [](const QJsonObject &src) {
+    auto parseYield = [&toLocal](const QJsonObject &src) {
         QList<YieldRecordRec> yrs;
         QJsonObject yieldData = src["yieldData"].toObject();
-        for (const auto &rv : yieldData["records"].toArray()) {
-            QJsonObject rj = rv.toObject();
+        auto pt = [&toLocal](const QJsonValue &v, double &e, double &n) {
+            const QJsonArray a = v.toArray();
+            if (a.size() < 2) return;
+            toLocal(a[0].toDouble(), a[1].toDouble(), e, n);   // [lat, lon]
+        };
+        for (const auto &sv : yieldData["samples"].toArray()) {
+            QJsonObject sj = sv.toObject();
             YieldRecordRec r;
-            r.pulseCount = rj["pulseCount"].toInt();
-            r.periodMs = rj["periodMs"].toDouble();
-            r.lowTimeMs = rj["lowTimeMs"].toDouble();
-            r.speedKph = rj["speedKph"].toDouble();
-            r.captureMs = rj["captureMs"].toVariant().toLongLong();
-            r.yieldCenHa = rj["yieldCenHa"].toDouble();
-            r.patchAreaM2 = rj["patchAreaM2"].toDouble();
-            for (const auto &cv : rj["cmds"].toArray()) {
-                QJsonArray cmd = cv.toArray();
-                if (cmd.size() < 11) continue;
-                YieldCmdRec c;
-                c.type = cmd[0].toInt(); c.index = cmd[1].toInt();
-                c.startSection = cmd[2].toInt(); c.endSection = cmd[3].toInt();
-                c.lx = cmd[4].toDouble(); c.ly = cmd[5].toDouble(); c.lz = cmd[6].toDouble();
-                c.rx = cmd[7].toDouble(); c.ry = cmd[8].toDouble(); c.rz = cmd[9].toDouble();
-                c.color = (quint32)cmd[10].toVariant().toUInt();
-                r.cmds.append(c);
+            r.pulseCount = sj["pulseCount"].toInt();
+            r.captureMs = sj["captureMs"].toVariant().toLongLong();
+            r.periodMs = sj["periodMs"].toDouble();
+            r.lowTimeMs = sj["lowTimeMs"].toDouble();
+            r.speedKph = sj["speedKph"].toDouble();
+            r.yieldCenHa = sj["yieldCenHa"].toDouble();
+            r.massKg = sj["massKg"].toDouble();
+            r.patchAreaM2 = sj["areaM2"].toDouble();
+            for (const auto &stv : sj["strips"].toArray()) {
+                QJsonObject st = stv.toObject();
+                YieldStripRec rec;
+                rec.type = st["type"].toInt();
+                rec.index = st["index"].toInt();
+                rec.startSection = st["startSection"].toInt();
+                rec.endSection = st["endSection"].toInt();
+                pt(st["left"], rec.lx, rec.ly);
+                pt(st["right"], rec.rx, rec.ry);
+                r.strips.append(rec);
             }
             yrs.append(r);
         }

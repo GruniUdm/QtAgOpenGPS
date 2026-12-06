@@ -351,17 +351,19 @@ QList<YieldRecordRec> parseYieldTxt(const QString &path)
         rec.captureMs = (qint64)v[4];
         rec.yieldCenHa = v[5];
         rec.patchAreaM2 = v[6];
+        // the text format never stored mass; derive it the same way the live
+        // path does: yieldCenHa = massKg / areaM2 * 100
+        rec.massKg = v[6] > 0.0 ? v[5] * v[6] / 100.0 : 0.0;
         int cmdCount = (int)v[7];
         for (int c = 0; c < cmdCount && !r.atEnd(); c++) {
             QVector<double> cv = nums(r.readLine(), 11);
             if (cv.size() < 11) continue;
-            YieldCmdRec cmd;
+            YieldStripRec cmd;
             cmd.type = (int)cv[0]; cmd.index = (int)cv[1];
             cmd.startSection = (int)cv[2]; cmd.endSection = (int)cv[3];
-            cmd.lx = cv[4]; cmd.ly = cv[5]; cmd.lz = cv[6];
-            cmd.rx = cv[7]; cmd.ry = cv[8]; cmd.rz = cv[9];
-            cmd.color = (quint32)cv[10];
-            rec.cmds.append(cmd);
+            cmd.lx = cv[4]; cmd.ly = cv[5];
+            cmd.rx = cv[7]; cmd.ry = cv[8];
+            rec.strips.append(cmd);
         }
         out.append(rec);
     }

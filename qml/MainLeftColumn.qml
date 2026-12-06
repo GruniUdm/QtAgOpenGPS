@@ -88,7 +88,9 @@ Item {
                     anchors.margins: 5
                     width: parent.width
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: Utils.area_to_unit_string(Backend.currentField.workedAreaTotalUser, 2)
+                    text: Utils.area_to_unit_string(SettingsManager.yield_isOn
+                                                    ? Yield.appliedAreaHa * 10000
+                                                    : Backend.currentField.workedAreaTotalUser, 2)
                     font.bold: true
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter

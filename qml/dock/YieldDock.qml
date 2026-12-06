@@ -30,12 +30,18 @@ Item {
     function loadYield() {
         var polys = []
         try {
+            // No polygon cap: thinning dropped most of the map and the dock
+            // showed too little of the field.
             polys = Yield.getYieldPolygonsGeo()
         } catch(e) {}
         if (polys.length !== yieldGeoPolys.length)
             yieldGeoPolys = polys
-        if (!yieldCentered && yieldGeoPolys.length > 0)
-            yieldCentered = centerOnYield()
+        // Fit once, as soon as there is something to fit: on completion the
+        // polygons are usually not loaded yet (they arrive with the timer).
+        if (!yieldCentered && yieldGeoPolys.length > 0) {
+            yieldSatMap.fitToYield()
+            yieldCentered = true
+        }
     }
 
     function pointLatLon(p) {
@@ -107,6 +113,28 @@ Item {
         return true
     }
 
+    // Largest side of the yield extent, in metres.
+    function yieldSpanMeters() {
+        var polys = yieldDock.yieldGeoPolys
+        var minLat = 90, maxLat = -90, minLon = 180, maxLon = -180, count = 0
+        for (var i = 0; i < polys.length; ++i) {
+            var pts = polys[i].points
+            if (!pts) continue
+            for (var j = 0; j < pts.length; ++j) {
+                var p = pointLatLon(pts[j])
+                if (!p || !isFinite(p.lat) || !isFinite(p.lon)) continue
+                minLat = Math.min(minLat, p.lat); maxLat = Math.max(maxLat, p.lat)
+                minLon = Math.min(minLon, p.lon); maxLon = Math.max(maxLon, p.lon)
+                count++
+            }
+        }
+        if (count === 0) return 0
+        var midLat = (minLat + maxLat) / 2 * Math.PI / 180
+        var h = (maxLat - minLat) * 111132.0
+        var w = (maxLon - minLon) * 111320.0 * Math.cos(midLat)
+        return Math.max(h, w)
+    }
+
     Rectangle {
         id: yieldData
         anchors.fill: parent
@@ -133,26 +161,32 @@ Item {
 
                 anchors.fill: parent
                 plugin: mapPlugin
-                center: yieldDock.yieldCenterCoordinate()
                 zoomLevel: 16
                 copyrightsVisible: false
                 color: "#202020"
-                opacity: (activeMapType && activeMapType.style === MapType.CustomMap) ? 1 : 0
+                // No opacity gating here: the aog plugin exposes its only map as
+                // SatelliteMapDay, so testing for MapType.CustomMap left every
+                // map at opacity 0 and the dock showed just the dark fill.
+                // Other views pick supportedMapTypes[last] and work.
 
-                function selectMapType() {
-                    for (var i = 0; i < supportedMapTypes.length; ++i) {
-                        if (supportedMapTypes[i].style === MapType.CustomMap) {
-                            activeMapType = supportedMapTypes[i]
-                            return
-                        }
-                    }
-                    if (supportedMapTypes.length > 0)
-                        activeMapType = supportedMapTypes[supportedMapTypes.length - 1]
+                // Center and zoom are set once, not bound: yielding geometry is
+                // refreshed every 3 s, and a binding would snap the view back
+                // and undo whatever pan/zoom the operator just did.
+                function fitToYield() {
+                    if (yieldDock.yieldGeoPolys.length === 0) return
+                    if (width <= 0 || height <= 0) return   // not laid out yet
+                    var c = yieldDock.yieldCenterCoordinate()
+                    if (!c || !c.isValid) return
+                    var span = yieldDock.yieldSpanMeters()
+                    if (span <= 0) return
+                    // Web Mercator: metres per pixel = 40075016.686 * cos(lat) / (256 * 2^z)
+                    var z = Math.log2(40075016.686 * Math.cos(c.latitude * Math.PI / 180)
+                                      * Math.min(width, height) / (256 * span))
+                    center = c
+                    zoomLevel = Math.max(minimumZoomLevel, Math.min(maximumZoomLevel, z))
                 }
 
-                onSupportedMapTypesChanged: selectMapType()
-
-                Component.onCompleted: selectMapType()
+                Component.onCompleted: fitToYield()
 
                 MapItemView {
                     model: yieldDock.yieldGeoPolys

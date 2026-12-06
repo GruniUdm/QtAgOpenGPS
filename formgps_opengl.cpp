@@ -304,8 +304,14 @@ void FormGPS::oglBack_Paint()
     double pivNplus = CVehicle::instance()->pivotAxlePos.northing + 50;
     double pivNminus = CVehicle::instance()->pivotAxlePos.northing - 50;
 
+    // With the yield layer on, Yield draws the coverage itself at the
+    // delay-corrected cut geometry; painting the raw section patches here
+    // would double-draw the same ground. Recording keeps running.
+    const bool drawSectionPatches =
+            !SettingsManager::instance()->yield_isOn();
+
     //draw patches j= # of sections
-    for (int j = 0; j < tool.triStrip.count(); j++)
+    for (int j = 0; drawSectionPatches && j < tool.triStrip.count(); j++)
     {
         //every time the section turns off and on is a new patch
         int patchCount = tool.triStrip[j].patchList.size();

@@ -308,6 +308,8 @@ void Yield::onYieldDataReady(const PGNParser::ParsedData &data) {
 
         if (diff > 1) {
             int lostCounts = diff - 1;
+            // A gap is a real hole in the coverage: never sweep a quad across it.
+            gridResetChains();
             QString msg = QStringLiteral("count gap: %1 count(s) (~%2 s) skipped: %3 -> %4, speed=%5 km/h, frames=%6")
                               .arg(lostCounts)
                               .arg(lostCounts * 2.0, 0, 'f', 1)
@@ -437,6 +439,9 @@ void Yield::processCount(int pulseCount, double periodMs, double lowTimeMs, qint
     int cutIdx = -1;
     if (!windowStateForCut(cutTimeMs, periodMs, avgSpeedKph, patchAreaM2, cutIdx)) {
         // Not enough samples around the cut window (startup, data gaps) - drop count.
+        // Nothing was swept, so the next accepted measurement must not extend a
+        // quad back to the strip before this gap.
+        gridResetChains();
         set_massFlow(0.0);
         set_yieldCenHa(0.0);
         return;
@@ -449,6 +454,8 @@ void Yield::processCount(int pulseCount, double periodMs, double lowTimeMs, qint
 
     // Gate on the average speed over the cut window, not the instantaneous fix.
     if (avgSpeedKph < MIN_YIELD_SPEED_KPH) {
+        // Machine stood still: no ground swept, so break the strips here too.
+        gridResetChains();
         set_massFlow(0.0);
         set_yieldCenHa(0.0);
         return;
@@ -496,6 +503,7 @@ void Yield::processCount(int pulseCount, double periodMs, double lowTimeMs, qint
     rec.captureMs = cutTimeMs;
     rec.yieldCenHa = yieldCenHa;
     rec.patchAreaM2 = patchAreaM2;
+    rec.massKg = patchMassKg;
     rec.cmds = m_window[cutIdx].cmds;
     m_records.append(rec);
     m_lastRecordedPulseCount = pulseCount;
@@ -508,8 +516,48 @@ void Yield::processCount(int pulseCount, double periodMs, double lowTimeMs, qint
                        << "delayMs=" << delayMs;
 }
 
+void Yield::gridClear()
+{
+    m_grid.clear();
+    gridResetChains();
+    gridPublish();
+}
+
+void Yield::gridResetChains()
+{
+    m_gridChainSection.clear();
+    m_gridChainZone.clear();
+}
+
+void Yield::gridAddQuad(const QVector3D &prevLeft, const QVector3D &prevRight,
+                        const QVector3D &left, const QVector3D &right)
+{
+    m_grid.addQuad(prevLeft.x(), prevLeft.y(), prevRight.x(), prevRight.y(),
+                   right.x(), right.y(), left.x(), left.y());
+}
+
+void Yield::gridJoin(YieldStripChain &chain, const QVector3D &left, const QVector3D &right)
+{
+    if (chain.has)
+        gridAddQuad(chain.left, chain.right, left, right);
+    chain.left = left;
+    chain.right = right;
+    chain.has = true;
+}
+
+void Yield::gridPublish()
+{
+    set_appliedAreaHa(m_grid.uniqueAreaM2() / 10000.0);
+    set_overlapAreaHa(m_grid.overlapAreaM2() / 10000.0);
+    set_overlapPercent(m_grid.overlapPercent());
+}
+
 void Yield::drawPatch(const QVector<YieldDrawCmd> &cmds, double yieldCenHa)
 {
+    // One measurement is one pass over the ground: quads swept now are counted
+    // against ground covered by earlier measurements.
+    m_grid.beginPass();
+
     QSet<int> active;
     for (const YieldDrawCmd &cmd : cmds) {
         if (cmd.type == 1) {
@@ -525,6 +573,7 @@ void Yield::drawPatch(const QVector<YieldDrawCmd> &cmds, double yieldCenHa)
         // strips so re-entry never connects quads across a gap.
         LayerService::instance()->flushPendingSections(m_yieldLayerId);
         m_lastDrawnSections = active;
+        gridResetChains();
     }
 
     if (cmds.isEmpty())
@@ -538,11 +587,14 @@ void Yield::drawPatch(const QVector<YieldDrawCmd> &cmds, double yieldCenHa)
             LayerService::instance()->addZoneVertices(
                 cmd.index, cmd.startSection, cmd.endSection,
                 cmd.left, cmd.right, color, m_yieldLayerId);
+            gridJoin(m_gridChainZone[cmd.index], cmd.left, cmd.right);
         } else {
             LayerService::instance()->addSectionVertices(
                 cmd.index, cmd.left, cmd.right, color, m_yieldLayerId);
+            gridJoin(m_gridChainSection[cmd.index], cmd.left, cmd.right);
         }
     }
+    gridPublish();
 }
 
 void Yield::startCalibration() {
@@ -791,16 +843,16 @@ void Yield::loadYieldDataFromStore(int jobId)
         rec.captureMs = r.captureMs;
         rec.yieldCenHa = r.yieldCenHa;
         rec.patchAreaM2 = r.patchAreaM2;
-        rec.cmds.reserve(r.cmds.size());
-        for (const YieldCmdRec &c : r.cmds) {
+        rec.massKg = r.massKg;
+        rec.cmds.reserve(r.strips.size());
+        for (const YieldStripRec &c : r.strips) {
             YieldDrawCmd cmd;
             cmd.type = c.type;
             cmd.index = c.index;
             cmd.startSection = c.startSection;
             cmd.endSection = c.endSection;
-            cmd.left = QVector3D(c.lx, c.ly, c.lz);
-            cmd.right = QVector3D(c.rx, c.ry, c.rz);
-            cmd.color = QColor::fromRgba(c.color);
+            cmd.left = QVector3D(c.lx, c.ly, 0);
+            cmd.right = QVector3D(c.rx, c.ry, 0);
             rec.cmds.append(cmd);
         }
         m_records.append(rec);
@@ -831,17 +883,17 @@ void Yield::saveYieldDataToStore(int jobId)
         rec.captureMs = r.captureMs;
         rec.yieldCenHa = r.yieldCenHa;
         rec.patchAreaM2 = r.patchAreaM2;
-        rec.cmds.reserve(r.cmds.size());
+        rec.massKg = r.massKg;
+        rec.strips.reserve(r.cmds.size());
         for (const YieldDrawCmd &c : r.cmds) {
-            YieldCmdRec cmd;
-            cmd.type = c.type;
-            cmd.index = c.index;
-            cmd.startSection = c.startSection;
-            cmd.endSection = c.endSection;
-            cmd.lx = c.left.x(); cmd.ly = c.left.y(); cmd.lz = c.left.z();
-            cmd.rx = c.right.x(); cmd.ry = c.right.y(); cmd.rz = c.right.z();
-            cmd.color = c.color.rgba();
-            rec.cmds.append(cmd);
+            YieldStripRec strip;
+            strip.type = c.type;
+            strip.index = c.index;
+            strip.startSection = c.startSection;
+            strip.endSection = c.endSection;
+            strip.lx = c.left.x(); strip.ly = c.left.y();
+            strip.rx = c.right.x(); strip.ry = c.right.y();
+            rec.strips.append(strip);
         }
         recs.append(rec);
     }
@@ -851,11 +903,14 @@ void Yield::saveYieldDataToStore(int jobId)
 
 void Yield::recalculateAll()
 {
-    if (m_records.isEmpty())
-        return;
-
+    // Reset the grid before the empty check: loading a field without yield
+    // records must leave no area behind from the previously open field.
     LayerService::instance()->clearLayer(m_yieldLayerId);
     LayerService::instance()->flushPendingSections(m_yieldLayerId);
+    gridClear();
+
+    if (m_records.isEmpty())
+        return;
 
     double periodSec, lowTimeSec, patchAreaM2, patchVolumeL, patchMassKg, yieldCenHa;
     double total = 0.0;
@@ -885,6 +940,9 @@ void Yield::recalculateAll()
     for (int i = 0; i < m_records.size(); ++i) {
         const YieldRecord &rec = m_records[i];
 
+        // each stored measurement was one pass over the ground
+        m_grid.beginPass();
+
         periodSec = rec.periodMs / 1000.0;
         lowTimeSec = rec.lowTimeMs / 1000.0;
 
@@ -897,6 +955,7 @@ void Yield::recalculateAll()
                 else
                     prevBySection[cmd.index].has = false;
             }
+            gridResetChains();
             continue;
         }
 
@@ -909,6 +968,7 @@ void Yield::recalculateAll()
                 else
                     prevBySection[cmd.index].has = false;
             }
+            gridResetChains();
         }
         lastValidPulseCount = rec.pulseCount;
 
@@ -920,8 +980,15 @@ void Yield::recalculateAll()
             patchAreaM2 = speedMs * effectiveWidth * periodSec;
         }
 
-        patchVolumeL = lowTimeSec * sensorFactor;
-        patchMassKg = patchVolumeL * testWeight / 1000.0;
+        // Mass normally comes from the flow sensor: lowTime * factor * testWeight.
+        // A record imported from an external yield map has no flow reading, only
+        // a measured mass, so use the stored value when the sensor path is empty.
+        if (rec.massKg > 0.0) {
+            patchMassKg = rec.massKg;
+        } else {
+            patchVolumeL = lowTimeSec * sensorFactor;
+            patchMassKg = patchVolumeL * testWeight / 1000.0;
+        }
 
         // Total must match the live accumulation exactly: mass only counts when
         // covered area exists.
@@ -948,6 +1015,7 @@ void Yield::recalculateAll()
                 prev.left = cmd.left;
                 prev.right = cmd.right;
                 prev.has = true;
+                gridJoin(m_gridChainZone[cmd.index], cmd.left, cmd.right);
             } else {
                 PrevLR &prev = prevBySection[cmd.index];
                 if (prev.has) {
@@ -957,18 +1025,22 @@ void Yield::recalculateAll()
                 prev.left = cmd.left;
                 prev.right = cmd.right;
                 prev.has = true;
+                gridJoin(m_gridChainSection[cmd.index], cmd.left, cmd.right);
             }
         }
     }
 
     LayerService::instance()->addTriangles(m_yieldLayerId, triangles);
+    gridPublish();
     set_totalYield(total);
     set_totalAreaHa(totalAreaHa);
 
     qCDebug(yield_log) << "recalculateAll: drew" << triangles.size()
                        << "triangles from" << m_records.size()
                        << "records, totalYield=" << total
-                       << "totalAreaHa=" << totalAreaHa;
+                       << "totalAreaHa=" << totalAreaHa
+                       << "applied=" << appliedAreaHa()
+                       << "overlap=" << overlapAreaHa();
 }
 
 void Yield::clearRecords()
@@ -988,6 +1060,7 @@ void Yield::clearRecords()
     m_lastDrawnSections.clear();
     LayerService::instance()->clearLayer(m_yieldLayerId);
     LayerService::instance()->flushPendingSections(m_yieldLayerId);
+    gridClear();
     set_totalYield(0.0);
     set_totalAreaHa(0.0);
     set_yieldCenHa(0.0);
@@ -1107,6 +1180,7 @@ QVariantList Yield::getYieldPolygonsGeo()
             prev.has = true;
         }
     }
+
     qCDebug(yield_log) << "getYieldPolygonsGeo:" << result.size()
                        << "polygons from" << m_records.size() << "records";
     return result;

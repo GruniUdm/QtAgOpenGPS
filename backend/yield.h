@@ -11,10 +11,13 @@
 #include <QQmlEngine>
 #include <QDateTime>
 #include <QSet>
+#include <QHash>
 #include <QVector3D>
+#include <cmath>
 #include <climits>
 #include "simpleproperty.h"
 #include "pgnparser.h"
+#include "areagrid.h"
 
 struct YieldColorStop {
     double value;
@@ -47,7 +50,18 @@ struct YieldRecord {
     qint64 captureMs;
     double yieldCenHa;
     double patchAreaM2;
+    double massKg;
+    // In memory these stay as draw commands (QVector3D + a colour slot that is
+    // recomputed from yieldCenHa on use); the store converts them to the
+    // geometry-carrying YieldStripRec rows on save.
     QVector<YieldDrawCmd> cmds;
+};
+
+// Last left/right edges seen for one section (type 0) or zone (type 1), used
+// to join consecutive cross-sections into a swept quad.
+struct YieldStripChain {
+    QVector3D left, right;
+    bool has = false;
 };
 
 class Yield : public QObject
@@ -80,6 +94,13 @@ public:
     SIMPLE_BINDABLE_PROPERTY(double, patchLowTimeMs)
     SIMPLE_BINDABLE_PROPERTY(int, loadDirty)
     SIMPLE_BINDABLE_PROPERTY(int, calStatus)
+    // Worked area as measured by the yield layer itself (1 m cell grid in
+    // field coordinates), so area/overlap stay available when the normal
+    // section patches are not drawn. appliedAreaHa counts a cell once,
+    // overlapAreaHa counts the extra passes over it.
+    SIMPLE_BINDABLE_PROPERTY(double, appliedAreaHa)
+    SIMPLE_BINDABLE_PROPERTY(double, overlapAreaHa)
+    SIMPLE_BINDABLE_PROPERTY(double, overlapPercent)
 
     Q_PROPERTY(bool calibrationActive READ calibrationActive NOTIFY calibrationActiveChanged)
     Q_PROPERTY(bool calibrationPaused READ calibrationPaused NOTIFY calibrationPausedChanged)
@@ -180,6 +201,20 @@ private:
     QVector<int> confCrop(int index) const;
     void setActiveConfCrop(const QVector<int> &cfg);
 
+    // ---- worked-area grid (see areagrid.h) ----
+    // Each swept quad is added to the grid as it is drawn, so applied area and
+    // overlap come from the yield layer itself and stay correct when the
+    // normal section patches are not drawn.
+    void gridAddQuad(const QVector3D &prevLeft, const QVector3D &prevRight,
+                     const QVector3D &left, const QVector3D &right);
+    void gridJoin(YieldStripChain &chain, const QVector3D &left, const QVector3D &right);
+    void gridClear();
+    void gridPublish();
+    void gridResetChains();
+    AreaGrid m_grid;
+    QHash<int, YieldStripChain> m_gridChainSection;
+    QHash<int, YieldStripChain> m_gridChainZone;
+
     QVector<YieldColorStop> m_colorStops;
     double m_effectiveWidth = 0.0;
     int m_yieldLayerId = -1;
@@ -223,6 +258,9 @@ private:
     Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(Yield, double, m_totalAreaHa, 0.0, &Yield::totalAreaHaChanged)
     Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(Yield, double, m_moisture, 0.0, &Yield::moistureChanged)
     Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(Yield, double, m_patchLowTimeMs, 0.0, &Yield::patchLowTimeMsChanged)
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(Yield, double, m_appliedAreaHa, 0.0, &Yield::appliedAreaHaChanged)
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(Yield, double, m_overlapAreaHa, 0.0, &Yield::overlapAreaHaChanged)
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(Yield, double, m_overlapPercent, 0.0, &Yield::overlapPercentChanged)
     Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(Yield, int, m_loadDirty, 0, &Yield::loadDirtyChanged)
     Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(Yield, int, m_calStatus, 0, &Yield::calStatusChanged)
 };

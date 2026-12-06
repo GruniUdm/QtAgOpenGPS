@@ -280,8 +280,15 @@ void CTool::DrawPatchesBackQP(const CTram &tram,
     //QPolygonF frustum({{pivEminus, pivNplus}, {pivEplus, pivNplus },
     //                   { pivEplus, pivNminus}, {pivEminus, pivNminus }});
 
+    // With the yield layer on, the sections are drawn by Yield itself at the
+    // delay-corrected cut geometry, so painting the raw section patches here
+    // would double-draw the same ground with different colours and offsets.
+    // Recording into tool.triStrip[].patchList keeps running: the coverage is
+    // still exported to the server and used for the area totals.
+    const bool drawSectionPatches = !SettingsManager::instance()->yield_isOn();
+
     //draw patches j= # of sections
-    for (int j = 0; j < triStrip.count(); j++)
+    for (int j = 0; drawSectionPatches && j < triStrip.count(); j++)
     {
         //every time the section turns off and on is a new patch
         int patchCount = triStrip[j].patchList.size();

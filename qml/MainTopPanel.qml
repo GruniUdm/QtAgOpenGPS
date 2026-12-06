@@ -98,15 +98,20 @@ import "components" as Comp
                     // Threading Phase 1: Current field directory
                     playText.mainString = qsTr("Field: %1").arg(SettingsManager.f_currentDir)
                 }else if(increment == 4) {
+                    // the yield layer measures applied/overlap itself while on
+                    var appliedM2 = SettingsManager.yield_isOn ? Yield.appliedAreaHa * 10000
+                                                               : Backend.currentField.workedAreaTotal
+                    var actualM2 = SettingsManager.yield_isOn ? (Yield.appliedAreaHa - Yield.overlapAreaHa) * 10000
+                                                              : Backend.currentField.actualAreaCovered
                     var percentLeft = ""
                     if (Backend.currentField.areaBoundaryOuterLessInner > 0) {
-                        percentLeft = qsTr("%1%").arg(Qt.locale().toString((Backend.currentField.areaBoundaryOuterLessInner - Backend.currentField.workedAreaTotal) / Backend.currentField.areaBoundaryOuterLessInner * 100, 'f', 0))
+                        percentLeft = qsTr("%1%").arg(Qt.locale().toString((Backend.currentField.areaBoundaryOuterLessInner - appliedM2) / Backend.currentField.areaBoundaryOuterLessInner * 100, 'f', 0))
                     } else {
                         percentLeft = "--"
                     }
                     playText.mainString = qsTr("App: %1 Actual: %2 %3 %4")
-                            .arg(Utils.area_to_unit_string(Backend.currentField.workedAreaTotal, 2))
-                            .arg(Utils.area_to_unit_string(Backend.currentField.actualAreaCovered, 2))
+                            .arg(Utils.area_to_unit_string(appliedM2, 2))
+                            .arg(Utils.area_to_unit_string(actualM2, 2))
                             .arg(percentLeft)
                             .arg(Utils.workRateString(VehicleInterface.avgSpeed))
                 }

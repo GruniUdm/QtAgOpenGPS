@@ -1195,53 +1195,57 @@ static QJsonObject readYieldData(const QString &dir)
         return obj;
     }
 
-    QJsonArray records;
+    QJsonArray samples;
     for (int i = 0; i < count && !r.atEnd(); ++i) {
         QString line = r.readLine();
         const QStringList parts = line.split(',');
-        if (parts.size() < 7) continue;
+        if (parts.size() < 8) continue;
+
+        const double yieldCenHa = parts[5].toDouble();
+        const double patchAreaM2 = parts[6].toDouble();
 
         QJsonObject rec;
         rec["pulseCount"] = parts[0].toInt();
+        rec["captureMs"] = parts[4].toLongLong();
         rec["periodMs"] = parts[1].toDouble();
         rec["lowTimeMs"] = parts[2].toDouble();
         rec["speedKph"] = parts[3].toDouble();
-        rec["captureMs"] = parts[4].toLongLong();
-        rec["yieldCenHa"] = parts[5].toDouble();
+        rec["yieldCenHa"] = yieldCenHa;
+        // the text format never stored mass; it is derived the same way the
+        // live path does: yieldCenHa = massKg / areaM2 * 100
+        rec["massKg"] = patchAreaM2 > 0.0 ? yieldCenHa * patchAreaM2 / 100.0 : 0.0;
+        rec["areaM2"] = patchAreaM2;
 
-        // New format has patchAreaM2 before the command count; old format (7
-        // fields) has only the command count at index 6.
-        if (parts.size() >= 8) {
-            rec["patchAreaM2"] = parts[6].toDouble();
-        }
-        int cmdCount = parts.size() >= 8 ? parts[7].toInt() : parts[6].toInt();
+        const int stripCount = parts[7].toInt();
+        QJsonArray strips;
+        for (int j = 0; j < stripCount && !r.atEnd(); ++j) {
+            QString stripLine = r.readLine();
+            const QStringList sp = stripLine.split(',');
+            if (sp.size() < 11) continue;
+            const double le = sp[4].toDouble(), ln = sp[5].toDouble();
+            const double re = sp[7].toDouble(), rn = sp[8].toDouble();
+            double llat, llon, rlat, rlon;
+            Backend::instance()->pn()->ConvertLocalToWGS84(ln, le, llat, llon);
+            Backend::instance()->pn()->ConvertLocalToWGS84(rn, re, rlat, rlon);
 
-        QJsonArray cmds;
-        for (int j = 0; j < cmdCount && !r.atEnd(); ++j) {
-            QString cmdLine = r.readLine();
-            const QStringList cmdParts = cmdLine.split(',');
-            if (cmdParts.size() < 11) continue;
-            QJsonArray cmd;
-            cmd.append(cmdParts[0].toInt());
-            cmd.append(cmdParts[1].toInt());
-            cmd.append(cmdParts[2].toInt());
-            cmd.append(cmdParts[3].toInt());
-            cmd.append(cmdParts[4].toDouble());
-            cmd.append(cmdParts[5].toDouble());
-            cmd.append(cmdParts[6].toDouble());
-            cmd.append(cmdParts[7].toDouble());
-            cmd.append(cmdParts[8].toDouble());
-            cmd.append(cmdParts[9].toDouble());
-            cmd.append(static_cast<qint64>(cmdParts[10].toUInt()));
-            cmds.append(cmd);
+            QJsonObject strip;
+            strip["type"] = sp[0].toInt();
+            strip["index"] = sp[1].toInt();
+            strip["startSection"] = sp[2].toInt();
+            strip["endSection"] = sp[3].toInt();
+            QJsonArray left;  left.append(llat);  left.append(llon);
+            QJsonArray right; right.append(rlat); right.append(rlon);
+            strip["left"] = left;
+            strip["right"] = right;
+            strips.append(strip);
         }
-        rec["cmds"] = cmds;
-        records.append(rec);
+        rec["strips"] = strips;
+        samples.append(rec);
     }
     f.close();
 
-    if (!records.isEmpty())
-        obj["records"] = records;
+    if (!samples.isEmpty())
+        obj["samples"] = samples;
     return obj;
 }
 
@@ -2018,40 +2022,53 @@ bool FormGPS::importFieldFromJson(const QString &fieldName, const QString &jsonD
 
     // ===== YieldData.txt =====
     QJsonObject yieldData = root["yieldData"].toObject();
-    QJsonArray yRecords = yieldData["records"].toArray();
-    if (!yRecords.isEmpty()) {
+    QJsonArray ySamples = yieldData["samples"].toArray();
+    if (!ySamples.isEmpty()) {
         QSaveFile ydFile(dir + "/YieldData.txt");
         if (ydFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
             QTextStream w(&ydFile);
             w.setLocale(QLocale::C);
             w.setRealNumberNotation(QTextStream::FixedNotation);
             w << "$YieldData" << Qt::endl;
-            w << yRecords.size() << Qt::endl;
-            for (const auto &rv : yRecords) {
-                QJsonObject rec = rv.toObject();
-                QJsonArray cmds = rec["cmds"].toArray();
+            w << ySamples.size() << Qt::endl;
+            for (const auto &sv : ySamples) {
+                QJsonObject rec = sv.toObject();
+                QJsonArray strips = rec["strips"].toArray();
                 w << rec["pulseCount"].toInt() << ","
                   << qSetRealNumberPrecision(6) << rec["periodMs"].toDouble() << ","
                   << qSetRealNumberPrecision(6) << rec["lowTimeMs"].toDouble() << ","
                   << qSetRealNumberPrecision(6) << rec["speedKph"].toDouble() << ","
                   << rec["captureMs"].toVariant().toLongLong() << ","
                   << qSetRealNumberPrecision(6) << rec["yieldCenHa"].toDouble() << ","
-                  << qSetRealNumberPrecision(6) << rec["patchAreaM2"].toDouble() << ","
-                  << cmds.size() << Qt::endl;
-                for (const auto &cv : cmds) {
-                    QJsonArray cmd = cv.toArray();
-                    if (cmd.size() < 11) continue;
-                    w << cmd[0].toInt() << ","
-                      << cmd[1].toInt() << ","
-                      << cmd[2].toInt() << ","
-                      << cmd[3].toInt() << ","
-                      << qSetRealNumberPrecision(6) << cmd[4].toDouble() << ","
-                      << qSetRealNumberPrecision(6) << cmd[5].toDouble() << ","
-                      << qSetRealNumberPrecision(6) << cmd[6].toDouble() << ","
-                      << qSetRealNumberPrecision(6) << cmd[7].toDouble() << ","
-                      << qSetRealNumberPrecision(6) << cmd[8].toDouble() << ","
-                      << qSetRealNumberPrecision(6) << cmd[9].toDouble() << ","
-                      << cmd[10].toVariant().toUInt() << Qt::endl;
+                  << qSetRealNumberPrecision(6) << rec["areaM2"].toDouble() << ","
+                  << strips.size() << Qt::endl;
+                for (const auto &stv : strips) {
+                    QJsonObject strip = stv.toObject();
+                    // geometry arrives as WGS84 [lat, lon]; the text legacy
+                    // format keeps local metres, so convert back on the way out
+                    const QJsonArray left = strip["left"].toArray();
+                    const QJsonArray right = strip["right"].toArray();
+                    double le = 0, ln = 0, re = 0, rn = 0;
+                    if (left.size() >= 2) {
+                        double nord = 0;
+                        Backend::instance()->pn()->ConvertWGS84ToLocal(
+                            left[0].toDouble(), left[1].toDouble(), nord, le);
+                        ln = nord;
+                    }
+                    if (right.size() >= 2) {
+                        double nord = 0;
+                        Backend::instance()->pn()->ConvertWGS84ToLocal(
+                            right[0].toDouble(), right[1].toDouble(), nord, re);
+                        rn = nord;
+                    }
+                    w << strip["type"].toInt() << ","
+                      << strip["index"].toInt() << ","
+                      << strip["startSection"].toInt() << ","
+                      << strip["endSection"].toInt() << ","
+                      << qSetRealNumberPrecision(6) << le << ","
+                      << qSetRealNumberPrecision(6) << ln << ",0,"
+                      << qSetRealNumberPrecision(6) << re << ","
+                      << qSetRealNumberPrecision(6) << rn << ",0,0" << Qt::endl;
                 }
             }
             w.flush();

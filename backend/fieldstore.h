@@ -110,15 +110,20 @@ struct HeadlineRec { QString name; int mode = 0; double moveDistance = 0; int aP
 struct TramRec { QVector<QPointF> outer, inner; QVector<QVector<QPointF>> lines; };
 struct RecPathPtRec { double e = 0, n = 0, heading = 0, speed = 0; bool work = false; };
 struct RecPathRec { QString name; QVector<RecPathPtRec> pts; };
-struct YieldCmdRec {
+// One cross-section of the tool at the moment of cutting: the left and right
+// edge of one section (type 0) or of a zone of consecutive sections (type 1).
+// Stored on disk as a WGS84 LINESTRING; the swept area is the polygon between
+// two consecutive sections of the same index, built on read.
+struct YieldStripRec {
     int type = 0, index = 0, startSection = 0, endSection = 0;
-    double lx = 0, ly = 0, lz = 0, rx = 0, ry = 0, rz = 0;
-    quint32 color = 0;
+    double lx = 0, ly = 0, rx = 0, ry = 0;   // local field metres (east, north)
 };
+// One measurement (one PGN 223 count, delay-corrected) -> one yield_samples row.
+// Its cross-sections follow in yield_strips.
 struct YieldRecordRec {
     int pulseCount = 0; double periodMs = 0, lowTimeMs = 0, speedKph = 0;
-    qint64 captureMs = 0; double yieldCenHa = 0, patchAreaM2 = 0;
-    QVector<YieldCmdRec> cmds;
+    qint64 captureMs = 0; double yieldCenHa = 0, patchAreaM2 = 0, massKg = 0;
+    QVector<YieldStripRec> strips;
 };
 struct ElevationRowRec { double e = 0, n = 0, elev = 0; int quality = 0; double heading = 0, roll = 0; };
 

@@ -313,15 +313,17 @@ void testEntities(FieldStore &fs)
     // yield
     YieldRecordRec yr;
     yr.pulseCount = 42; yr.periodMs = 100.5; yr.lowTimeMs = 20.25; yr.speedKph = 7.7;
-    yr.captureMs = 123456789; yr.yieldCenHa = 3.14; yr.patchAreaM2 = 12.5;
-    YieldCmdRec yc; yc.type = 1; yc.index = 2; yc.startSection = 0; yc.endSection = 3;
-    yc.lx = 1; yc.ly = 2; yc.lz = 3; yc.rx = 4; yc.ry = 5; yc.rz = 6; yc.color = 0xAABBCCDD;
-    yr.cmds = { yc };
+    yr.captureMs = 123456789; yr.yieldCenHa = 3.14; yr.patchAreaM2 = 12.5; yr.massKg = 0.3925;
+    YieldStripRec yc; yc.type = 1; yc.index = 2; yc.startSection = 0; yc.endSection = 3;
+    yc.lx = 1; yc.ly = 2; yc.rx = 4; yc.ry = 5;
+    yr.strips = { yc };
     check(fs.appendYieldRecords(jid, { yr }), "entities", "appendYieldRecords");
     QList<YieldRecordRec> yrs = fs.loadYieldRecords(jid);
     check(yrs.size() == 1 && yrs[0].pulseCount == 42 && yrs[0].captureMs == 123456789
-          && near(yrs[0].yieldCenHa, 3.14, 1e-12) && yrs[0].cmds.size() == 1
-          && yrs[0].cmds[0].color == 0xAABBCCDD && near(yrs[0].cmds[0].rx, 4, 1e-12),
+          && near(yrs[0].yieldCenHa, 3.14, 1e-12) && near(yrs[0].massKg, 0.3925, 1e-12)
+          && yrs[0].strips.size() == 1 && yrs[0].strips[0].type == 1
+          && yrs[0].strips[0].index == 2 && near(yrs[0].strips[0].rx, 4, 1e-6)
+          && near(yrs[0].strips[0].ry, 5, 1e-6),
           "entities", "yield round-trip");
 
     // elevation

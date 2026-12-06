@@ -439,7 +439,7 @@ qt_add_qml_module(QtAgOpenGPS
     SOURCES backend/blockage.h backend/blockage.cpp backend/blockageworker.h backend/blockageworker.cpp
     SOURCES backend/ratecontrol.h backend/ratecontrol.cpp
     SOURCES backend/ploughcontrol.h backend/ploughcontrol.cpp
-    SOURCES backend/yield.h backend/yield.cpp
+    SOURCES backend/yield.h backend/yield.cpp backend/areagrid.h backend/areagrid.cpp
     SOURCES backend/steerconfig.h backend/steerconfig.cpp
     SOURCES backend/camera.h backend/camera.cpp
     SOURCES backend/rtspvideoplayer.h backend/rtspvideoplayer.cpp
@@ -624,6 +624,14 @@ if(AOG_BUILD_TESTS AND NOT ANDROID)
     # fieldstore.cpp dissolves coverage with Clipper2
     target_link_libraries(fieldstore_test PRIVATE clipper2 Qt6::Core Qt6::Sql)
     add_test(NAME fieldstore COMMAND fieldstore_test)
+
+    add_executable(areagrid_test
+        tests/areagrid_test.cpp
+        backend/areagrid.cpp
+    )
+    target_include_directories(areagrid_test PRIVATE backend)
+    target_link_libraries(areagrid_test PRIVATE Qt6::Core)
+    add_test(NAME areagrid COMMAND areagrid_test)
 endif()
 
 # Low-latency RTSP player (FFmpeg)
