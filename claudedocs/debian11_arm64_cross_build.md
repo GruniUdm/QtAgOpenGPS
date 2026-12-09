@@ -144,3 +144,11 @@ double-conversion CMake config contains an absolute `/usr/include` path.
   MSAA x4 (`main.cpp`, override with `AOG_MSAA_SAMPLES`, `0` = off) and
   mipmaps on the floor texture (`scenegraph/texturefactory.cpp`) against
   grid flicker and distant-texture noise.
+
+## Portable bundle for other boards (Raspberry Pi 5)
+
+To hand the app to someone else as a self-contained archive with an install
+script (Qt, ICU, OpenSSL, FFmpeg bundled; only glibc/Mesa/X11 from the
+system), see [`packaging/pi5/README.md`](../packaging/pi5/README.md).
+Short version: `python3 packaging/pi5/make-bundle.py` →
+`/var/tmp/xbuild/dist/QtAgOpenGPS-pi5.tar.gz`.
