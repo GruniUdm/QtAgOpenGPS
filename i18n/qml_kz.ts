@@ -1177,52 +1177,83 @@ Radius</source>
 <context>
     <name>FieldNew</name>
     <message>
-        <location filename="../qml/field/FieldNew.qml" line="28"/>
+        <location filename="../qml/field/FieldNew.qml" line="34"/>
         <source>New Field</source>
         <translation>Жаңа өріс</translation>
     </message>
     <message>
-        <location filename="../qml/field/FieldNew.qml" line="48"/>
+        <location filename="../qml/field/FieldNew.qml" line="55"/>
         <source>Enter Field Name</source>
-        <translation type="unfinished">Өрістің атын енгізіңіз</translation>
+        <translation>Өрістің атын енгізіңіз</translation>
     </message>
     <message>
-        <location filename="../qml/field/FieldNew.qml" line="57"/>
+        <location filename="../qml/field/FieldNew.qml" line="64"/>
         <source>New Field Name</source>
-        <translation type="unfinished"></translation>
+        <translation>Жаңа өріс атауы</translation>
     </message>
     <message>
-        <location filename="../qml/field/FieldNew.qml" line="74"/>
+        <location filename="../qml/field/FieldNew.qml" line="81"/>
         <source>This field exists already; please choose another name.</source>
-        <translation type="unfinished">Бұл өріс бұрыннан бар, басқа атауды таңдаңыз.</translation>
+        <translation>Бұл өріс бұрыннан бар, басқа атауды таңдаңыз.</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/FieldNew.qml" line="136"/>
+        <source>First Job</source>
+        <translation>Бірінші жұмыс</translation>
     </message>
 </context>
 <context>
     <name>FieldOpen</name>
     <message>
-        <location filename="../qml/field/FieldOpen.qml" line="29"/>
+        <location filename="../qml/field/FieldOpen.qml" line="75"/>
         <source>Open Field</source>
-        <translation>Өрісті ашыңыз</translation>
+        <translation>Өрісті ашу</translation>
     </message>
     <message>
-        <location filename="../qml/field/FieldOpen.qml" line="79"/>
+        <location filename="../qml/field/FieldOpen.qml" line="76"/>
+        <source>Jobs — %1</source>
+        <translation>Жұмыстар — %1</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/FieldOpen.qml" line="124"/>
         <source>Delete Field</source>
-        <translation type="unfinished"></translation>
+        <translation>Өрісті жою</translation>
     </message>
     <message>
-        <location filename="../qml/field/FieldOpen.qml" line="99"/>
-        <source>Toggle Sort</source>
-        <translation type="unfinished"></translation>
+        <location filename="../qml/field/FieldOpen.qml" line="135"/>
+        <source>New Field</source>
+        <translation>Жаңа өріс</translation>
     </message>
     <message>
-        <location filename="../qml/field/FieldOpen.qml" line="112"/>
+        <location filename="../qml/field/FieldOpen.qml" line="150"/>
+        <location filename="../qml/field/FieldOpen.qml" line="223"/>
         <source>Cancel</source>
-        <translation type="unfinished"></translation>
+        <translation>Болдырмау</translation>
     </message>
     <message>
-        <location filename="../qml/field/FieldOpen.qml" line="127"/>
-        <source>Use Selected</source>
-        <translation type="unfinished"></translation>
+        <location filename="../qml/field/FieldOpen.qml" line="229"/>
+        <source>Save</source>
+        <translation>Сақтау</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/FieldOpen.qml" line="261"/>
+        <source>Fields</source>
+        <translation>Өрістер</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/FieldOpen.qml" line="274"/>
+        <source>Delete Job</source>
+        <translation>Жұмысты жою</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/FieldOpen.qml" line="287"/>
+        <source>Create Job</source>
+        <translation>Жұмыс құру</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/FieldOpen.qml" line="303"/>
+        <source>Resume Job</source>
+        <translation>Жұмысты жалғастыру</translation>
     </message>
 </context>
 <context>
@@ -1776,6 +1807,70 @@ Radius</source>
         <location filename="../qml/HeadlandDesigner.qml" line="407"/>
         <source>Tool: </source>
         <translation>Құрал: </translation>
+    </message>
+</context>
+<context>
+    <name>JobFields</name>
+    <message>
+        <location filename="../qml/components/JobFields.qml" line="48"/>
+        <location filename="../qml/components/JobFields.qml" line="57"/>
+        <source>Work type</source>
+        <translation>Жұмыс түрі</translation>
+    </message>
+    <message>
+        <location filename="../qml/components/JobFields.qml" line="58"/>
+        <source>e.g. spraying</source>
+        <translation>мыс. бүрку</translation>
+    </message>
+    <message>
+        <location filename="../qml/components/JobFields.qml" line="65"/>
+        <source>Choose</source>
+        <translation>Таңдау</translation>
+    </message>
+    <message>
+        <location filename="../qml/components/JobFields.qml" line="70"/>
+        <location filename="../qml/components/JobFields.qml" line="76"/>
+        <source>Task name</source>
+        <translation>Тапсырма атауы</translation>
+    </message>
+    <message>
+        <location filename="../qml/components/JobFields.qml" line="79"/>
+        <location filename="../qml/components/JobFields.qml" line="85"/>
+        <source>Notes</source>
+        <translation>Ескертпелер</translation>
+    </message>
+</context>
+<context>
+    <name>JobTable</name>
+    <message>
+        <location filename="../qml/field/JobTable.qml" line="40"/>
+        <source>Done</source>
+        <translation>Орындалды</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/JobTable.qml" line="42"/>
+        <source>In progress</source>
+        <translation>Орындалуда</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/JobTable.qml" line="133"/>
+        <source>Task</source>
+        <translation>Тапсырма</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/JobTable.qml" line="134"/>
+        <source>Work type</source>
+        <translation>Жұмыс түрі</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/JobTable.qml" line="135"/>
+        <source>Started</source>
+        <translation>Басталды</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/JobTable.qml" line="136"/>
+        <source>Status</source>
+        <translation>Мәртебе</translation>
     </message>
 </context>
 <context>

@@ -3209,52 +3209,83 @@ Raio</translation>
 <context>
     <name>FieldNew</name>
     <message>
-        <location filename="../qml/field/FieldNew.qml" line="31"/>
+        <location filename="../qml/field/FieldNew.qml" line="34"/>
         <source>New Field</source>
         <translation>Novo campo</translation>
     </message>
     <message>
-        <location filename="../qml/field/FieldNew.qml" line="52"/>
+        <location filename="../qml/field/FieldNew.qml" line="55"/>
         <source>Enter Field Name</source>
         <translation>Insira o nome do campo</translation>
     </message>
     <message>
-        <location filename="../qml/field/FieldNew.qml" line="61"/>
+        <location filename="../qml/field/FieldNew.qml" line="64"/>
         <source>New Field Name</source>
         <translation>Novo nome de campo</translation>
     </message>
     <message>
-        <location filename="../qml/field/FieldNew.qml" line="78"/>
+        <location filename="../qml/field/FieldNew.qml" line="81"/>
         <source>This field exists already; please choose another name.</source>
         <translation>Este campo já existe; por favor escolha outro nome.</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/FieldNew.qml" line="136"/>
+        <source>First Job</source>
+        <translation>Primeiro trabalho</translation>
     </message>
 </context>
 <context>
     <name>FieldOpen</name>
     <message>
-        <location filename="../qml/field/FieldOpen.qml" line="33"/>
+        <location filename="../qml/field/FieldOpen.qml" line="75"/>
         <source>Open Field</source>
-        <translation>Campo aberto</translation>
+        <translation>Abrir campo</translation>
     </message>
     <message>
-        <location filename="../qml/field/FieldOpen.qml" line="84"/>
+        <location filename="../qml/field/FieldOpen.qml" line="76"/>
+        <source>Jobs — %1</source>
+        <translation>Trabalhos — %1</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/FieldOpen.qml" line="124"/>
         <source>Delete Field</source>
         <translation>Excluir campo</translation>
     </message>
     <message>
-        <location filename="../qml/field/FieldOpen.qml" line="104"/>
-        <source>Toggle Sort</source>
-        <translation>Alternar classificação</translation>
+        <location filename="../qml/field/FieldOpen.qml" line="135"/>
+        <source>New Field</source>
+        <translation>Novo campo</translation>
     </message>
     <message>
-        <location filename="../qml/field/FieldOpen.qml" line="117"/>
+        <location filename="../qml/field/FieldOpen.qml" line="150"/>
+        <location filename="../qml/field/FieldOpen.qml" line="223"/>
         <source>Cancel</source>
         <translation>Cancelar</translation>
     </message>
     <message>
-        <location filename="../qml/field/FieldOpen.qml" line="132"/>
-        <source>Use Selected</source>
-        <translation>Usar selecionado</translation>
+        <location filename="../qml/field/FieldOpen.qml" line="229"/>
+        <source>Save</source>
+        <translation>Salvar</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/FieldOpen.qml" line="261"/>
+        <source>Fields</source>
+        <translation>Campos</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/FieldOpen.qml" line="274"/>
+        <source>Delete Job</source>
+        <translation>Excluir trabalho</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/FieldOpen.qml" line="287"/>
+        <source>Create Job</source>
+        <translation>Criar trabalho</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/FieldOpen.qml" line="303"/>
+        <source>Resume Job</source>
+        <translation>Retomar trabalho</translation>
     </message>
 </context>
 <context>
@@ -4505,6 +4536,70 @@ Raio</translation>
         <location filename="../qml/wizards/IPCamera.qml" line="98"/>
         <source>Cancel</source>
         <translation type="unfinished">Cancelar</translation>
+    </message>
+</context>
+<context>
+    <name>JobFields</name>
+    <message>
+        <location filename="../qml/components/JobFields.qml" line="48"/>
+        <location filename="../qml/components/JobFields.qml" line="57"/>
+        <source>Work type</source>
+        <translation>Tipo de trabalho</translation>
+    </message>
+    <message>
+        <location filename="../qml/components/JobFields.qml" line="58"/>
+        <source>e.g. spraying</source>
+        <translation>ex.: pulverização</translation>
+    </message>
+    <message>
+        <location filename="../qml/components/JobFields.qml" line="65"/>
+        <source>Choose</source>
+        <translation>Escolher</translation>
+    </message>
+    <message>
+        <location filename="../qml/components/JobFields.qml" line="70"/>
+        <location filename="../qml/components/JobFields.qml" line="76"/>
+        <source>Task name</source>
+        <translation>Nome da tarefa</translation>
+    </message>
+    <message>
+        <location filename="../qml/components/JobFields.qml" line="79"/>
+        <location filename="../qml/components/JobFields.qml" line="85"/>
+        <source>Notes</source>
+        <translation>Notas</translation>
+    </message>
+</context>
+<context>
+    <name>JobTable</name>
+    <message>
+        <location filename="../qml/field/JobTable.qml" line="40"/>
+        <source>Done</source>
+        <translation>Concluído</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/JobTable.qml" line="42"/>
+        <source>In progress</source>
+        <translation>Em andamento</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/JobTable.qml" line="133"/>
+        <source>Task</source>
+        <translation>Tarefa</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/JobTable.qml" line="134"/>
+        <source>Work type</source>
+        <translation>Tipo de trabalho</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/JobTable.qml" line="135"/>
+        <source>Started</source>
+        <translation>Iniciado</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/JobTable.qml" line="136"/>
+        <source>Status</source>
+        <translation>Status</translation>
     </message>
 </context>
 <context>

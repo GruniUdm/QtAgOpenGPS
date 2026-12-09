@@ -3173,52 +3173,83 @@ poluprečnika</translation>
 <context>
     <name>FieldNew</name>
     <message>
-        <location filename="../qml/field/FieldNew.qml" line="31"/>
+        <location filename="../qml/field/FieldNew.qml" line="34"/>
         <source>New Field</source>
         <translation>Novo polje</translation>
     </message>
     <message>
-        <location filename="../qml/field/FieldNew.qml" line="52"/>
+        <location filename="../qml/field/FieldNew.qml" line="55"/>
         <source>Enter Field Name</source>
         <translation>Unesi naziv polja</translation>
     </message>
     <message>
-        <location filename="../qml/field/FieldNew.qml" line="61"/>
+        <location filename="../qml/field/FieldNew.qml" line="64"/>
         <source>New Field Name</source>
         <translation>Naziv novog polja</translation>
     </message>
     <message>
-        <location filename="../qml/field/FieldNew.qml" line="78"/>
+        <location filename="../qml/field/FieldNew.qml" line="81"/>
         <source>This field exists already; please choose another name.</source>
         <translation>Ovo polje već postoji; molimo izaberite drugi naziv.</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/FieldNew.qml" line="136"/>
+        <source>First Job</source>
+        <translation>Prvi zadatak</translation>
     </message>
 </context>
 <context>
     <name>FieldOpen</name>
     <message>
-        <location filename="../qml/field/FieldOpen.qml" line="33"/>
+        <location filename="../qml/field/FieldOpen.qml" line="75"/>
         <source>Open Field</source>
         <translation>Otvoriti polje</translation>
     </message>
     <message>
-        <location filename="../qml/field/FieldOpen.qml" line="84"/>
+        <location filename="../qml/field/FieldOpen.qml" line="76"/>
+        <source>Jobs — %1</source>
+        <translation>Zadaci — %1</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/FieldOpen.qml" line="124"/>
         <source>Delete Field</source>
         <translation>Obriši polje</translation>
     </message>
     <message>
-        <location filename="../qml/field/FieldOpen.qml" line="104"/>
-        <source>Toggle Sort</source>
-        <translation>Promeni sortiranje</translation>
+        <location filename="../qml/field/FieldOpen.qml" line="135"/>
+        <source>New Field</source>
+        <translation>Novo polje</translation>
     </message>
     <message>
-        <location filename="../qml/field/FieldOpen.qml" line="117"/>
+        <location filename="../qml/field/FieldOpen.qml" line="150"/>
+        <location filename="../qml/field/FieldOpen.qml" line="223"/>
         <source>Cancel</source>
         <translation>Otkaži</translation>
     </message>
     <message>
-        <location filename="../qml/field/FieldOpen.qml" line="132"/>
-        <source>Use Selected</source>
-        <translation>Koristi selektirano</translation>
+        <location filename="../qml/field/FieldOpen.qml" line="229"/>
+        <source>Save</source>
+        <translation>Sačuvaj</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/FieldOpen.qml" line="261"/>
+        <source>Fields</source>
+        <translation>Polja</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/FieldOpen.qml" line="274"/>
+        <source>Delete Job</source>
+        <translation>Obriši zadatak</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/FieldOpen.qml" line="287"/>
+        <source>Create Job</source>
+        <translation>Kreiraj zadatak</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/FieldOpen.qml" line="303"/>
+        <source>Resume Job</source>
+        <translation>Nastavi zadatak</translation>
     </message>
 </context>
 <context>
@@ -4408,6 +4439,70 @@ poluprečnika</translation>
         <location filename="../qml/wizards/IPCamera.qml" line="98"/>
         <source>Cancel</source>
         <translation type="unfinished">Otkaži</translation>
+    </message>
+</context>
+<context>
+    <name>JobFields</name>
+    <message>
+        <location filename="../qml/components/JobFields.qml" line="48"/>
+        <location filename="../qml/components/JobFields.qml" line="57"/>
+        <source>Work type</source>
+        <translation>Vrsta rada</translation>
+    </message>
+    <message>
+        <location filename="../qml/components/JobFields.qml" line="58"/>
+        <source>e.g. spraying</source>
+        <translation>npr. prskanje</translation>
+    </message>
+    <message>
+        <location filename="../qml/components/JobFields.qml" line="65"/>
+        <source>Choose</source>
+        <translation>Izaberi</translation>
+    </message>
+    <message>
+        <location filename="../qml/components/JobFields.qml" line="70"/>
+        <location filename="../qml/components/JobFields.qml" line="76"/>
+        <source>Task name</source>
+        <translation>Naziv zadatka</translation>
+    </message>
+    <message>
+        <location filename="../qml/components/JobFields.qml" line="79"/>
+        <location filename="../qml/components/JobFields.qml" line="85"/>
+        <source>Notes</source>
+        <translation>Beleške</translation>
+    </message>
+</context>
+<context>
+    <name>JobTable</name>
+    <message>
+        <location filename="../qml/field/JobTable.qml" line="40"/>
+        <source>Done</source>
+        <translation>Završeno</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/JobTable.qml" line="42"/>
+        <source>In progress</source>
+        <translation>U toku</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/JobTable.qml" line="133"/>
+        <source>Task</source>
+        <translation>Zadatak</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/JobTable.qml" line="134"/>
+        <source>Work type</source>
+        <translation>Vrsta rada</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/JobTable.qml" line="135"/>
+        <source>Started</source>
+        <translation>Početo</translation>
+    </message>
+    <message>
+        <location filename="../qml/field/JobTable.qml" line="136"/>
+        <source>Status</source>
+        <translation>Status</translation>
     </message>
 </context>
 <context>
