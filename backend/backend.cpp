@@ -1,6 +1,9 @@
 #include "backend.h"
 #include <QCoreApplication>
+#include <QFile>
 #include <QLoggingCategory>
+#include <QProcess>
+#include <QStandardPaths>
 #include "mainwindowstate.h"
 #include "cvehicle.h"
 #include "modulecomm.h"
@@ -134,4 +137,51 @@ void Backend::toggleContour() {
 void Backend::toggleLogNMEA()
 {
     m_isLogNMEA = !m_isLogNMEA;
+}
+
+bool Backend::canShutdownDevice() const
+{
+#if defined(Q_OS_ANDROID)
+    return QFile::exists(QStringLiteral("/system/bin/su"))
+        || QFile::exists(QStringLiteral("/system/xbin/su"))
+        || !QStandardPaths::findExecutable("su").isEmpty()
+        || QFile::exists(QStringLiteral("/system/bin/reboot"));
+#elif defined(Q_OS_WIN)
+    return !QStandardPaths::findExecutable("shutdown.exe").isEmpty();
+#elif defined(Q_OS_MACOS)
+    return !QStandardPaths::findExecutable("osascript").isEmpty();
+#else
+    return !QStandardPaths::findExecutable("systemctl").isEmpty()
+        || !QStandardPaths::findExecutable("poweroff").isEmpty()
+        || !QStandardPaths::findExecutable("shutdown").isEmpty();
+#endif
+}
+
+bool Backend::shutdownDevice()
+{
+#if defined(Q_OS_ANDROID)
+    // Android apps cannot power off through the public API; try root first
+    // (su -c reboot -p) and fall back to a direct reboot binary.
+    const QStringList suPaths = {"su",
+                                 "/system/bin/su",
+                                 "/system/xbin/su"};
+    for (const QString &su : suPaths) {
+        if (QProcess::startDetached(su, {"-c", "reboot -p"}))
+            return true;
+    }
+    return QProcess::startDetached("/system/bin/reboot", {"-p"});
+#elif defined(Q_OS_WIN)
+    return QProcess::startDetached("shutdown.exe", {"/s", "/t", "0"});
+#elif defined(Q_OS_MACOS)
+    return QProcess::startDetached("osascript",
+                                   {"-e", "tell app \"System Events\" to shut down"});
+#else
+    // Linux / embedded: systemd first (with --no-ask-password so it fails fast
+    // instead of blocking on an authentication agent), then classic tools.
+    if (QProcess::startDetached("systemctl", {"poweroff", "--no-ask-password"}))
+        return true;
+    if (QProcess::startDetached("poweroff", {}))
+        return true;
+    return QProcess::startDetached("shutdown", {"-h", "now"});
+#endif
 }

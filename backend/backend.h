@@ -106,6 +106,11 @@ public:
     Q_INVOKABLE void toggleContour();
 
     Q_INVOKABLE void toggleLogNMEA();
+
+    // Power off the host device (used by the close dialog). Returns false when
+    // no platform shutdown helper could be started.
+    Q_INVOKABLE bool canShutdownDevice() const;
+    Q_INVOKABLE bool shutdownDevice();
     SIMPLE_BINDABLE_PROPERTY(bool, isLogNMEA)
     SIMPLE_BINDABLE_PROPERTY(bool, isJobStarted)
     SIMPLE_BINDABLE_PROPERTY(bool, applicationClosing)

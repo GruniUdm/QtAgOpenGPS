@@ -326,19 +326,7 @@ import "components" as Comp
                 height: parent.height
                 width: 75 * theme.scaleWidth
                 icon.source: prefix + "/images/WindowClose.png"
-                onClicked: {
-                    Backend.applicationClosing = true  // Save vehicle when closing window (Qt 6.8 binding)
-                    if (Qt.platform.os === "android") {
-                        // Android exit hardening: quit the Qt event loop directly.
-                        // Window.close() on Android finishes the activity while the
-                        // process stays alive, which caused the app to relaunch
-                        // (splash) instead of exiting.
-                        console.log("[EXIT] Android close requested - calling Qt.quit()")
-                        Qt.quit()
-                    } else {
-                        mainWindow.close()
-                    }
-                }
+                onClicked: mainWindow.requestClose()
             }
         }
     }

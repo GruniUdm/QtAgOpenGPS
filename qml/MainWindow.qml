@@ -80,6 +80,10 @@ Window {
     // four dockable data views.
     property string activeRightView: ""   // "" | "yield" | "plough" | "rate" | "blockage"
 
+    // Set while the 5 s wait before power off is running, so a second close
+    // request cannot skip the shutdown or start another timer.
+    property bool shutdownPending: false
+
     function toggleRightView(name) {
         activeRightView = (activeRightView === name) ? "" : name
     }
@@ -163,7 +167,9 @@ Window {
     // REMOVED: save_everything signal replaced by formGPS.applicationClosing property
     // signal save_everything(bool saveVehicle)
 
-    function close() {
+    function requestClose() {
+        if (shutdownPending)
+            return
         if (areWindowsOpen()) {
             timedMessage.addMessage(2000,qsTr("Some windows are open. Close them first."))
             console.log(qmlLog, "some windows are open. close them first")
@@ -171,21 +177,67 @@ Window {
         }
         if (MainWindowState.autoBtnState + MainWindowState.manualBtnState  > 0) {
             timedMessage.addMessage(2000,qsTr("Section Control on. Shut off Section Control."))
-            close.accepted = false
             console.log(qmlLog, "Section Control on. Shut off Section Control.")
+            return
+        }
+        if (MainWindowState.isBtnAutoSteerOn) {
+            timedMessage.addMessage(2000,qsTr("Autosteer on. Shut off Autosteer."))
+            console.log(qmlLog, "Autosteer on. Shut off Autosteer.")
             return
         }
         if (mainWindow.visibility !== (Window.FullScreen) && mainWindow.visibility !== (Window.Maximized)){
             SettingsManager.window_size = ((mainWindow.width.toString() + ", "+  (mainWindow.height).toString()))
         }
 
-        if (Backend.isJobStarted) {
-            closeDialog.visible = true
-            close.accepted = false
-            console.log(qmlLog, "job is running. close it first")
+        closeDialog.visible = true
+    }
+
+    function performExit() {
+        if (shutdownPending)
+            return
+        Backend.applicationClosing = true  // Save vehicle when exiting app (Qt 6.8 binding)
+        // Android exit hardening: quit the Qt event loop directly.
+        // Window.close() on Android finishes the activity while the process
+        // stays alive, which makes the app relaunch with the splash screen.
+        console.log(qmlLog, "[EXIT] close confirmed - calling Qt.quit()")
+        Qt.quit()
+    }
+
+    function performShutdown() {
+        if (shutdownPending)
+            return
+        if (!Backend.canShutdownDevice()) {
+            timedMessage.addMessage(4000, qsTr("Shutdown failed"),
+                                    qsTr("No shutdown command found."))
             return
         }
-        Qt.quit()
+        shutdownPending = true
+        Backend.applicationClosing = true  // Save everything before power off
+        closeDialog.visible = false
+        console.log(qmlLog, "[EXIT] device shutdown requested - waiting 5 s for saves")
+        timedMessage.addMessage(5000, qsTr("Shutting down"),
+                                qsTr("The device will shut down in 5 seconds."))
+        shutdownTimer.start()
+    }
+
+    // Give the deferred saves (e.g. vehicle_saveas) time to finish before
+    // powering the device off.
+    Timer {
+        id: shutdownTimer
+        interval: 5000
+        repeat: false
+        onTriggered: {
+            console.log(qmlLog, "[EXIT] shutting down device")
+            Backend.shutdownDevice()
+            Qt.quit()
+        }
+    }
+
+    // OS window close (desktop X) and Android Back key both end up here.
+    onClosing: function(close) {
+        close.accepted = false
+        if (!closeDialog.visible)
+            requestClose()
     }
     function areWindowsOpen() {
         if (config.visible === true) {
@@ -1346,17 +1398,21 @@ Window {
                 onClicked: parent.visible = false
             }
             Comp.IconButtonText{
+                anchors.centerIn: parent
+                color1: "transparent"
+                color2: "transparent"
+                color3: "transparent"
+                icon.source: prefix + "/images/SwitchOff.png"
+                onClicked: mainWindow.performShutdown()
+            }
+            Comp.IconButtonText{
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 color1: "transparent"
                 color2: "transparent"
                 color3: "transparent"
                 icon.source: prefix + "/images/ExitAOG.png"
-                onClicked: {
-                    Backend.applicationClosing = true  // Save vehicle when exiting app (Qt 6.8 binding)
-                    console.log(qmlLog, "[EXIT] closeDialog confirmed - calling Qt.quit()")
-                    Qt.quit()
-                }
+                onClicked: mainWindow.performExit()
             }
         }
         Item{
