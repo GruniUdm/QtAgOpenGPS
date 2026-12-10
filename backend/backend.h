@@ -107,13 +107,26 @@ public:
 
     Q_INVOKABLE void toggleLogNMEA();
 
-    // Power off the host device (used by the close dialog). Returns false when
-    // no platform shutdown helper could be started.
+    // Power off the host device (used by the close dialog). On Android this
+    // needs a rooted device: apps have no CAP_SYS_BOOT and the REBOOT
+    // permission is signature-only, so the command goes through su.
+    // shutdownDevice() returns false when no shutdown helper could be started
+    // or when it reported a failure - the caller must not quit in that case,
+    // otherwise the app closes while the device stays on.
     Q_INVOKABLE bool canShutdownDevice() const;
     Q_INVOKABLE bool shutdownDevice();
     SIMPLE_BINDABLE_PROPERTY(bool, isLogNMEA)
     SIMPLE_BINDABLE_PROPERTY(bool, isJobStarted)
     SIMPLE_BINDABLE_PROPERTY(bool, applicationClosing)
+    // Set by the close dialog right before applicationClosing: power the device
+    // off as soon as the exit save has finished. This is handled in the
+    // applicationClosing handler in FormGPS - not by a QML timer - because the
+    // exit teardown ends the process a few seconds after the save, before any
+    // 5 s timer would fire.
+    SIMPLE_BINDABLE_PROPERTY(bool, deviceShutdownRequested)
+    // Set when the power off could not be issued; the UI reports it and stays
+    // open instead of closing with the device still running.
+    SIMPLE_BINDABLE_PROPERTY(bool, deviceShutdownFailed)
     SIMPLE_BINDABLE_PROPERTY(bool, turnTooCloseTrigger)
     SIMPLE_BINDABLE_PROPERTY(double, distancePivotToTurnLine)
     SIMPLE_BINDABLE_PROPERTY(bool, isYouTurnRight)
@@ -172,6 +185,8 @@ private:
 
     Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(Backend, bool, m_isJobStarted, false, &Backend::isJobStartedChanged)
     Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(Backend, bool, m_applicationClosing, false, &Backend::applicationClosingChanged)
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(Backend, bool, m_deviceShutdownRequested, false, &Backend::deviceShutdownRequestedChanged)
+    Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(Backend, bool, m_deviceShutdownFailed, false, &Backend::deviceShutdownFailedChanged)
     Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(Backend, bool, m_turnTooCloseTrigger, false, &Backend::turnTooCloseTriggerChanged)
     Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(Backend, double, m_distancePivotToTurnLine, 0, &Backend::distancePivotToTurnLineChanged)
     Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(Backend, bool, m_isYouTurnRight, false, &Backend::isYouTurnRightChanged)

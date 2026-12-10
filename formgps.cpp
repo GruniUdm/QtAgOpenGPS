@@ -130,6 +130,29 @@ FormGPS::FormGPS(QWidget *parent) : QQmlApplicationEngine(parent)
             FileSaveEverythingBeforeClosingField(true);  // Save vehicle on app exit
             qDebug() << "✅ applicationClosing save completed";
 
+            // Power off now that the data is on disk. This cannot be left to a
+            // QML timer: the exit teardown terminates the process ~3 s after
+            // this point (foreground service stop + activity teardown), so a
+            // 5 s timer never fired and the device stayed on while the app
+            // closed. Issuing the command here also guarantees the save has
+            // completed before the power is cut.
+            Backend *backend = Backend::instance();
+            if (backend->deviceShutdownRequested()) {
+                backend->set_deviceShutdownRequested(false);
+                if (backend->shutdownDevice()) {
+                    qDebug() << "🔌 device power off issued - skipping service teardown";
+                    return;  // the device is going down, nothing else to do
+                }
+                // Power off is impossible here (not rooted / su refused). Stay
+                // open and let QML tell the user, instead of falling through to
+                // a teardown that closes the app with the device still running.
+                qDebug() << "⚠️ device power off failed - staying open";
+                m_exitSavePerformed = false;
+                backend->set_applicationClosing(false);
+                backend->set_deviceShutdownFailed(true);
+                return;
+            }
+
             // Android exit hardening: stop the foreground QtAndroidService BEFORE the
             // event loop exits. If it keeps running (START_STICKY), the process survives
             // activity finish and the activity is recreated → splash / "app restarts".

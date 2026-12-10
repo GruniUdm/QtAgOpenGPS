@@ -168,6 +168,7 @@ Window {
     // signal save_everything(bool saveVehicle)
 
     function requestClose() {
+        console.warn(qmlLog, "[EXIT] requestClose")
         if (shutdownPending)
             return
         if (areWindowsOpen()) {
@@ -199,37 +200,75 @@ Window {
         // Android exit hardening: quit the Qt event loop directly.
         // Window.close() on Android finishes the activity while the process
         // stays alive, which makes the app relaunch with the splash screen.
-        console.log(qmlLog, "[EXIT] close confirmed - calling Qt.quit()")
+        // console.warn, not console.log: main.cpp disables *.info for the
+        // release filters, so only warnings reach logcat.
+        console.warn(qmlLog, "[EXIT] close confirmed - calling Qt.quit()")
         Qt.quit()
     }
 
     function performShutdown() {
+        console.warn(qmlLog, "[EXIT] performShutdown called")
         if (shutdownPending)
             return
         if (!Backend.canShutdownDevice()) {
+            console.warn(qmlLog, "[EXIT] no shutdown helper available")
             timedMessage.addMessage(4000, qsTr("Shutdown failed"),
                                     qsTr("No shutdown command found."))
             return
         }
         shutdownPending = true
-        Backend.applicationClosing = true  // Save everything before power off
         closeDialog.visible = false
-        console.log(qmlLog, "[EXIT] device shutdown requested - waiting 5 s for saves")
-        timedMessage.addMessage(5000, qsTr("Shutting down"),
-                                qsTr("The device will shut down in 5 seconds."))
+        // The power off is issued by C++ as soon as the exit save completes
+        // (tens of milliseconds), so this is only shown for the moment it
+        // takes to flush the data - not a 5 s wait.
+        timedMessage.addMessage(3000, qsTr("Shutting down"),
+                                qsTr("Saving data, the device will power off."))
+        // Requested before applicationClosing: setting the latter runs the exit
+        // save synchronously, and C++ issues the power off as soon as the data
+        // is on disk. A QML timer cannot do this - the exit teardown ends the
+        // process a few seconds after the save, before a 5 s timer would fire,
+        // which is why the device used to stay on while the app closed.
+        console.warn(qmlLog, "[EXIT] device shutdown requested")
+        Backend.deviceShutdownRequested = true
+        Backend.applicationClosing = true
         shutdownTimer.start()
     }
 
-    // Give the deferred saves (e.g. vehicle_saveas) time to finish before
-    // powering the device off.
+    // Fallback only: C++ issues the power off right after the exit save. This
+    // fires if that path never ran (e.g. the app is still starting up and
+    // FormGPS has not connected its applicationClosing handler yet).
     Timer {
         id: shutdownTimer
-        interval: 5000
+        interval: 8000
         repeat: false
         onTriggered: {
-            console.log(qmlLog, "[EXIT] shutting down device")
-            Backend.shutdownDevice()
+            if (!Backend.deviceShutdownRequested)
+                return
+            console.warn(qmlLog, "[EXIT] shutdown fallback: powering off from QML")
+            Backend.deviceShutdownRequested = false
+            if (!Backend.shutdownDevice()) {
+                console.warn(qmlLog, "[EXIT] device shutdown failed")
+                shutdownPending = false
+                timedMessage.addMessage(4000, qsTr("Shutdown failed"),
+                                        qsTr("The device could not be powered off. Close the app and switch it off manually."))
+                return
+            }
             Qt.quit()
+        }
+    }
+
+    // C++ reports a failed power off after the exit save - stay open so the
+    // user keeps the job and learns what happened.
+    Connections {
+        target: Backend
+        function onDeviceShutdownFailedChanged() {
+            if (!Backend.deviceShutdownFailed)
+                return
+            Backend.deviceShutdownFailed = false
+            shutdownTimer.stop()
+            shutdownPending = false
+            timedMessage.addMessage(4000, qsTr("Shutdown failed"),
+                                    qsTr("The device could not be powered off. Close the app and switch it off manually."))
         }
     }
 

@@ -139,13 +139,30 @@ void Backend::toggleLogNMEA()
     m_isLogNMEA = !m_isLogNMEA;
 }
 
+#if defined(Q_OS_ANDROID)
+// Apps have no CAP_SYS_BOOT, so the only way to power the tablet off is the
+// setuid su binary (rooted devices, e.g. the Kcosit K200A). /system/bin/reboot
+// exists on every device but is not setuid, so it can never work from an app
+// uid and must not be treated as a shutdown helper.
+static QString androidSuPath()
+{
+    const QStringList candidates = {
+        QStringLiteral("/system/xbin/su"),
+        QStringLiteral("/system/bin/su"),
+        QStringLiteral("/sbin/su"),
+    };
+    for (const QString &path : candidates) {
+        if (QFile::exists(path))
+            return path;
+    }
+    return QStandardPaths::findExecutable(QStringLiteral("su"));
+}
+#endif
+
 bool Backend::canShutdownDevice() const
 {
 #if defined(Q_OS_ANDROID)
-    return QFile::exists(QStringLiteral("/system/bin/su"))
-        || QFile::exists(QStringLiteral("/system/xbin/su"))
-        || !QStandardPaths::findExecutable("su").isEmpty()
-        || QFile::exists(QStringLiteral("/system/bin/reboot"));
+    return !androidSuPath().isEmpty();
 #elif defined(Q_OS_WIN)
     return !QStandardPaths::findExecutable("shutdown.exe").isEmpty();
 #elif defined(Q_OS_MACOS)
@@ -160,16 +177,48 @@ bool Backend::canShutdownDevice() const
 bool Backend::shutdownDevice()
 {
 #if defined(Q_OS_ANDROID)
-    // Android apps cannot power off through the public API; try root first
-    // (su -c reboot -p) and fall back to a direct reboot binary.
-    const QStringList suPaths = {"su",
-                                 "/system/bin/su",
-                                 "/system/xbin/su"};
-    for (const QString &su : suPaths) {
-        if (QProcess::startDetached(su, {"-c", "reboot -p"}))
-            return true;
+    // Android apps cannot power off through the public API and the REBOOT
+    // permission is signature-only, so root is the only route. The su shipped
+    // on these tablets is AOSP's, whose command line is
+    //     su [UID[,GID[,GID2]...]] [COMMAND [ARG...]]
+    // - there is no -c option. "su -c reboot -p" therefore never runs reboot:
+    // "-c" is parsed as the target uid and the whole "reboot -p" string is
+    // exec'ed as one file name ("failed to exec reboot -p"). Pass the uid and
+    // the command as separate arguments instead.
+    const QString su = androidSuPath();
+    if (su.isEmpty()) {
+        qCWarning(backend_log) << "shutdown: no su binary found";
+        return false;
     }
-    return QProcess::startDetached("/system/bin/reboot", {"-p"});
+    qCWarning(backend_log) << "shutdown: using" << su;
+
+    QProcess proc;
+    proc.start(su, {QStringLiteral("0"),
+                    QStringLiteral("/system/bin/reboot"),
+                    QStringLiteral("-p")});
+    if (!proc.waitForStarted(2000)) {
+        qCWarning(backend_log) << "shutdown: could not start" << su
+                               << "error" << proc.errorString();
+        return false;
+    }
+    qCWarning(backend_log) << "shutdown: started, pid" << proc.processId();
+
+    // When it works the device powers off and the child never reports back, so
+    // the timeout is the expected path. A quick non-zero exit means su refused
+    // or reboot could not write sys.powerctl - surface that instead of quitting
+    // with the device still on.
+    if (proc.waitForFinished(2000)) {
+        const QString err = QString::fromLocal8Bit(proc.readAllStandardError()).trimmed();
+        qCWarning(backend_log) << "shutdown: child finished, exit status"
+                               << proc.exitStatus() << "code" << proc.exitCode()
+                               << "stderr" << err;
+        if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
+            return false;
+        }
+    } else {
+        qCWarning(backend_log) << "shutdown: child still running after 2 s, assuming power off";
+    }
+    return true;
 #elif defined(Q_OS_WIN)
     return QProcess::startDetached("shutdown.exe", {"/s", "/t", "0"});
 #elif defined(Q_OS_MACOS)
