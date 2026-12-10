@@ -39,6 +39,14 @@ void testCodec()
           && rings.size() == 1 && rings[0].size() == 1
           && near(rings[0][0].x(), 12.5, 1e-12) && near(rings[0][0].y(), -7.25, 1e-12),
           "codec", "point round-trip");
+    check(quint8(pt[3]) == 0x01, "codec", "header flags: little-endian, not empty");
+
+    // older builds wrote flags=0x10 (empty+big-endian) with real LE WKB
+    QByteArray legacyPt = pt;
+    legacyPt[3] = char(0x10);
+    check(decode(legacyPt, t, rings, srs) && t == Point && srs == 4326
+          && rings.size() == 1 && near(rings[0][0].x(), 12.5, 1e-12),
+          "codec", "reads legacy 0x10 header");
 
     QVector<QPointF> line = { {0, 0}, {1.5, 2.5}, {-3, 4} };
     QByteArray ls = encodeLineString(line, 4326);
@@ -786,7 +794,7 @@ int main(int argc, char **argv)
     const QString wkt = readDb("SELECT definition FROM gpkg_spatial_ref_sys WHERE srs_id=4326");
     check(wkt.contains("AUTHORITY[\"EPSG\",\"4326\"]") && wkt.count('[') == wkt.count(']'),
           "schema", "EPSG:4326 WKT is balanced and authoritative");
-    check(readDb("SELECT value FROM aog_meta WHERE key='schema_version'") == "1",
+    check(readDb("SELECT value FROM aog_meta WHERE key='schema_version'") == "2",
           "schema", "schema_version recorded");
     // extents: a field with a boundary gets a real envelope (the entity
     // tests delete their field, so build a fresh one here)
@@ -811,6 +819,8 @@ int main(int argc, char **argv)
     check(readDb("SELECT count(*) FROM aog_gis_views") == QString::number(layerCount("ExtentField · ")),
           "gis", "every view is registered");
     check(layerCount("ExtentField · 1 Boundary") == 1, "gis", "boundary layer exists");
+    const QString vminx = readDb("SELECT min_x FROM gpkg_contents WHERE table_name='ExtentField · 1 Boundary'");
+    check(vminx != "" && vminx != "NULL", "gis", "view extent filled for QGIS");
     check(layerCount("ExtentField · 9 Flags") == 0, "gis", "empty layers are skipped");
     // jobs with dissolved coverage show up as one layer each
     const int gisJob = fs4.createJob(xid, [] { JobRec r; r.taskName = "gisjob"; r.workType = "spraying"; return r; }());

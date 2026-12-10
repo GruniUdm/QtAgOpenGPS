@@ -217,8 +217,9 @@ public:
 
     // Phase 1 (3.7): consistent backup copy (VACUUM INTO) + integrity check
     bool backupTo(const QString &destPath);
-    // Recompute real WGS84 extents/last_change of gpkg_contents (full scan;
-    // called at clean shutdown so the file opens cleanly in QGIS)
+    // Recompute real WGS84 extents/last_change of gpkg_contents, raw tables
+    // and registered QGIS views (full scan; called at clean shutdown so the
+    // file opens cleanly in QGIS)
     bool refreshGpkgContents();
     bool integrityOk();
 
@@ -290,8 +291,8 @@ private:
     bool ensureSchema(QSqlDatabase &db);
     // aog_meta.schema_version driven, sequential; also refreshes extents
     bool applyMigrations(QSqlDatabase &db);
-    // real WGS84 extents + last_change for gpkg_contents (full scan; only
-    // after a migration and at clean shutdown)
+    // real WGS84 extents + last_change for gpkg_contents, raw tables and
+    // registered views (full scan; only after a migration and at clean shutdown)
     bool refreshContents(QSqlDatabase &db);
     // cheap: mark a table as changed without rescanning its geometries
     static void touchContents(QSqlDatabase &db, const char *table);

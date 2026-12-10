@@ -31,8 +31,10 @@ namespace gpkg {
 static const quint8 kMagic0 = 'G';
 static const quint8 kMagic1 = 'P';
 static const quint8 kVersion = 0;
-// flags: bit4 = little-endian header, envelope indicator 0 (none)
-static const quint8 kFlags = 0x10;
+// GeoPackageBinaryHeader flags: bit0 = little-endian header, bits1-3 =
+// envelope indicator (0, none), bit4 = empty geometry. The WKB follows, so
+// the empty bit must stay clear.
+static const quint8 kFlags = 0x01;
 
 QByteArray encodePoint(double x, double y, int srsId)
 {
@@ -116,10 +118,14 @@ bool decode(const QByteArray &blob, GeomType &type, QVector<QVector<QPointF>> &r
     ds >> m0 >> m1 >> ver >> flags;
     if (m0 != kMagic0 || m1 != kMagic1) return false;
 
-    ds.setByteOrder((flags & 0x10) ? QDataStream::LittleEndian : QDataStream::BigEndian);
+    // Older AOG builds wrote flags=0x10 for a little-endian header with no
+    // envelope and real WKB; accept that legacy combination as well.
+    const bool legacyFlags = (flags & 0x11) == 0x10;
+    ds.setByteOrder((flags & 0x01) || legacyFlags ? QDataStream::LittleEndian
+                                                  : QDataStream::BigEndian);
     qint32 srs; ds >> srs;
     srsId = srs;
-    int envInd = flags & 0x07;
+    int envInd = (flags >> 1) & 0x07;
     static const int envDoubles[] = {0, 4, 6, 6, 8};
     if (envInd > 4) return false;
     for (int i = 0; i < envDoubles[envInd]; i++) { double t; ds >> t; }
@@ -793,6 +799,33 @@ bool FieldStore::applyMigrations(QSqlDatabase &db)
         version = 1;
     }
 
+    // v2: geometry headers from older builds carry flags=0x10, which per the
+    // GeoPackage spec means "empty geometry, big-endian". The blobs are
+    // actually little-endian with real WKB; set bit0 and clear bit4.
+    if (version < 2) {
+        struct GeomColumn { const char *table; const char *column; };
+        static const GeomColumn kGeomColumns[] = {
+            { "fields", "geom" }, { "boundaries", "geom" }, { "headlands", "geom" },
+            { "headlines", "geom" }, { "tracks", "geom" }, { "flags", "geom" },
+            { "tram", "geom" }, { "tram_lines", "geom" },
+            { "patches", "geom" }, { "patches", "strip" },
+            { "contours", "geom" }, { "recpaths", "geom" },
+            { "coverage", "geom" }, { "yield_strips", "geom" },
+        };
+        for (const GeomColumn &gc : kGeomColumns) {
+            QSqlQuery q(db);
+            q.prepare(QStringLiteral("UPDATE %1 SET %2=substr(%2,1,3)||x'01'||substr(%2,5)"
+                                     " WHERE substr(%2,1,2)=x'4750' AND substr(%2,4,1)=x'10'"
+                                     " AND length(%2)>13")
+                          .arg(QLatin1String(gc.table), QLatin1String(gc.column)));
+            if (!q.exec()) {
+                qWarning() << "FieldStore migration v2:" << q.lastError().text();
+                return false;
+            }
+        }
+        version = 2;
+    }
+
     if (!setSchemaVersion(db, version)) return false;
     // extents / last_change of everything registered so far
     return refreshContents(db);
@@ -817,19 +850,26 @@ void FieldStore::touchContents(QSqlDatabase &db, const char *table)
     q.exec();
 }
 
+static QString sqlQuote(const QString &identifier)
+{
+    const QChar q(34);   // double quote
+    QString escaped = identifier;
+    escaped.replace(q, QString(q) + q);
+    return QString(q) + escaped + q;
+}
+
 // Full scan: decode every geometry and store the real WGS84 envelope.
 // Only used when a migration changed the data layout and at clean shutdown -
 // too expensive to run on every save.
 bool FieldStore::refreshContents(QSqlDatabase &db)
 {
-    for (const char *table : kExtentTables) {
-        const QLatin1String name(table);
+    auto refreshSource = [&](const QString &name) -> bool {
         gpkg::GeomType t;
         double minX = 0, minY = 0, maxX = 0, maxY = 0;
         bool any = false;
         QSqlQuery q(db);
-        q.prepare(QStringLiteral("SELECT geom FROM %1").arg(name));
-        if (!q.exec()) continue;
+        q.prepare(QStringLiteral("SELECT geom FROM %1").arg(sqlQuote(name)));
+        if (!q.exec()) return true;   // source vanished: nothing to update
         while (q.next()) {
             QVector<QVector<QPointF>> rings; int srs = 0;
             if (!gpkg::decode(q.value(0).toByteArray(), t, rings, srs)) continue;
@@ -852,6 +892,19 @@ bool FieldStore::refreshContents(QSqlDatabase &db)
         }
         u.addBindValue(name);
         if (!u.exec()) { qWarning() << "refreshContents:" << name << u.lastError().text(); return false; }
+        return true;
+    };
+
+    for (const char *table : kExtentTables) {
+        if (!refreshSource(QString::fromLatin1(table))) return false;
+    }
+    // Friendly QGIS views need real extents too: with a NULL envelope QGIS
+    // treats the layer as empty and skips drawing it entirely.
+    QSqlQuery v(db);
+    if (v.exec(QStringLiteral("SELECT name FROM aog_gis_views"))) {
+        while (v.next()) {
+            if (!refreshSource(v.value(0).toString())) return false;
+        }
     }
     return true;
 }
@@ -1391,14 +1444,6 @@ const GisLayer kFieldLayers[] = {
     { "tram_lines", "7 Tramlines all", "LINESTRING",
       "id, field_id, line_index, geom" },
 };
-
-QString sqlQuote(const QString &identifier)
-{
-    const QChar q(34);   // double quote
-    QString escaped = identifier;
-    escaped.replace(q, QString(q) + q);
-    return QString(q) + escaped + q;
-}
 
 // layer names are identifiers in SQL and file names to the user: drop what
 // breaks either; letters/digits, space, dash, underscore, dot, parentheses

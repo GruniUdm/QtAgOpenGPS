@@ -12,7 +12,7 @@ import "../components"
 
 Dialog {
     id: fieldNew
-    height: 470  * theme.scaleHeight
+    height: 550  * theme.scaleHeight
     width:700  * theme.scaleWidth
     anchors.centerIn: parent
     visible: false

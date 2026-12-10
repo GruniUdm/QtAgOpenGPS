@@ -135,7 +135,10 @@ Dialog{
         function onLoginSuccess() {
             loadingOverlay.visible = false
             currentPage = "list"
-            loadGeozones()
+            if (fieldFromServer.sourceType === "fullfield")
+                loadFullFields()
+            else
+                loadGeozones()
         }
         function onLoginFailed(error) {
             loadingOverlay.visible = false
@@ -150,7 +153,10 @@ Dialog{
         function onLoggedInChanged() {
             if (ServerImportService.loggedIn && currentPage === "login") {
                 currentPage = "list"
-                loadGeozones()
+                if (fieldFromServer.sourceType === "fullfield")
+                    loadFullFields()
+                else
+                    loadGeozones()
             }
         }
         function onGeozonesReady(geozones) {
