@@ -284,8 +284,11 @@ void FormGPS::field_new_from(QString existing, QString field_name, int flags) {
 
     {
         QMutexLocker locker(&saveBuffersMutex);
-        for(QSharedPointer<PatchTriangleList> &l: tool.triStrip[0].patchList) {
-            tool.patchSaveList.append(l);
+        for (QSharedPointer<PatchTriangleList> &l : tool.triStrip[0].patchList) {
+            PatchChunk chunk;
+            chunk.triangles = l;
+            chunk.colorIndex = -2;
+            tool.patchSaveList.append(chunk);
         }
     }
     FileSaveSections();

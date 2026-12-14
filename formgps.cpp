@@ -403,6 +403,7 @@ void FormGPS::tmrWatchdog_timeout()
     // where the normal exit-save path never runs.
     static int yieldAutosaveCounter = 0;
     if (Backend::instance()->isJobStarted() &&
+        m_storeFieldId <= 0 &&
         Yield::instance()->yieldDataDirty() &&
         ++yieldAutosaveCounter >= 120) {
         yieldAutosaveCounter = 0;
@@ -843,9 +844,7 @@ void FormGPS::FileSaveEverythingBeforeClosingField(bool saveVehicle)
     fileSaveFlagsNow();
     qDebug() << "Starting Yield::saveYieldData()";
     if (m_storeFieldId > 0) {
-        // Phase 1: persist the rest of the field state to the GeoPackage
-        if (m_storeJobId > 0)
-            Yield::instance()->saveYieldDataToStore(m_storeJobId);
+        // Yield lives in the coverage patches written by storeSaveSections().
         storeSaveHeadland();
         storeSaveTram();
         storeSaveRecPath();

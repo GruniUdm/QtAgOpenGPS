@@ -129,6 +129,9 @@ private:
     void fillPatchData(CoveragePatchNode *patch, const QVector<CoverageTriangle> &triangles,
                        int startIdx, int count, float layerAlpha, bool isPolygons);
 
+    // Rebuild the patch nodes whose triangles changed colour (yield recolour).
+    bool refreshPatchColors(LayerPatches &lp, const CoverageLayer &layer, bool isPolygons);
+
     // Update MVP matrix on all patches for a layer
     void updateLayerMvp(LayerPatches &lp, const QMatrix4x4 &mvp, const QSize &viewportSize);
 

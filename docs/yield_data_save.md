@@ -2,125 +2,179 @@
 
 ## Обзор
 
-Данные урожайности формируются из PGN 243 (Yield Data In) от yield-модуля, обрабатываются классом `Yield` (`backend/yield.cpp`) и сохраняются в файл `YieldData.txt` в папке поля.
+Данные урожайности формируются из PGN 243 (Yield Data In) от yield-модуля и
+обрабатываются классом `Yield` (`backend/yield.cpp`). В store-режиме они
+хранятся не в отдельном файле и не в отдельных таблицах, а в атрибутах
+полигонов покрытия `patches` общего GeoPackage поля.
 
-## Путь сохранения
+Для legacy-полей без GeoPackage (store недоступен) по-прежнему используется
+`YieldData.txt`; этот формат оставлен только как fallback и для импорта старых
+папок полей (`backend/legacyfieldimport.cpp`).
+
+## Где хранятся данные
+
+```
+<Documents>/QtAgOpenGPS/fields.gpkg   (или путь, выбранный в настройках)
+  patches(job_id, patch_index, geom, color, strip,
+          pulse_count, capture_ms, period_ms, speed_kph,
+          yield_cen_ha, mass_kg, area_m2, crop_index, color_index,
+          yield_source, yield_delay_ms, moisture)
+```
+
+- Один ряд `patches` — одна секция или зона за одно окно измерения
+  урожайности.
+- `yield_cen_ha = NULL` означает «покрытие без данных урожайности»
+  (`hasYield = false` в `PatchRec`). Геометрия и площадь у такого патча есть.
+- `yield_source`: `0` — нет данных, `1` — датчик, `2` — импорт из старого
+  текстового формата.
+- `color_index`: `-2` — старая запись без индекса (fallback на `patches.color`),
+  `-1` — зона, `>= 0` — индекс секции для `color_secNN`.
+- Индекс `idx_patches_window(job_id, capture_ms)` ускоряет выборку окна.
+- Таблицы `yield_samples` и `yield_strips` удалены; миграция схемы v3
+  конвертирует их данные в `patches` и делает `DROP TABLE`.
+
+## Задержка датчика и окно измерения
+
+Зерно проходит от среза до датчика за `yield_delayTime` секунд (ключ
+`yield/delayTime`, по умолчанию 8, максимум 60). Поэтому для пакета,
+принятого в момент `T`:
+
+```
+captureMs  = T - yield_delayTime * 1000   // конец окна среза
+cutStartMs = конец предыдущего окна        // если счётчики соседние
+           = captureMs - periodMs          // иначе (номинальный период)
+```
+
+Счётчик модуля интегрирует время непрерывно, поэтому окно очередного счёта
+должно начинаться ровно там, где закончилось предыдущее: время прихода
+пакета PGN 223 (повторы по 250 мс, залипание GUI-потока, UDP-джиттер) не
+имеет отношения к тому, сколько зерна прошло. Иначе между окнами остаётся
+неучтённый промежуток, который на карте виден пустой полосой. Правило
+вынесено в `backend/yieldwindow.h` (`yieldwindow::cutStartMs`), тест —
+`tests/yieldwindow_test.cpp`:
+
+- `pulseCount` вырос ровно на 1 и разрыв во времени не больше
+  `3 × periodMs` — окно начинается в `captureMs` предыдущего окна
+  (окна стыкуются без дырок и без перекрытий);
+- `pulseCount` прыгнул больше чем на 1 (потеря счётов), машина стояла,
+  пакетов не было дольше допуска или метки пришли не по порядку —
+  окно остаётся номинальным `captureMs - periodMs`, а промежуток честно
+  остаётся непокрытым.
+
+`Yield::processCount` всегда записывает `YieldWindow` в кольцевой буфер
+(до 4096 окон, ~2.3 ч):
+
+- окно с валидными данными: `valid=true`, `yieldCenHa`, `massKg`, `areaM2`;
+- окно без данных (старт, простой, скорость < 1 км/ч, пропуск пакета):
+  `valid=false` — оно всё равно ограничивает патчи, чтобы покрытие не
+  сливалось с соседним измерением.
+
+Средняя скорость и площадь окна считаются по буферу геометрии 4 Гц
+(`pushWindowSample` / `windowStateForCut`). Задержка влияет только на новые
+окна; уже записанные значения не пересчитываются.
+
+## Нарезка покрытия на патчи
+
+`CPatches::AddMappingPoint` добавляет к каждой паре left/right точку времени
+(`patchTimeList`). При завершении прохода (`TurnMappingOff`) или при
+переполнении (более 61 треугольника) накопленные треугольники вместе с
+временами, типом и индексом секции складываются в `PatchChunk`.
+
+`FormGPS::takeReadyCoveragePatches(force)`:
+
+1. забирает `pendingCoverageChunks` и `tool.patchSaveList` под мьютексом;
+2. оставляет неготовые чанки, если их последняя точка новее
+   `now - yield_delayTime*1000 - 5000` (запас 5 с на дрожание буфера);
+3. передаёт готовые чанки в `Yield::buildYieldPatches`.
+
+`buildYieldPatches` для каждого чанка:
+
+- находит окна измерения по времени каждой пары точек;
+- интерполирует left/right на границах окон;
+- режет цепочку на подынтервалы и сливает соседние подынтервалы одного окна
+  в один патч;
+- пишет атрибуты окна; `mass_kg = yield_cen_ha * area_m2 / 100` (масса окна
+  распределяется по площади, чтобы не двоилась на нескольких секциях);
+- при отсутствии окна пишет патч с `yield_cen_ha = NULL`, `yield_source = 0`.
+
+Границы цепочек рвутся при разрыве `pulseCount` (> 2), скорости ниже
+`MIN_YIELD_SPEED_KPH` и смене набора секций.
+
+## Запись в GeoPackage
+
+- **Автосохранение поля**: `formgps_position.cpp` вызывает
+  `takeReadyCoveragePatches(false)` и пишет полученные `PatchRec` в
+  `patches` через `FieldStore::appendPatches` в фоновом потоке.
+- **Закрытие поля / выход**: `FormGPS::FileSaveSections` для store-поля
+  вызывает `storeSaveSections` → `takeReadyCoveragePatches(true)`; флаг
+  `force` дописывает и самые новые чанки (их окна получат `NULL`, если
+  измерение ещё не пришло).
+- Запись выполняется после получения отложенного измерения; при аварийном
+  завершении теряется только хвост длиной до `yield_delayTime` (максимум 60 с).
+- В store-режиме `Yield::m_records` не пополняется — источник истины это
+  `patches`.
+
+## Загрузка при открытии поля
+
+`formgps_store.cpp` после открытия job вызывает
+`Yield::loadYieldDataFromStore(jobId)`:
+
+- читает патчи через `FieldStore::loadPatches`;
+- в `m_patches` оставляет только патчи с `hasYield`;
+- считает итоги: `totalYield = sum(mass_kg) / 100`,
+  `totalAreaHa = sum(area_m2) / 10000`;
+- `recalculateAll` строит из `m_patches` треугольники отдельного yield-слоя
+  и наполняет `AreaGrid` (один проход на `capture_ms`).
+
+Для legacy-поля без store вызывается `Yield::loadYieldData(fieldDir)` и
+читается `YieldData.txt` (старый формат, см. ниже).
+
+## Отрисовка
+
+Одна и та же геометрия используется двумя путями:
+
+- **Слой покрытия (секции)** — цвет патча вычисляет `Yield::sectionColor` /
+  `Yield::patchColor`: при `color_isMultiColorSections && tool_isSectionsNotZones`
+  берётся `color_secNN` по `color_index`, иначе — `display_colorSectionsDay`;
+  для старых строк без `color_index` — сохранённый `patches.color`.
+- **Слой Yield (overlay)** — сейчас сохранён для отображения урожайности:
+  `recalculateAll` строит его из `m_patches` цветом `colorForYield`; при
+  выключенном мониторинге слой скрывается, и видны цвета секций.
+
+`Yield::getYieldPolygonsGeo()` в store-режиме возвращает полигоны из
+`m_patches` (только `hasYield`), формат для QML не изменился. Единый слой с
+перекраской диапазонов треугольников при переключении yield/colorStops —
+следующий шаг (см. `claudedocs/yield_map_gpkg_plan.md`).
+
+## Итоги и формулы
+
+- `patchVolumeL = lowTimeSec * sensorFactor`
+- `patchMassKg = patchVolumeL * testWeight / 1000`
+- `massFlowKgS = patchMassKg / periodSec`
+- `yieldCenHa = patchMassKg / patchAreaM2 * 100`
+- `totalYield` (ц) = `sum(mass_kg) / 100`
+- `totalAreaHa` = `sum(area_m2) / 10000`
+- Запись не создаётся при средней скорости окна среза < 1 км/ч.
+
+## Legacy-формат YieldData.txt
+
+Используется только если GeoPackage/store недоступен, а также при импорте
+старых папок полей.
 
 ```
 <Documents>/QtAgOpenGPS/Fields/<fieldDir>/YieldData.txt
-```
-
-- На десктопе: `QStandardPaths::DocumentsLocation` + `/QtAgOpenGPS/Fields/<fieldDir>/`
-- На Android: `/storage/emulated/0/Documents/QtAgOpenGPS/Fields/<fieldDir>/`
-
-`<fieldDir>` — это имя папки текущего поля (`FormGPS::currentFieldDirectory`).
-
-## Моменты сохранения
-
-1. **Закрытие поля / выход из программы** — `Yield::saveYieldData(currentFieldDirectory)` вызывается из `FormGPS::FileSaveField` (formgps.cpp:912) вместе с остальными файлами поля (Boundary, Sections, Contour, Tracks, Flags, KML).
-2. **Автосохранение раз в 30 с** — в `tmrWatchdog_timeout` (formgps.cpp:470–479): каждые 120 тиков watchdog (250 мс), если `isJobStarted()` и `yieldDataDirty()`. Защита от потери данных при краше / убийстве процесса на Android.
-3. **Удаление данных** — `deleteYieldData()` вызывается из `formgps_ui.cpp:666` при очистке данных поля (удаляет файл `YieldData.txt`).
-
-`yieldDataDirty()` возвращает `true`, когда `m_savedRecordCount != m_records.size()`, т.е. после сохранения добавлены новые записи.
-
-## Чтение при открытии поля
-
-При загрузке поля (`formgps_saveopen.cpp:1264–1265`):
-```cpp
-Yield::instance()->loadYieldData(fieldDir);
-Yield::instance()->recalculateAll();
-```
-- `loadYieldData` читает `YieldData.txt` в `m_records`.
-- `recalculateAll` пересчитывает карту (треугольники на слое), суммарный `totalYield` (ц/ц) и `totalAreaHa` (га) из сохранённых записей, применяя текущие настройки `yield_sensorFactor` и `yield_grainTestWeight`.
-
-## Формат файла YieldData.txt
-
-Текст, ASCII, десятичная точка (QLocale::C), 6 знаков после запятой для double.
-
-### Заголовок
-```
 $YieldData
-<кол-во записей N>
+<N>
+pulseCount,periodMs,lowTimeMs,speedKph,captureMs,yieldCenHa,patchAreaM2,cmdCount
+type,index,startSection,endSection,lx,ly,lz,rx,ry,rz,color
+...
 ```
 
-### Записи (N штук)
-
-Каждая запись — строка из 8 полей, разделённых запятыми:
-
-| Поле | Тип | Описание |
-|------|-----|----------|
-| 0 | int | `pulseCount` — счётчик импульсов датчика из PGN 243 |
-| 1 | double | `periodMs` — период измерения, мс |
-| 2 | double | `lowTimeMs` — время низкого уровня датчика, мс (время контакта с зерном) |
-| 3 | double | `speedKph` — средняя скорость за окно среза, км/ч |
-| 4 | qint64 | `captureMs` — момент среза (Unix ms, с учётом задержки `yield_delayTime`) |
-| 5 | double | `yieldCenHa` — урожайность патча, ц/га |
-| 6 | double | `patchAreaM2` — площадь патча, м² (в старом формате отсутствует = 0) |
-| 7 | int | количество команд отрисовки `cmds` для этой записи |
-
-### Команды отрисовки (cmds.size() штук на каждую запись)
-
-Сразу после строки записи идут строки команд, по 11 полей, разделённых запятыми:
-
-| Поле | Тип | Описание |
-|------|-----|----------|
-| 0 | int | `type` — 0 = секция, 1 = зона |
-| 1 | int | `index` — индекс секции (type=0) или зоны (type=1) |
-| 2 | int | `startSection` — начальная секция (для зон) |
-| 3 | int | `endSection` — конечная секция (для зон) |
-| 4–6 | double | `left.x, left.y, left.z` — левая точка инструмента (локальные координаты) |
-| 7–9 | double | `right.x, right.y, right.z` — правая точка инструмента |
-| 10 | uint | `color.rgba()` — цвет патча (ARGB) |
-
-### Пример
-
-```
-$YieldData
-1
-1234,2000.000000,850.000000,8.500000,1724160000000,35.250000,14.362500,1
-1,3,2,4,-120.500000,10.000000,0.000000,-60.250000,12.500000,0.000000,4286611712
-```
-
-## Привязка к геометрии поля
-
-Данные урожайности привязываются к геометрии поля напрямую — геометрия инструмента сохраняется **внутри каждой записи** (`cmds`), никакой отдельной привязки к логу позиций при загрузке не требуется.
-
-### 1. Источник геометрии
-
-Каждый фикс GPS в `formgps_position.cpp:1682-1710` пересчитывает точки секций орудия в локальных координатах поля (easting/northing, метры):
-
-```
-section[j].leftPoint  = (cosHeading × positionLeft  + easting, sinHeading × positionLeft  + northing)
-section[j].rightPoint = (cosHeading × positionRight + easting, sinHeading × positionRight + northing)
-```
-
-Левая/правая точка секции = позиция трактора (easting/northing) + курс (heading) + фиксированные смещения орудия относительно оси трактора (`positionLeft`/`positionRight`).
-
-### 2. Выбор геометрии "в момент среза"
-
-PGN 243 приходит каждые 250 мс, но зерно было срезано `yield_delayTime` секунд назад. Поэтому:
-
-- Каждый пакет пишет снапшот геометрии + скорости в кольцевой буфер 4 Гц (`pushWindowSample`, yield.cpp:217; `WINDOW_BUFFER_CAPACITY = 512` ≈ 128 с — больше максимальной задержки 60 с).
-- `windowStateForCut(cutTimeMs, ...)` (yield.cpp:286) ищет в буфере сэмпл, ближайший к `captureMs = now - delayMs`, и берёт из него `cmds` — точки left/right активных секций и зон (`cmd.left`, `cmd.right`, yield.cpp:203-212).
-
-### 3. Сохранение
-
-В файл пишутся именно эти точки в локальных координатах поля (z = 0) + тип/индекс секции или зоны + цвет патча. Файл самодостаточен: для отрисовки не нужен лог позиций.
-
-### 4. Отрисовка карты
-
-- **Вживую** — `drawPatch` (yield.cpp:434) добавляет вершины (left/right точек) в yield-слой (`LayerService::addZoneVertices` / `addSectionVertices`). При смене набора покрытых секций буфер слоя сбрасывается, чтобы квады не соединялись через разрыв.
-- **После загрузки из файла** — `recalculateAll` (yield.cpp:688): для каждой секции/зоны берёт пару последовательных записей и строит 2 треугольника:
-  `(prev.left, prev.right, cmd.left)` + `(cmd.left, prev.right, cmd.right)` (yield.cpp:781-796) — получается непрерывный слой патчей вдоль траектории движения.
-- Разрывы в `pulseCount` (> 2 пропущенных счёта) считаются физическим разрывом покрытия — цепочка квадов для секции/зоны обрывается (yield.cpp:740-748).
-
-Координаты — те же локальные, что и у остальных файлов поля (Boundary, Sections, Contour), привязаны к началу координат поля через GPS-позицию трактора.
-
-## Обратный процесс (loadYieldData)
-
-- Проверяется заголовок `$YieldData`, иначе чтение прекращается (не ошибка — поле открыто впервые).
-- Старый формат (7 полей в записи, без `patchAreaM2`) поддерживается: `patchAreaM2 = 0`, при пересчёте `recalculateAll` использует статическую формулу `площадь = скорость × эффективная_ширина × период`.
-- После загрузки `m_lastRecordedPulseCount` устанавливается из последней записи.
+При импорте `parseYieldTxt` конвертирует записи и команды в `PatchRec`:
+соседние сечения одной секции/зоны образуют квадраты, масса окна
+распределяется по их площади, `yield_source = 2`, `color_index` берётся из
+команды. Импортированные yield-патчи предпочитаются покрытию из
+`Sections.txt`.
 
 ## Связанные настройки
 
@@ -132,18 +186,13 @@ PGN 243 приходит каждые 250 мс, но зерно было сре�
 | `yield/delayTime` | Задержка от среза до датчика, с (по умолчанию 8) |
 | `yield/binCapacity` | Ёмкость бункера, л (калибровка) |
 | `yield/colorStops` | Цветовая шкала карты |
-
-## Формулы
-
-- `patchVolumeL = lowTimeSec × sensorFactor`
-- `patchMassKg = patchVolumeL × testWeight / 1000`
-- `massFlowKgS = patchMassKg / periodSec`
-- `yieldCenHa = patchMassKg / patchAreaM2 × 100`
-- Запись не создаётся при средней скорости окна среза < 1 км/ч (`MIN_YIELD_SPEED_KPH`)
+| `color/isMultiColorSections` | Красить секции по `color_secNN` |
+| `tool/isSectionsNotZones` | Режим отдельных секций, а не зон |
 
 ## Диагностика
 
-Все события (вкл/выкл yield, калибровка, пропуски счётчиков, сохранения/загрузки) дополнительно пишутся в `YieldDiagnostics.txt` (та же папка Documents, отдельный от файлов поля журнал):
+Все события (вкл/выкл yield, калибровка, пропуски счётчиков, сохранения и
+загрузки) дополнительно пишутся в `YieldDiagnostics.txt` в папке Documents:
 ```
 <Documents>/QtAgOpenGPS/YieldDiagnostics.txt
 ```

@@ -168,7 +168,7 @@ bool FormGPS::fileOpenFieldFromStore(int fieldId, int flags, int jobId)
         for (const PatchRec &p : patches) {
             auto tl = QSharedPointer<PatchTriangleList>::create();
             auto bb = QSharedPointer<PatchBoundingBox>::create();
-            QColor col = QColor::fromRgba(p.color);
+            QColor col = Yield::instance()->sectionColor(p.colorIndex, QColor::fromRgba(p.color));
             tl->append(QVector3D(col.redF(), col.greenF(), col.blueF()));
             if (!p.strip.isEmpty()) {
                 bb->minx = bb->maxx = (float)p.strip[0].x();
@@ -196,8 +196,10 @@ bool FormGPS::fileOpenFieldFromStore(int fieldId, int flags, int jobId)
                              + c.x() * (a.y() - b.y());
                 workedArea += std::fabs(cross * 0.5);
                 QVector3D v0(a.x(), a.y(), 0), v1(b.x(), b.y(), 0), v2(c.x(), c.y(), 0);
-                if (i % 2 == 0) layerTriangles.append(CoverageTriangle(v0, v1, v2, drawCol));
-                else layerTriangles.append(CoverageTriangle(v1, v0, v2, drawCol));
+                // capture_ms is the triangle timestamp: a delayed yield
+                // measurement recolours exactly the triangles of its window.
+                if (i % 2 == 0) layerTriangles.append(CoverageTriangle(v0, v1, v2, drawCol, p.captureMs));
+                else layerTriangles.append(CoverageTriangle(v1, v0, v2, drawCol, p.captureMs));
             }
         }
 
@@ -413,12 +415,15 @@ int FormGPS::storeStartNewJob(const QString &workType, const QString &notes, con
     int id = FieldStore::instance()->createJob(m_storeFieldId, rec);
     if (id <= 0) return -1;
     m_storeJobId = id;
+    Yield::instance()->setStoreMode(true);
+    Yield::instance()->clearRecords();   // no yield overlay/totals from the previous job
     // fresh session: reset stats and coverage buffers
     Backend::instance()->currentField_setDistanceUser(0.0);
     Backend::instance()->currentField_setWorkedAreaTotalUser(0.0);
     {
         QMutexLocker locker(&saveBuffersMutex);
         tool.patchSaveList.clear();
+        pendingCoverageChunks.clear();
         contourSaveList.clear();
     }
     return id;
@@ -433,6 +438,7 @@ bool FormGPS::storeResumeJob(int jobId)
     rec.lastOpenedAt = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
     FieldStore::instance()->updateJob(rec);
     m_storeJobId = jobId;
+    Yield::instance()->setStoreMode(true);
     return true;
 }
 
@@ -518,26 +524,47 @@ void FormGPS::storeSaveFlags()
     FieldStore::instance()->saveFlags(m_storeFieldId, recs);
 }
 
+QList<PatchRec> FormGPS::takeReadyCoveragePatches(bool force)
+{
+    if (m_storeJobId <= 0) return {};
+    QVector<PatchChunk> all;
+    {
+        QMutexLocker locker(&saveBuffersMutex);
+        all = pendingCoverageChunks;
+        pendingCoverageChunks.clear();
+        all += tool.patchSaveList;
+        tool.patchSaveList.clear();
+    }
+    if (all.isEmpty()) return {};
+
+    // Hold chunks whose last mapping point is newer than the delay-corrected
+    // cut time: their yield window has not arrived yet. 5 s of margin covers
+    // the packet repeat interval and ring-buffer jitter.
+    const qint64 delayMs = qint64(SettingsManager::instance()->yield_delayTime()) * 1000;
+    const qint64 safeMs = QDateTime::currentMSecsSinceEpoch() - delayMs - 5000;
+    QVector<PatchChunk> ready, keep;
+    ready.reserve(all.size());
+    for (const PatchChunk &chunk : all) {
+        const qint64 last = chunk.times.isEmpty() ? 0 : chunk.times.last();
+        if (force || last <= safeMs) ready.append(chunk);
+        else keep.append(chunk);
+    }
+    if (!keep.isEmpty()) {
+        QMutexLocker locker(&saveBuffersMutex);
+        pendingCoverageChunks = keep;
+    }
+    if (ready.isEmpty()) return {};
+
+    QList<PatchRec> recs = Yield::instance()->buildYieldPatches(ready);
+    Yield::instance()->addStoredPatches(recs);
+    return recs;
+}
+
 void FormGPS::storeSaveSections()
 {
     if (m_storeJobId <= 0) return;   // field-only: no active session
-    QVector<QSharedPointer<PatchTriangleList>> pending;
-    {
-        QMutexLocker locker(&saveBuffersMutex);
-        pending.swap(tool.patchSaveList);
-    }
-    if (pending.isEmpty()) return;
-    QList<PatchRec> recs;
-    for (const QSharedPointer<PatchTriangleList> &tl : pending) {
-        if (tl->count() < 4) continue;
-        PatchRec r;
-        const QVector3D &cv = (*tl)[0];
-        r.color = QColor::fromRgbF(cv.x(), cv.y(), cv.z()).rgba();
-        r.strip.reserve(tl->count() - 1);
-        for (int i = 1; i < tl->count(); i++)
-            r.strip.append(QPointF((*tl)[i].x(), (*tl)[i].y()));
-        recs.append(r);
-    }
+    const QList<PatchRec> recs = takeReadyCoveragePatches(true);
+    if (recs.isEmpty()) return;
     FieldStore::instance()->appendPatches(m_storeJobId, recs);
 }
 
@@ -770,6 +797,24 @@ QString FormGPS::storeFieldFullJson(int fieldId)
                 v.append(pt.x()); v.append(pt.y()); v.append(0.0);
                 section.append(v);
             }
+            // Trailing attribute object: old readers treat it as an empty
+            // vertex and skip it, new readers get the yield fields here.
+            QJsonObject attrs;
+            attrs["colorIndex"] = p.colorIndex;
+            if (p.captureMs > 0) attrs["captureMs"] = double(p.captureMs);
+            attrs["yieldSource"] = p.yieldSource;
+            if (p.hasYield) {
+                attrs["pulseCount"] = p.pulseCount;
+                attrs["periodMs"] = p.periodMs;
+                attrs["speedKph"] = p.speedKph;
+                attrs["yieldCenHa"] = p.yieldCenHa;
+                attrs["massKg"] = p.massKg;
+                attrs["areaM2"] = p.areaM2;
+                attrs["cropIndex"] = p.cropIndex;
+                attrs["yieldDelayMs"] = p.yieldDelayMs;
+                attrs["moisture"] = p.moisture;
+            }
+            section.append(attrs);
             return section;
         };
         QJsonArray groupsArray;
@@ -787,38 +832,6 @@ QString FormGPS::storeFieldFullJson(int fieldId)
         }
         sections["groups"] = groupsArray;
         return sections;
-    };
-    auto yieldJson = [&](int jobId) {
-        QJsonObject yieldData;
-        const QList<YieldRecordRec> yrs = store->loadYieldRecords(jobId);
-        if (yrs.isEmpty()) return yieldData;
-        QJsonArray samples;
-        for (const YieldRecordRec &r : yrs) {
-            QJsonObject sj;
-            sj["pulseCount"] = r.pulseCount;
-            sj["captureMs"] = r.captureMs;
-            sj["periodMs"] = r.periodMs;
-            sj["lowTimeMs"] = r.lowTimeMs;
-            sj["speedKph"] = r.speedKph;
-            sj["yieldCenHa"] = r.yieldCenHa;
-            sj["massKg"] = r.massKg;
-            sj["areaM2"] = r.patchAreaM2;
-            QJsonArray strips;
-            for (const YieldStripRec &s : r.strips) {
-                QJsonObject strip;
-                strip["type"] = s.type;               // 0 = single section, 1 = zone
-                strip["index"] = s.index;
-                strip["startSection"] = s.startSection;
-                strip["endSection"] = s.endSection;
-                strip["left"] = wgsPt2(s.lx, s.ly);   // [lat, lon]
-                strip["right"] = wgsPt2(s.rx, s.ry);
-                strips.append(strip);
-            }
-            sj["strips"] = strips;
-            samples.append(sj);
-        }
-        yieldData["samples"] = samples;
-        return yieldData;
     };
     auto contourJson = [&](int jobId) {
         QJsonArray arr;
@@ -874,8 +887,6 @@ QString FormGPS::storeFieldFullJson(int fieldId)
             job["distanceM"] = jr.distanceM;
             QJsonObject sec = sectionsJson(js.id);
             if (!sec.isEmpty()) job["sections"] = sec;
-            QJsonObject yld = yieldJson(js.id);
-            if (!yld.isEmpty()) job["yieldData"] = yld;
             QJsonArray cont = contourJson(js.id);
             if (!cont.isEmpty()) job["contour"] = cont;
             QJsonObject recFilesObj;
@@ -885,6 +896,26 @@ QString FormGPS::storeFieldFullJson(int fieldId)
             jobsArr.append(job);
         }
         if (!jobsArr.isEmpty()) root["jobs"] = jobsArr;
+    }
+
+    // named recorded paths belong to the field (job_id NULL): ship them at the
+    // root, the same "recFiles" key the legacy txt export used for .rec files
+    {
+        QJsonObject recFiles;
+        for (const RecPathRec &rp : store->loadNamedRecPaths(fieldId)) {
+            QJsonArray pts;
+            for (const RecPathPtRec &p : rp.pts) {
+                QJsonArray pt;
+                QPointF w = gpkg::toWgs(ref, p.e, p.n);
+                pt.append(w.y()); pt.append(w.x());
+                pt.append(p.heading); pt.append(p.speed); pt.append(p.work);
+                pts.append(pt);
+            }
+            QJsonObject obj;
+            obj["points"] = pts;
+            recFiles[rp.name + ".rec"] = obj;
+        }
+        if (!recFiles.isEmpty()) root["recFiles"] = recFiles;
     }
 
     // headland
@@ -1116,9 +1147,29 @@ bool FormGPS::storeImportFieldFromJson(const QString &fieldName, const QJsonObje
             p.color = 0xFF000000u | (toByte(cv[0].toDouble()) << 16)
                     | (toByte(cv[1].toDouble()) << 8) | toByte(cv[2].toDouble());
             for (int i = 1; i < section.size(); i++) {
+                if (section[i].isObject()) continue;
                 QJsonArray tri = section[i].toArray();
                 if (tri.size() < 2) continue;
                 p.strip.append(QPointF(tri[0].toDouble(), tri[1].toDouble()));
+            }
+            if (section.last().isObject()) {
+                const QJsonObject a = section.last().toObject();
+                p.colorIndex = a.contains("colorIndex") ? a["colorIndex"].toInt() : -2;
+                p.captureMs = a.contains("captureMs")
+                    ? qint64(a["captureMs"].toDouble()) : 0;
+                p.yieldSource = a["yieldSource"].toInt();
+                if (a.contains("yieldCenHa")) {
+                    p.hasYield = true;
+                    p.pulseCount = a["pulseCount"].toInt();
+                    p.periodMs = a["periodMs"].toDouble();
+                    p.speedKph = a["speedKph"].toDouble();
+                    p.yieldCenHa = a["yieldCenHa"].toDouble();
+                    p.massKg = a["massKg"].toDouble();
+                    p.areaM2 = a["areaM2"].toDouble();
+                    p.cropIndex = a["cropIndex"].toInt(-1);
+                    p.yieldDelayMs = a["yieldDelayMs"].toInt();
+                    p.moisture = a["moisture"].toDouble();
+                }
             }
             return !p.strip.isEmpty();
         };
@@ -1147,38 +1198,115 @@ bool FormGPS::storeImportFieldFromJson(const QString &fieldName, const QJsonObje
         return groups;
     };
     auto parseYield = [&toLocal](const QJsonObject &src) {
-        QList<YieldRecordRec> yrs;
-        QJsonObject yieldData = src["yieldData"].toObject();
+        struct Cmd { int type, index, start, end; double lx, ly, rx, ry; };
+        struct Rec {
+            int pulse = 0;
+            double period = 0, speed = 0, yieldCen = 0, mass = 0;
+            qint64 capture = 0;
+            QVector<Cmd> cmds;
+        };
         auto pt = [&toLocal](const QJsonValue &v, double &e, double &n) {
             const QJsonArray a = v.toArray();
             if (a.size() < 2) return;
             toLocal(a[0].toDouble(), a[1].toDouble(), e, n);   // [lat, lon]
         };
+
+        QVector<Rec> recs;
+        const QJsonObject yieldData = src["yieldData"].toObject();
         for (const auto &sv : yieldData["samples"].toArray()) {
-            QJsonObject sj = sv.toObject();
-            YieldRecordRec r;
-            r.pulseCount = sj["pulseCount"].toInt();
-            r.captureMs = sj["captureMs"].toVariant().toLongLong();
-            r.periodMs = sj["periodMs"].toDouble();
-            r.lowTimeMs = sj["lowTimeMs"].toDouble();
-            r.speedKph = sj["speedKph"].toDouble();
-            r.yieldCenHa = sj["yieldCenHa"].toDouble();
-            r.massKg = sj["massKg"].toDouble();
-            r.patchAreaM2 = sj["areaM2"].toDouble();
+            const QJsonObject sj = sv.toObject();
+            Rec r;
+            r.pulse = sj["pulseCount"].toInt();
+            r.capture = sj["captureMs"].toVariant().toLongLong();
+            r.period = sj["periodMs"].toDouble();
+            r.speed = sj["speedKph"].toDouble();
+            r.yieldCen = sj["yieldCenHa"].toDouble();
+            r.mass = sj["massKg"].toDouble();
             for (const auto &stv : sj["strips"].toArray()) {
-                QJsonObject st = stv.toObject();
-                YieldStripRec rec;
-                rec.type = st["type"].toInt();
-                rec.index = st["index"].toInt();
-                rec.startSection = st["startSection"].toInt();
-                rec.endSection = st["endSection"].toInt();
-                pt(st["left"], rec.lx, rec.ly);
-                pt(st["right"], rec.rx, rec.ry);
-                r.strips.append(rec);
+                const QJsonObject st = stv.toObject();
+                Cmd c;
+                c.type = st["type"].toInt();
+                c.index = st["index"].toInt();
+                c.start = st["startSection"].toInt();
+                c.end = st["endSection"].toInt();
+                pt(st["left"], c.lx, c.ly);
+                pt(st["right"], c.rx, c.ry);
+                r.cmds.append(c);
             }
-            yrs.append(r);
+            recs.append(r);
         }
-        return yrs;
+
+        struct Prev { double lx = 0, ly = 0, rx = 0, ry = 0; bool has = false; };
+        struct Quad {
+            int type, index;
+            double lx0, ly0, rx0, ry0, lx1, ly1, rx1, ry1;
+            double area;
+        };
+        auto quadArea = [](double lx0, double ly0, double rx0, double ry0,
+                           double lx1, double ly1, double rx1, double ry1) {
+            const double cross = lx0 * ry0 - rx0 * ly0
+                               + rx0 * ry1 - rx1 * ry0
+                               + rx1 * ly1 - lx1 * ry1
+                               + lx1 * ly0 - lx0 * ly1;
+            return std::fabs(cross) * 0.5;
+        };
+
+        QList<PatchRec> out;
+        QHash<QString, Prev> chains;
+        int lastPulse = -1;
+        for (const Rec &rec : recs) {
+            bool gap = false;
+            if (lastPulse >= 0) {
+                int diff = rec.pulse - lastPulse;
+                if (rec.pulse < lastPulse) diff = rec.pulse + 65536 - lastPulse;
+                if (diff > 2) gap = true;
+            }
+            const bool stopped = rec.period <= 0.0 || rec.speed < 1.0;
+            if (gap || stopped) chains.clear();
+            lastPulse = rec.pulse;
+            if (stopped || rec.cmds.isEmpty()) continue;
+
+            QVector<Quad> quads;
+            double totalArea = 0.0;
+            for (const Cmd &c : rec.cmds) {
+                const QString key = QStringLiteral("%1:%2").arg(c.type).arg(c.index);
+                Prev &prev = chains[key];
+                if (prev.has) {
+                    Quad q;
+                    q.type = c.type; q.index = c.index;
+                    q.lx0 = prev.lx; q.ly0 = prev.ly; q.rx0 = prev.rx; q.ry0 = prev.ry;
+                    q.lx1 = c.lx; q.ly1 = c.ly; q.rx1 = c.rx; q.ry1 = c.ry;
+                    q.area = quadArea(q.lx0, q.ly0, q.rx0, q.ry0,
+                                      q.lx1, q.ly1, q.rx1, q.ry1);
+                    totalArea += q.area;
+                    quads.append(q);
+                }
+                prev.lx = c.lx; prev.ly = c.ly;
+                prev.rx = c.rx; prev.ry = c.ry;
+                prev.has = true;
+            }
+            if (quads.isEmpty() || totalArea <= 0.0) continue;
+
+            for (const Quad &q : quads) {
+                PatchRec p;
+                p.strip = { QPointF(q.lx0, q.ly0), QPointF(q.rx0, q.ry0),
+                            QPointF(q.lx1, q.ly1), QPointF(q.rx1, q.ry1) };
+                p.hasYield = true;
+                p.captureMs = rec.capture;
+                p.pulseCount = rec.pulse;
+                p.periodMs = rec.period;
+                p.speedKph = rec.speed;
+                p.yieldCenHa = rec.yieldCen;
+                p.areaM2 = q.area;
+                p.massKg = rec.mass > 0.0 ? rec.mass * q.area / totalArea
+                                          : rec.yieldCen * q.area / 100.0;
+                p.colorIndex = q.type == 0 ? q.index : -1;
+                p.yieldSource = 2;
+                p.cropIndex = -1;
+                out.append(p);
+            }
+        }
+        return out;
     };
     auto parseContour = [&toLocal](const QJsonObject &src) {
         QList<ContourRec> cs;
@@ -1258,8 +1386,10 @@ bool FormGPS::storeImportFieldFromJson(const QString &fieldName, const QJsonObje
         tr.lines.append(pts2(lv.toArray()));
     store->saveTram(id, tr);
 
-    // recPath + recFiles parser
-    auto parseRecPaths = [&toLocal](const QJsonObject &src) {
+    // recPath + recFiles parser. includeNamedFiles=false leaves the root-level
+    // recFiles to the named-path import below (they are field-level, not one
+    // job's session data).
+    auto parseRecPaths = [&toLocal](const QJsonObject &src, bool includeNamedFiles = true) {
         QList<RecPathRec> rps;
         auto parseRec = [&toLocal](const QJsonObject &obj, const QString &name) {
             RecPathRec rp;
@@ -1278,14 +1408,24 @@ bool FormGPS::storeImportFieldFromJson(const QString &fieldName, const QJsonObje
         };
         QJsonObject recPath = src["recPath"].toObject();
         if (!recPath.isEmpty()) rps.append(parseRec(recPath, QStringLiteral("RecPath")));
-        QJsonObject recFiles = src["recFiles"].toObject();
-        for (auto it = recFiles.begin(); it != recFiles.end(); ++it) {
-            QString key = it.key();
-            if (key.endsWith(".rec")) key.chop(4);
-            rps.append(parseRec(it.value().toObject(), key));
+        if (includeNamedFiles) {
+            QJsonObject recFiles = src["recFiles"].toObject();
+            for (auto it = recFiles.begin(); it != recFiles.end(); ++it) {
+                QString key = it.key();
+                if (key.endsWith(".rec")) key.chop(4);
+                rps.append(parseRec(it.value().toObject(), key));
+            }
         }
         return rps;
     };
+
+    // root-level recFiles are the field's named recorded paths (job_id NULL)
+    if (root.contains(QStringLiteral("recFiles"))) {
+        QJsonObject onlyFiles;
+        onlyFiles["recFiles"] = root["recFiles"];
+        for (const RecPathRec &rp : parseRecPaths(onlyFiles))
+            store->saveNamedRecPath(id, rp);
+    }
 
     // Phase 3: create jobs and attach per-job session data. New format has a
     // `jobs` array; legacy JSON has root-level session data -> one default job.
@@ -1293,9 +1433,19 @@ bool FormGPS::storeImportFieldFromJson(const QString &fieldName, const QJsonObje
     // two tractors doing the same work), so its rows are appended, never
     // replaced: the other tractor's coverage and paths stay.
     auto importJobData = [&](int jobId, const QJsonObject &src) {
-        for (const PatchGroupRec &g : parseSections(src))
+        QList<PatchGroupRec> groups = parseSections(src);
+        const QList<PatchRec> yieldPatches = parseYield(src);
+        // Old payloads carried yield separately from coverage; it is already a
+        // swept-patch map, so prefer it when present.
+        if (!yieldPatches.isEmpty()) {
+            groups.clear();
+            PatchGroupRec g;
+            g.tractorUuid = FieldStore::localTractorUuid();
+            g.patches = yieldPatches;
+            groups.append(g);
+        }
+        for (const PatchGroupRec &g : groups)
             store->appendPatchesFrom(jobId, g.tractorUuid, g.patches, /*dedup=*/true);
-        store->appendYieldRecords(jobId, parseYield(src));
         store->appendContours(jobId, parseContour(src));
         store->saveRecPaths(jobId, parseRecPaths(src), /*replace=*/false);
     };
@@ -1330,10 +1480,17 @@ bool FormGPS::storeImportFieldFromJson(const QString &fieldName, const QJsonObje
     } else {
         // legacy root-level session data
         QList<PatchGroupRec> ps = parseSections(root);
-        QList<YieldRecordRec> yrs = parseYield(root);
+        const QList<PatchRec> yieldPatches = parseYield(root);
+        if (!yieldPatches.isEmpty()) {
+            ps.clear();
+            PatchGroupRec g;
+            g.tractorUuid = FieldStore::localTractorUuid();
+            g.patches = yieldPatches;
+            ps.append(g);
+        }
         QList<ContourRec> cs = parseContour(root);
-        QList<RecPathRec> rps = parseRecPaths(root);
-        if (!ps.isEmpty() || !yrs.isEmpty() || !cs.isEmpty() || !rps.isEmpty()) {
+        QList<RecPathRec> rps = parseRecPaths(root, /*includeNamedFiles=*/false);
+        if (!ps.isEmpty() || !cs.isEmpty() || !rps.isEmpty()) {
             JobRec jr;
             jr.fieldId = id;
             jr.taskName = QStringLiteral("imported-%1").arg(QDate::currentDate().toString(Qt::ISODate));
@@ -1344,7 +1501,6 @@ bool FormGPS::storeImportFieldFromJson(const QString &fieldName, const QJsonObje
             if (jobId > 0) {
                 for (const PatchGroupRec &g : ps)
                     store->appendPatchesFrom(jobId, g.tractorUuid, g.patches, /*dedup=*/true);
-                store->appendYieldRecords(jobId, yrs);
                 store->appendContours(jobId, cs);
                 store->saveRecPaths(jobId, rps, /*replace=*/false);
             }

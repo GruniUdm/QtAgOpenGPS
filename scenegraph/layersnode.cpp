@@ -87,6 +87,14 @@ void LayersNode::update(const QMatrix4x4 &mv,
         // Process any new triangles
         bool geometryChanged = processNewTriangles(lp, layer, isPolygons, layerId);
 
+        // Triangles that were recoloured after the fact (a yield measurement
+        // window arrives delayed) must be re-uploaded. Only the patch nodes
+        // covering the changed range are rebuilt.
+        if (layer.colorDirtyFrom >= 0) {
+            refreshPatchColors(lp, layer, isPolygons);
+            layer.clearColorDirty();
+        }
+
         // Update MVP matrix on all patches (filled + current)
         updateLayerMvp(lp, mvp, viewportSize);
 
@@ -214,6 +222,38 @@ bool LayersNode::processNewTriangles(LayerPatches &lp, const CoverageLayer &laye
     }
 
     return geometryChanged;
+}
+
+bool LayersNode::refreshPatchColors(LayerPatches &lp, const CoverageLayer &layer, bool isPolygons)
+{
+    const int from = layer.colorDirtyFrom;
+    const int to = layer.colorDirtyTo;
+    if (from < 0 || to < from)
+        return false;
+
+    const int firstPatch = from / COVERAGE_PATCH_SIZE;
+    const int lastPatch = to / COVERAGE_PATCH_SIZE;
+    bool changed = false;
+
+    for (int p = firstPatch; p <= lastPatch; ++p) {
+        const int startIdx = p * COVERAGE_PATCH_SIZE;
+        const int count = qMin(COVERAGE_PATCH_SIZE, layer.triangles.size() - startIdx);
+        if (count <= 0)
+            break;
+
+        CoveragePatchNode *node = nullptr;
+        if (p < lp.filledPatches.size())
+            node = lp.filledPatches[p];
+        else if (p == lp.filledPatches.size() && lp.currentPatch)
+            node = lp.currentPatch;
+        else
+            continue;
+
+        fillPatchData(node, layer.triangles, startIdx, count, layer.alpha, isPolygons);
+        node->markDirty(QSGNode::DirtyGeometry);
+        changed = true;
+    }
+    return changed;
 }
 
 void LayersNode::orderLayerGroups(const QList<int> &sortedLayerIds)

@@ -5,6 +5,7 @@
 #include "cyouturn.h"
 #include "siminterface.h"
 #include "backend.h"
+#include "backend/fieldstore.h"
 #include "glm.h"
 #include "settingsmanager.h"
 #include "formgps.h"
@@ -156,7 +157,34 @@ void RecordedPathInterface::pathOpen(const QString &pathName)
     
     // Get current field directory from SettingsManager
     QString currentFieldDir = SettingsManager::instance()->f_currentDir();
-    
+
+    // Store-backed fields: named paths live in the GeoPackage, not on disk
+    if (FieldStore::instance()->isOpen()) {
+        const int fid = FieldStore::instance()->fieldIdByName(currentFieldDir);
+        if (fid > 0) {
+            QString wanted = pathName;
+            if (wanted.endsWith(".rec", Qt::CaseInsensitive)) wanted.chop(4);
+            const QList<RecPathRec> saved = FieldStore::instance()->loadNamedRecPaths(fid);
+            for (const RecPathRec &r : saved) {
+                if (r.name != wanted) continue;
+                RecordedPath *rp = RecordedPath::instance();
+                rp->recList.clear();
+                rp->recList.reserve(r.pts.size());
+                for (const RecPathPtRec &p : r.pts)
+                    rp->recList.append(CRecPathPt(p.e, p.n, p.heading, p.speed, p.work));
+                rp->updateInterface();
+                rp->resumeState = 0;
+                set_resumeState(0);
+                rp->set_currentPathName(pathName);
+                rp->m_recordedPathProperties->set_menuOpen(true);
+                emit pathListChanged();
+                return;
+            }
+            qWarning() << "pathOpen: no path named" << pathName << "in the GeoPackage";
+            return;
+        }
+    }
+
     // Build full file paths (matching original C# behavior)
     QString fieldDir;
 #ifdef __ANDROID__
@@ -291,6 +319,24 @@ void RecordedPathInterface::pathDelete(const QString &pathName)
         return;
     }
 
+    // Store-backed fields: drop the named path from the GeoPackage
+    if (FieldStore::instance()->isOpen()) {
+        const int fid = FieldStore::instance()->fieldIdByName(currentFieldDir);
+        if (fid > 0) {
+            QString name = pathName;
+            if (name.endsWith(".rec", Qt::CaseInsensitive)) name.chop(4);
+            if (!FieldStore::instance()->deleteNamedRecPath(fid, name))
+                qWarning() << "pathDelete: could not delete" << name << "from the GeoPackage";
+            else
+                qDebug() << "Deleted path from GeoPackage:" << name;
+            RecordedPath::instance()->recList.clear();
+            RecordedPath::instance()->updateInterface();
+            RecordedPath::instance()->m_recordedPathProperties->set_menuOpen(false);
+            emit pathListChanged();
+            return;
+        }
+    }
+
     // Look only in current field directory (matching scanPathFiles behavior)
     QString filePath = fieldsDir + "/" + currentFieldDir + "/" + fileName;
     QFileInfo fi(filePath);
@@ -342,6 +388,17 @@ QStringList RecordedPathInterface::scanPathFiles()
 
     if (currentFieldDir.isEmpty()) {
         return pathFiles;
+    }
+
+    // Store-backed fields keep their named paths in the GeoPackage; there is
+    // no Fields/<name>/ folder to scan any more.
+    if (FieldStore::instance()->isOpen()) {
+        const int fid = FieldStore::instance()->fieldIdByName(currentFieldDir);
+        if (fid > 0) {
+            pathFiles = FieldStore::instance()->namedRecPathNames(fid);
+            emit pathListChanged();
+            return pathFiles;
+        }
     }
 
     // Get fields directory - support Android storage path like FormGPS does

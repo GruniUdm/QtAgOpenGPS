@@ -9,6 +9,18 @@
 
 typedef QVector<QVector3D> PatchTriangleList;
 
+// One saved chunk of a section/zone strip with the timestamp of every
+// left/right pair, so a coverage patch can later be cut at yield-window
+// boundaries.
+struct PatchChunk {
+    QSharedPointer<PatchTriangleList> triangles;
+    QVector<qint64> times;
+    int type = 0;          // 0 = section, 1 = zone
+    int startSection = 0;
+    int endSection = 0;
+    int colorIndex = -2;   // -2 unknown (legacy), -1 zone, >=0 section
+};
+
 struct PatchBoundingBox {
     float minx;
     float miny;
@@ -29,6 +41,8 @@ public:
     //list of the list of patch data individual triangles for that entire section activity
     QVector<QSharedPointer<PatchTriangleList>> patchList;
     QVector<QSharedPointer<PatchBoundingBox>> patchBoundingBoxList;
+    // Parallel to patchList: timestamp of each left/right pair in the chunk.
+    QVector<QSharedPointer<QVector<qint64>>> patchTimeList;
 
     //mapping
     bool isDrawing = false;
@@ -43,14 +57,17 @@ public:
     CPatches();
 
     void TurnMappingOn(QColor section_color,
-                       Vec2 rightPoint, Vec2 leftPoint);
+                       Vec2 rightPoint, Vec2 leftPoint,
+                       qint64 timeMs = 0);
     void TurnMappingOff(QColor section_color,
                         Vec2 leftPoint,
                         Vec2 rightPoint,
-                        QVector<QSharedPointer<PatchTriangleList> > &patchSaveList);
+                        QVector<PatchChunk> &patchSaveList,
+                        qint64 timeMs = 0);
     void AddMappingPoint(QColor section_color,
                          Vec2 rightPoint, Vec2 leftPoint,
-                         QVector<QSharedPointer<PatchTriangleList> > &patchSaveList);
+                         QVector<PatchChunk> &patchSaveList,
+                         qint64 timeMs = 0);
 
 
 

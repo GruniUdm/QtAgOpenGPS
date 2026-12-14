@@ -4,6 +4,7 @@
 #include "backend.h"
 #include "classes/cvehicle.h"
 #include <QLineF>
+#include <QDateTime>
 
 inline QColor get_SectionColor(int section) {
     switch (section) {
@@ -53,8 +54,10 @@ CPatches::CPatches() {
  * accessing the CSection objects themselves.
  */
 void CPatches::TurnMappingOn(QColor section_color,
-                             Vec2 leftPoint, Vec2 rightPoint)
+                             Vec2 leftPoint, Vec2 rightPoint,
+                             qint64 timeMs)
 {
+    if (timeMs <= 0) timeMs = QDateTime::currentMSecsSinceEpoch();
     QColor display_colorSectionsDay = SettingsManager::instance()->display_colorSectionsDay();
 
     QColor color_prop;
@@ -72,6 +75,10 @@ void CPatches::TurnMappingOn(QColor section_color,
 
         patchList.append(triangleList);
         patchBoundingBoxList.append(triangleListBoundingBox);
+
+        auto timeList = QSharedPointer<QVector<qint64>>::create();
+        timeList->append(timeMs);
+        patchTimeList.append(timeList);
 
         //Add Patch colour
         if (!(bool)SettingsManager::instance()->color_isMultiColorSections())
@@ -102,10 +109,10 @@ void CPatches::TurnMappingOn(QColor section_color,
 void CPatches::TurnMappingOff(QColor section_color,
                               Vec2 leftPoint,
                               Vec2 rightPoint,
-                              QVector<QSharedPointer<PatchTriangleList>> &patchSaveList
-                              )
+                              QVector<PatchChunk> &patchSaveList,
+                              qint64 timeMs)
 {
-   AddMappingPoint(section_color, leftPoint, rightPoint, patchSaveList);
+   AddMappingPoint(section_color, leftPoint, rightPoint, patchSaveList, timeMs);
 
    isDrawing = false;
    numTriangles = 0;
@@ -113,7 +120,15 @@ void CPatches::TurnMappingOff(QColor section_color,
    if (triangleList->count() > 4)
    {
        //save the triangle list in a patch list to add to saving file
-       patchSaveList.append(triangleList);
+       PatchChunk chunk;
+       chunk.triangles = triangleList;
+       if (!patchTimeList.isEmpty())
+           chunk.times = *patchTimeList.last();
+       chunk.type = currentEndSectionNum > currentStartSectionNum ? 1 : 0;
+       chunk.startSection = currentStartSectionNum;
+       chunk.endSection = currentEndSectionNum;
+       chunk.colorIndex = chunk.type == 1 ? -1 : currentStartSectionNum;
+       patchSaveList.append(chunk);
    }
    else
     {
@@ -126,6 +141,9 @@ void CPatches::TurnMappingOff(QColor section_color,
             if (lastIndex < patchBoundingBoxList.count()) {
                 patchBoundingBoxList.removeAt(lastIndex);
             }
+            if (lastIndex < patchTimeList.count()) {
+                patchTimeList.removeAt(lastIndex);
+            }
         }
     }
 }
@@ -133,9 +151,10 @@ void CPatches::TurnMappingOff(QColor section_color,
 void CPatches::AddMappingPoint(QColor section_color,
                                Vec2 vleftPoint,
                                Vec2 vrightPoint,
-                               QVector<QSharedPointer<PatchTriangleList>> &patchSaveList
-                               )
+                               QVector<PatchChunk> &patchSaveList,
+                               qint64 timeMs)
 {
+    if (timeMs <= 0) timeMs = QDateTime::currentMSecsSinceEpoch();
     QVector3D leftPoint(vleftPoint.easting,vleftPoint.northing,0);
     QVector3D rightPoint(vrightPoint.easting,vrightPoint.northing,0);
     QVector3D color;
@@ -161,6 +180,9 @@ void CPatches::AddMappingPoint(QColor section_color,
 
     //Right side
     triangleList->append(rightPoint);
+
+    if (!patchTimeList.isEmpty())
+        patchTimeList.last()->append(timeMs);
 
     if (vleftPoint.easting < (*triangleListBoundingBox).minx) (*triangleListBoundingBox).minx = vleftPoint.easting;
     if (vleftPoint.easting > (*triangleListBoundingBox).maxx) (*triangleListBoundingBox).maxx = vleftPoint.easting;
@@ -200,13 +222,25 @@ void CPatches::AddMappingPoint(QColor section_color,
         numTriangles = 0;
 
         //save the cutoff patch to be saved later
-        patchSaveList.append(triangleList);
+        PatchChunk chunk;
+        chunk.triangles = triangleList;
+        if (!patchTimeList.isEmpty())
+            chunk.times = *patchTimeList.last();
+        chunk.type = currentEndSectionNum > currentStartSectionNum ? 1 : 0;
+        chunk.startSection = currentStartSectionNum;
+        chunk.endSection = currentEndSectionNum;
+        chunk.colorIndex = chunk.type == 1 ? -1 : currentStartSectionNum;
+        patchSaveList.append(chunk);
 
         triangleList = QSharedPointer<PatchTriangleList>(new PatchTriangleList);
         triangleListBoundingBox = QSharedPointer<PatchBoundingBox>( new PatchBoundingBox);
 
         patchList.append(triangleList);
         patchBoundingBoxList.append(triangleListBoundingBox);
+
+        auto timeList = QSharedPointer<QVector<qint64>>::create();
+        timeList->append(timeMs);
+        patchTimeList.append(timeList);
 
         //Add Patch colour
         if (!(bool)SettingsManager::instance()->color_isMultiColorSections())

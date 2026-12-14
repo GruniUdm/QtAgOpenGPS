@@ -103,7 +103,7 @@ public:
     SectionState::State sectionButtonState[65];
 
     //list of patches to save to disk at next opportunity
-    QVector<QSharedPointer<PatchTriangleList>> patchSaveList;
+    QVector<PatchChunk> patchSaveList;
 
     // Phase 0.4: shared with FormGPS (set in its ctor); guards patchSaveList
     // against concurrent appends (GPS thread) and swaps (save paths)

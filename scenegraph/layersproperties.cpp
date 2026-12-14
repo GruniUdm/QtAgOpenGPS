@@ -233,14 +233,14 @@ void LayersProperties::setSectionCount(int count)
 
 int LayersProperties::addSectionVertices(int layerId, int sectionIndex,
                                           const QVector3D &left, const QVector3D &right,
-                                          const QColor &color)
+                                          const QColor &color, qint64 timeMs)
 {
     auto it = m_layers.find(layerId);
     if (it == m_layers.end()) {
         return 0;
     }
 
-    int added = it->addSectionVertices(sectionIndex, left, right, color);
+    int added = it->addSectionVertices(sectionIndex, left, right, color, timeMs);
 
     if (added > 0) {
         emit trianglesChanged(layerId);
@@ -249,16 +249,52 @@ int LayersProperties::addSectionVertices(int layerId, int sectionIndex,
     return added;
 }
 
+int LayersProperties::applyYieldColorRange(int layerId, qint64 fromMs, qint64 toMs,
+                                          const QColor &yieldColor)
+{
+    auto it = m_layers.find(layerId);
+    if (it == m_layers.end())
+        return 0;
+
+    const int changed = it->applyYieldColorRange(fromMs, toMs, yieldColor);
+    if (changed > 0)
+        emit trianglesChanged(layerId);
+    return changed;
+}
+
+int LayersProperties::applyYieldColorsByTimestamp(int layerId,
+                                                 const QHash<qint64, QColor> &colorsByTs)
+{
+    auto it = m_layers.find(layerId);
+    if (it == m_layers.end())
+        return 0;
+
+    const int changed = it->applyYieldColorsByTimestamp(colorsByTs);
+    if (changed > 0)
+        emit trianglesChanged(layerId);
+    return changed;
+}
+
+void LayersProperties::setYieldColorsOn(int layerId, bool on)
+{
+    auto it = m_layers.find(layerId);
+    if (it == m_layers.end())
+        return;
+
+    it->setYieldColorsOn(on);
+    emit trianglesChanged(layerId);
+}
+
 int LayersProperties::addZoneVertices(int layerId, int zoneIndex, int startSection, int endSection,
                                       const QVector3D &left, const QVector3D &right,
-                                      const QColor &color)
+                                      const QColor &color, qint64 timeMs)
 {
     auto it = m_layers.find(layerId);
     if (it == m_layers.end()) {
         return 0;
     }
 
-    int added = it->addZoneVertices(zoneIndex, startSection, endSection, left, right, color);
+    int added = it->addZoneVertices(zoneIndex, startSection, endSection, left, right, color, timeMs);
 
     if (added > 0) {
         emit trianglesChanged(layerId);

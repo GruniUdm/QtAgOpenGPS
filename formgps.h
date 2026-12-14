@@ -27,6 +27,7 @@
 
 #include "cvehicle.h"
 #include "ctool.h"
+#include "backend/fieldstore.h"
 #include "agioservice.h"
 #include "pgnparser.h"  // Phase 6.0.21: For ParsedData struct
 #include "cboundary.h"
@@ -472,7 +473,6 @@ public:
     void FileSaveHeadland();
     void FileSaveRecPath();
     void FileSaveRecPath(const QString &filename);
-    void FileLoadRecPath();
     void FileLoadRecPath(const QString &filename);
     void FileSaveFlags();
     void fileSaveFlagsNow();
@@ -485,7 +485,13 @@ public:
     QMutex saveBuffersMutex;
     QFuture<void> pendingFieldAutoSave;
     void flushPendingFieldAutoSave();
-    static void writeSectionsBuffer(const QString &directoryName, const QVector<QSharedPointer<PatchTriangleList>> &patches);
+    // Yield-aware coverage: chunks are held until the delay-corrected yield
+    // window for their timestamps has been received, then cut into patches and
+    // written to the GeoPackage. pendingCoverageChunks is guarded by
+    // saveBuffersMutex.
+    QVector<PatchChunk> pendingCoverageChunks;
+    QList<PatchRec> takeReadyCoveragePatches(bool force);
+    static void writeSectionsBuffer(const QString &directoryName, const QVector<PatchChunk> &patches);
     static void writeContourBuffer(const QString &directoryName, const QVector<QSharedPointer<QVector<Vec3>>> &strips);
     static void writeElevationBuffer(const QString &directoryName, const QByteArray &grid);
 

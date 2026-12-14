@@ -5,6 +5,7 @@
 #include "formgps.h"
 #include "cnmea.h"
 #include "backend/fieldstore.h"
+#include "backend/yield.h"
 #include <QColor>
 #include "modulecomm.h"
 #include "ccontour.h"
@@ -1452,17 +1453,23 @@ void FormGPS::processSectionLookahead() {
         {
             // Phase 0.4: swap pending buffers out under the mutex and write
             // them on a pool thread so the GUI thread never blocks on disk.
-            QVector<QSharedPointer<PatchTriangleList>> patches;
+            QVector<PatchChunk> patches;
+            QList<PatchRec> patchRecs;
             QVector<QSharedPointer<QVector<Vec3>>> strips;
             QByteArray grid;
-            {
+            if (m_storeFieldId > 0) {
+                patchRecs = takeReadyCoveragePatches(false);
+                QMutexLocker locker(&saveBuffersMutex);
+                strips.swap(contourSaveList);
+                if (isLogElevation) grid.swap(sbGrid);
+            } else {
                 QMutexLocker locker(&saveBuffersMutex);
                 patches.swap(tool.patchSaveList);
                 strips.swap(contourSaveList);
                 if (isLogElevation) grid.swap(sbGrid);
             }
 
-            if (!patches.isEmpty() || !strips.isEmpty() || !grid.isEmpty())
+            if (!patchRecs.isEmpty() || !patches.isEmpty() || !strips.isEmpty() || !grid.isEmpty())
             {
                 //serialize with any previous autosave still writing
                 flushPendingFieldAutoSave();
@@ -1472,20 +1479,10 @@ void FormGPS::processSectionLookahead() {
                     // Patches/contours are per-job; elevation is field-level.
                     int fid = m_storeFieldId;
                     int jid = m_storeJobId;
-                    pendingFieldAutoSave = QtConcurrent::run([fid, jid, patches, strips, grid]() {
+                    pendingFieldAutoSave = QtConcurrent::run([fid, jid, patchRecs, strips, grid]() {
                         FieldStore *fs = FieldStore::instance();
                         if (jid > 0) {
-                            QList<PatchRec> pr;
-                            for (const QSharedPointer<PatchTriangleList> &tl : patches) {
-                                if (tl->count() < 4) continue;
-                                PatchRec r;
-                                const QVector3D &cv = (*tl)[0];
-                                r.color = QColor::fromRgbF(cv.x(), cv.y(), cv.z()).rgba();
-                                for (int i = 1; i < tl->count(); i++)
-                                    r.strip.append(QPointF((*tl)[i].x(), (*tl)[i].y()));
-                                pr.append(r);
-                            }
-                            fs->appendPatches(jid, pr);
+                            fs->appendPatches(jid, patchRecs);
                             QList<ContourRec> cr;
                             for (const QSharedPointer<QVector<Vec3>> &s : strips) {
                                 ContourRec r;
@@ -1946,6 +1943,10 @@ void FormGPS::AddSectionOrPathPoints()
             QColor zoneColor = isMultiColoredSections ? QColorWithAlpha(tool.secColors[j], alpha)
                                                       : QColorWithAlpha(SettingsManager::instance()->display_colorSectionsDay(), alpha);
 
+            // Stamp the quads with the fix time: the delayed yield measurement
+            // recolours the triangles of its window in place.
+            const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+
             // Use zone vertices for merged sections (adjacent enabled sections)
             // Only for non-multi-colored sections (single color for all sections)
             if (endSection > startSection && !isMultiColoredSections) {
@@ -1955,14 +1956,14 @@ void FormGPS::AddSectionOrPathPoints()
                     endSection,
                     tool.section[startSection].leftPoint,
                     tool.section[endSection].rightPoint,
-                    zoneColor);
+                    zoneColor, -1, nowMs);
             } else {
                 // Single section or multi-colored - use section vertices
                 LayerService::instance()->addSectionVertices(
                     startSection,
                     tool.section[startSection].leftPoint,
                     tool.section[startSection].rightPoint,
-                    zoneColor);
+                    zoneColor, -1, nowMs);
             }
 
             patchCounter++;

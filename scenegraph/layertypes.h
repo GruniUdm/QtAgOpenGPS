@@ -12,6 +12,7 @@
 #include <QRectF>
 #include <QString>
 #include <QVector>
+#include <QHash>
 
 // ============================================================================
 // SectionPending - Pending vertices for triangle strip building per section
@@ -35,15 +36,29 @@ struct SectionPending {
 
 struct CoverageTriangle {
     QVector3D v0, v1, v2;   // Three vertices of the triangle
-    QColor color;            // Per-triangle color (flat shading)
+    QColor color;            // Per-triangle color (flat shading) - what is rendered
+    // Yield lives in the coverage triangles: baseColor is the section colour
+    // used when yield display is off, yieldColor is the value's colour and is
+    // invalid for triangles without yield data. t is the creation time (ms
+    // since epoch) so a delayed measurement window can recolour exactly the
+    // triangles it covers, without a second "Yield" layer.
+    QColor baseColor;
+    QColor yieldColor;
+    qint64 t = 0;
 
     // Default constructor
     CoverageTriangle() = default;
 
     // Convenience constructor
     CoverageTriangle(const QVector3D &vertex0, const QVector3D &vertex1,
-                     const QVector3D &vertex2, const QColor &c)
-        : v0(vertex0), v1(vertex1), v2(vertex2), color(c) {}
+                     const QVector3D &vertex2, const QColor &c, qint64 timeMs = 0)
+        : v0(vertex0), v1(vertex1), v2(vertex2), color(c),
+          baseColor(c), t(timeMs) {}
+
+    // Pick the colour to render from the layer-wide yield switch
+    void applyColors(bool yieldOn) {
+        color = (yieldOn && yieldColor.isValid()) ? yieldColor : baseColor;
+    }
 
     // Calculate bounding box for spatial queries
     QRectF boundingBox() const {
@@ -94,6 +109,81 @@ struct CoverageLayer {
     int zOrder = 0;                     // Layer stacking order (higher drawn on top)
     QRectF boundingBox;                 // Cached bounding box for spatial queries
 
+    // Yield display switch for this layer: when on, triangles that have yield
+    // data render with yieldColor, everything else with baseColor. Toggling it
+    // recolours the existing triangles - no reload, no second layer.
+    bool yieldColorsOn = false;
+    // Triangle range whose colours changed and whose patch nodes must be
+    // rebuilt by the render thread. mutable: cleared by LayersNode::update().
+    mutable int colorDirtyFrom = -1;
+    mutable int colorDirtyTo = -1;
+
+    void markColorsDirty(int from, int to) const {
+        if (from > to) return;
+        if (colorDirtyFrom < 0 || from < colorDirtyFrom) colorDirtyFrom = from;
+        if (to > colorDirtyTo) colorDirtyTo = to;
+    }
+
+    void clearColorDirty() const {
+        colorDirtyFrom = -1;
+        colorDirtyTo = -1;
+    }
+
+    // Live path: give every triangle created in [fromMs, toMs] its yield
+    // colour. The newest triangles are at the end and the window is always
+    // yield_delayTime behind them, so the scan is short. Entries without a
+    // timestamp (rows saved before capture_ms existed) are skipped.
+    int applyYieldColorRange(qint64 fromMs, qint64 toMs, const QColor &yieldColor) {
+        if (fromMs > toMs) qSwap(fromMs, toMs);
+        int changed = 0;
+        int firstChanged = -1, lastChanged = -1;
+        for (int i = triangles.size() - 1; i >= 0; --i) {
+            CoverageTriangle &tri = triangles[i];
+            if (tri.t <= 0) continue;         // unknown time: never part of a window
+            if (tri.t > toMs) continue;       // newer than the window
+            if (tri.t < fromMs) break;        // older: done
+            tri.yieldColor = yieldColor;
+            tri.applyColors(yieldColorsOn);
+            if (firstChanged < 0) firstChanged = i;
+            lastChanged = i;
+            ++changed;
+        }
+        if (firstChanged >= 0) markColorsDirty(firstChanged, lastChanged);
+        return changed;
+    }
+
+    // Loaded path: triangles carry capture_ms as their timestamp, so one pass
+    // with a capture_ms -> colour map recolours the whole inherited map
+    // without any ordering assumption (patches without data have t = 0).
+    int applyYieldColorsByTimestamp(const QHash<qint64, QColor> &colorsByTs) {
+        if (colorsByTs.isEmpty()) return 0;
+        int changed = 0;
+        int firstChanged = -1, lastChanged = -1;
+        for (int i = 0; i < triangles.size(); ++i) {
+            CoverageTriangle &tri = triangles[i];
+            if (tri.t <= 0) continue;
+            const auto it = colorsByTs.constFind(tri.t);
+            if (it == colorsByTs.constEnd()) continue;
+            tri.yieldColor = it.value();
+            tri.applyColors(yieldColorsOn);
+            if (firstChanged < 0) firstChanged = i;
+            lastChanged = i;
+            ++changed;
+        }
+        if (firstChanged >= 0) markColorsDirty(firstChanged, lastChanged);
+        return changed;
+    }
+
+    // Recolour every triangle after the yield toggle; marks the whole layer
+    // dirty so the render thread rebuilds its patch nodes once.
+    void setYieldColorsOn(bool on) {
+        if (yieldColorsOn == on) return;
+        yieldColorsOn = on;
+        for (CoverageTriangle &tri : triangles) tri.applyColors(on);
+        for (CoverageTriangle &tri : liveTriangles) tri.applyColors(on);
+        if (!triangles.isEmpty()) markColorsDirty(0, triangles.size() - 1);
+    }
+
     // Default constructor
     CoverageLayer() = default;
 
@@ -143,7 +233,7 @@ struct CoverageLayer {
 
     int addZoneVertices(int zoneIndex, int startSection, int endSection,
                         const QVector3D &left, const QVector3D &right,
-                        const QColor &color) {
+                        const QColor &color, qint64 timeMs = 0) {
         if (zoneIndex < 0 || zoneIndex >= pendingZones.size()) {
             // Resize if needed
             if (zoneIndex >= 0) {
@@ -167,8 +257,8 @@ struct CoverageLayer {
         }
 
         // Create triangles forming a quad (same pattern as section vertices)
-        CoverageTriangle tri1(zone.prevLeft, zone.prevRight, left, color);
-        CoverageTriangle tri2(left, zone.prevRight, right, color);
+        CoverageTriangle tri1(zone.prevLeft, zone.prevRight, left, color, timeMs);
+        CoverageTriangle tri2(left, zone.prevRight, right, color, timeMs);
 
         triangles.append(tri1);
         triangles.append(tri2);
@@ -186,7 +276,8 @@ struct CoverageLayer {
     // Add two vertices for a section (like triangle strip)
     // Returns number of triangles added (0 or 2)
     int addSectionVertices(int sectionIndex, const QVector3D &left,
-                           const QVector3D &right, const QColor &color) {
+                           const QVector3D &right, const QColor &color,
+                           qint64 timeMs = 0) {
         if (sectionIndex < 0 || sectionIndex >= pendingSections.size()) {
             return 0;
         }
@@ -211,8 +302,8 @@ struct CoverageLayer {
         // Triangle 1: prevLeft, prevRight, left
         // Triangle 2: left, prevRight, right
 
-        CoverageTriangle tri1(section.prevLeft, section.prevRight, left, color);
-        CoverageTriangle tri2(left, section.prevRight, right, color);
+        CoverageTriangle tri1(section.prevLeft, section.prevRight, left, color, timeMs);
+        CoverageTriangle tri2(left, section.prevRight, right, color, timeMs);
 
         triangles.append(tri1);
         triangles.append(tri2);

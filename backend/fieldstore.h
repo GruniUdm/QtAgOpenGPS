@@ -99,7 +99,23 @@ struct FlagRec {
     double lat = 0, lon = 0, e = 0, n = 0, heading = 0;
     int color = 0; int flagId = 0; QString notes;
 };
-struct PatchRec { quint32 color = 0; QVector<QPointF> strip; }; // local e/n vertices; color = QRgb value
+struct PatchRec {
+    quint32 color = 0;           // QRgb; legacy fallback / export colour
+    QVector<QPointF> strip;      // local e/n vertices, alternating left/right
+    bool hasYield = false;       // yield_cen_ha is not NULL
+    qint64 captureMs = 0;        // end of the measurement window (delay-corrected)
+    int pulseCount = 0;
+    int colorIndex = -2;         // -2 legacy, -1 zone, >=0 triStrip/section index
+    int cropIndex = -1;
+    int yieldSource = 0;         // 0 none, 1 sensor, 2 import
+    int yieldDelayMs = 0;
+    double periodMs = 0;
+    double speedKph = 0;
+    double yieldCenHa = 0;
+    double massKg = 0;
+    double areaM2 = 0;
+    double moisture = 0;
+};
 // One tractor's share of a job's coverage. Grouped by origin machine so an
 // export can hand the server each tractor's strips separately: after a merge
 // the server holds coverage from several machines in one job.
@@ -110,21 +126,6 @@ struct HeadlineRec { QString name; int mode = 0; double moveDistance = 0; int aP
 struct TramRec { QVector<QPointF> outer, inner; QVector<QVector<QPointF>> lines; };
 struct RecPathPtRec { double e = 0, n = 0, heading = 0, speed = 0; bool work = false; };
 struct RecPathRec { QString name; QVector<RecPathPtRec> pts; };
-// One cross-section of the tool at the moment of cutting: the left and right
-// edge of one section (type 0) or of a zone of consecutive sections (type 1).
-// Stored on disk as a WGS84 LINESTRING; the swept area is the polygon between
-// two consecutive sections of the same index, built on read.
-struct YieldStripRec {
-    int type = 0, index = 0, startSection = 0, endSection = 0;
-    double lx = 0, ly = 0, rx = 0, ry = 0;   // local field metres (east, north)
-};
-// One measurement (one PGN 223 count, delay-corrected) -> one yield_samples row.
-// Its cross-sections follow in yield_strips.
-struct YieldRecordRec {
-    int pulseCount = 0; double periodMs = 0, lowTimeMs = 0, speedKph = 0;
-    qint64 captureMs = 0; double yieldCenHa = 0, patchAreaM2 = 0, massKg = 0;
-    QVector<YieldStripRec> strips;
-};
 struct ElevationRowRec { double e = 0, n = 0, elev = 0; int quality = 0; double heading = 0, roll = 0; };
 
 // Phase 3: a Job is one work session against a field. Persistent geometry
@@ -262,8 +263,12 @@ public:
     // shared job merges its paths instead of dropping the first one's
     bool saveRecPaths(int jobId, const QList<RecPathRec> &recs, bool replace = true);
     QList<RecPathRec> loadRecPaths(int jobId);
-    bool appendYieldRecords(int jobId, const QList<YieldRecordRec> &recs);
-    QList<YieldRecordRec> loadYieldRecords(int jobId);
+    // Named recorded paths belong to the field (job_id NULL): they survive
+    // job changes and keep their name. Saving the same name replaces it.
+    bool saveNamedRecPath(int fieldId, const RecPathRec &rec);
+    QList<RecPathRec> loadNamedRecPaths(int fieldId);
+    QStringList namedRecPathNames(int fieldId);
+    bool deleteNamedRecPath(int fieldId, const QString &name);
     bool appendElevation(int fieldId, const QList<ElevationRowRec> &recs);
     QList<ElevationRowRec> loadElevation(int fieldId);
     // drop a field's elevation rows (import replaces them wholesale)

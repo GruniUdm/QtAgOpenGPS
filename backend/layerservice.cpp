@@ -237,22 +237,45 @@ bool LayerService::isZonePending(int zoneIndex, int layerId) const
 
 int LayerService::addSectionVertices(int sectionIndex,
                                       const QVector3D &left, const QVector3D &right,
-                                      const QColor &color, int layerId)
+                                      const QColor &color, int layerId, qint64 timeMs)
 {
     if (layerId < 0) {
         layerId = m_defaultLayerId;
     }
-    return m_layersProperties->addSectionVertices(layerId, sectionIndex, left, right, color);
+    return m_layersProperties->addSectionVertices(layerId, sectionIndex, left, right, color, timeMs);
 }
 
 int LayerService::addZoneVertices(int zoneIndex, int startSection, int endSection,
                                    const QVector3D &left, const QVector3D &right,
-                                   const QColor &color, int layerId)
+                                   const QColor &color, int layerId, qint64 timeMs)
 {
     if (layerId < 0) {
         layerId = m_defaultLayerId;
     }
-    return m_layersProperties->addZoneVertices(layerId, zoneIndex, startSection, endSection, left, right, color);
+    return m_layersProperties->addZoneVertices(layerId, zoneIndex, startSection, endSection, left, right, color, timeMs);
+}
+
+int LayerService::applyYieldColorRange(qint64 fromMs, qint64 toMs,
+                                       const QColor &yieldColor, int layerId)
+{
+    if (layerId < 0)
+        layerId = m_defaultLayerId;
+    return m_layersProperties->applyYieldColorRange(layerId, fromMs, toMs, yieldColor);
+}
+
+int LayerService::applyYieldColorsByTimestamp(const QHash<qint64, QColor> &colorsByTs,
+                                             int layerId)
+{
+    if (layerId < 0)
+        layerId = m_defaultLayerId;
+    return m_layersProperties->applyYieldColorsByTimestamp(layerId, colorsByTs);
+}
+
+void LayerService::setYieldColorsOn(bool on, int layerId)
+{
+    if (layerId < 0)
+        layerId = m_defaultLayerId;
+    m_layersProperties->setYieldColorsOn(layerId, on);
 }
 
 void LayerService::clearLiveVertices(int layerId)

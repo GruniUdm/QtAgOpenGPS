@@ -18,6 +18,8 @@
 #include "simpleproperty.h"
 #include "pgnparser.h"
 #include "areagrid.h"
+#include "fieldstore.h"
+#include "cpatches.h"
 
 struct YieldColorStop {
     double value;
@@ -51,10 +53,22 @@ struct YieldRecord {
     double yieldCenHa;
     double patchAreaM2;
     double massKg;
-    // In memory these stay as draw commands (QVector3D + a colour slot that is
-    // recomputed from yieldCenHa on use); the store converts them to the
-    // geometry-carrying YieldStripRec rows on save.
+    // Legacy txt fields: the store path no longer uses these records.
     QVector<YieldDrawCmd> cmds;
+};
+
+// One delay-corrected measurement window. Coverage chunks are cut at these
+// boundaries so every patch carries the yield of exactly one window.
+struct YieldWindow {
+    int pulseCount = 0;
+    qint64 captureMs = 0;   // end of window (after sensor delay)
+    qint64 cutStartMs = 0;  // captureMs - periodMs
+    double periodMs = 0;
+    double speedKph = 0;
+    double yieldCenHa = 0;
+    double areaM2 = 0;
+    int delayMs = 0;
+    bool valid = false;
 };
 
 // Last left/right edges seen for one section (type 0) or zone (type 1), used
@@ -141,7 +155,6 @@ public:
     Q_INVOKABLE void resumeCalibration();
     Q_INVOKABLE void finishCalibration(double actualHarvestedKg);
     Q_INVOKABLE void sendYieldCalCmd(int cmd, int manualValue = 0);
-    int yieldLayerId() const { return m_yieldLayerId; }
 
     // Active crop: index 0..3 into the per-crop settings arrays (confCropN /
     // cropNameN). Persisted via yield_currentCrop. Sensor factor and test weight
@@ -164,9 +177,15 @@ public:
     void saveYieldData(const QString &fieldDir);
     void loadYieldData(const QString &fieldDir);
     // Phase 1: GeoPackage-backed persistence
-    void saveYieldDataToStore(int jobId);
     void loadYieldDataFromStore(int jobId);
     void recalculateAll();
+    // Cut coverage chunks at measurement-window boundaries and attach yield.
+    QList<PatchRec> buildYieldPatches(const QVector<PatchChunk> &chunks) const;
+    // Session/loaded yield patches used for the overlay, totals and dock.
+    void addStoredPatches(const QList<PatchRec> &patches);
+    void setStoreMode(bool on) { m_storeMode = on; }
+    QColor patchColor(const PatchRec &p) const;
+    QColor sectionColor(int colorIndex, const QColor &fallback = QColor()) const;
     void clearRecords();
     void deleteYieldData(const QString &fieldDir);
 
@@ -194,9 +213,14 @@ private:
     void processCount(int pulseCount, double periodMs, double lowTimeMs, qint64 nowMs);
     void pushWindowSample(qint64 ts, double speedKph, double activeWidthM,
                           const QVector<YieldDrawCmd> &cmds);
-    bool windowStateForCut(qint64 cutTimeMs, double periodMs,
+    // Integrates speed x width over the window that ends at cutTimeMs and
+    // starts at cutStartMs (see yieldwindow::cutStartMs for how the start is
+    // chosen). The nominal period sets the shortest window still worth
+    // measuring.
+    bool windowStateForCut(qint64 cutStartMs, qint64 cutTimeMs, double periodMs,
                            double &avgSpeedKph, double &patchAreaM2, int &cutSampleIndex) const;
-    void drawPatch(const QVector<YieldDrawCmd> &cmds, double yieldCenHa);
+    void drawPatch(const QVector<YieldDrawCmd> &cmds, double yieldCenHa,
+                   qint64 cutStartMs, qint64 captureMs);
     void loadColorStops();
     QVector<int> confCrop(int index) const;
     void setActiveConfCrop(const QVector<int> &cfg);
@@ -217,7 +241,6 @@ private:
 
     QVector<YieldColorStop> m_colorStops;
     double m_effectiveWidth = 0.0;
-    int m_yieldLayerId = -1;
     int m_lastProcessedPulseCount = -1;
     int m_currentPulseCount = -1;
     int m_lastRecordedPulseCount = -1;
@@ -234,8 +257,16 @@ private:
     int m_currentCropIndex = 0;
 
     // Persistence
-    QVector<YieldRecord> m_records;
+    QVector<YieldRecord> m_records;   // legacy txt fields only
     int m_savedRecordCount = -1;
+    bool m_storeMode = false;
+    QList<PatchRec> m_patches;        // yield-bearing patches of the active job
+    QVector<YieldWindow> m_windows;   // recent delay-corrected windows
+    // End of the last recorded window and its flow counter. The next window
+    // starts here when the counts are consecutive, so arrival jitter cannot
+    // leave an uncoloured band between two measurements.
+    qint64 m_lastWindowCaptureMs = 0;
+    int m_lastWindowPulseCount = -1;
 
     // Diagnostics
     int m_yieldFrames = 0;              // total PGN 223 packets received (incl. repeats)

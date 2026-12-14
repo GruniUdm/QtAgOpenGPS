@@ -280,15 +280,13 @@ void CTool::DrawPatchesBackQP(const CTram &tram,
     //QPolygonF frustum({{pivEminus, pivNplus}, {pivEplus, pivNplus },
     //                   { pivEplus, pivNminus}, {pivEminus, pivNminus }});
 
-    // With the yield layer on, the sections are drawn by Yield itself at the
-    // delay-corrected cut geometry, so painting the raw section patches here
-    // would double-draw the same ground with different colours and offsets.
-    // Recording into tool.triStrip[].patchList keeps running: the coverage is
-    // still exported to the server and used for the area totals.
-    const bool drawSectionPatches = !SettingsManager::instance()->yield_isOn();
-
+    // The section patches are always drawn now: yield no longer has a layer of
+    // its own, it only recolours these triangles. Skipping this loop when the
+    // yield monitor was on also skipped the coverage raster below, so the
+    // automatic section control saw no covered ground and never switched a
+    // section off over an overlap.
     //draw patches j= # of sections
-    for (int j = 0; drawSectionPatches && j < triStrip.count(); j++)
+    for (int j = 0; j < triStrip.count(); j++)
     {
         //every time the section turns off and on is a new patch
         int patchCount = triStrip[j].patchList.size();
@@ -1028,7 +1026,6 @@ void CTool::ProcessLookAhead(int gpsHz,
             }
 
             LayerService::instance()->flushPendingSections();
-            LayerService::instance()->flushPendingSections(Yield::instance()->yieldLayerId());
         }
         else if (!isMultiColoredSections)
         {
@@ -1051,7 +1048,10 @@ void CTool::ProcessLookAhead(int gpsHz,
 
             // Reset all pending zones to start fresh
             LayerService::instance()->flushPendingSections();
-            LayerService::instance()->flushPendingSections(Yield::instance()->yieldLayerId());
+
+            // Stamp the quads with the fix time: a delayed yield measurement
+            // recolours the triangles of its window in place, no overlay layer.
+            const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
 
             //set the start and end positions from section points
             for (int j = 0; j < numOfSections; j++)
@@ -1085,14 +1085,14 @@ void CTool::ProcessLookAhead(int gpsHz,
                         mergedEnd,
                         section[mergedStart].leftPoint,
                         section[mergedEnd].rightPoint,
-                        sectionColor);
+                        sectionColor, -1, nowMs);
                 } else {
                     // Single section or multi-colored - use section vertices
                     LayerService::instance()->addSectionVertices(
                         j,
                         section[j].leftPoint,
                         section[j].rightPoint,
-                        sectionColor);
+                        sectionColor, -1, nowMs);
                 }
 
                 sectionOnOffZones++;

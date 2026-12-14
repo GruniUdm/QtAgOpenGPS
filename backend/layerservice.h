@@ -134,11 +134,23 @@ public:
     // layerId defaults to the default layer (-1 means use default)
     int addSectionVertices(int sectionIndex,
                            const QVector3D &left, const QVector3D &right,
-                           const QColor &color, int layerId = -1);
+                           const QColor &color, int layerId = -1,
+                           qint64 timeMs = 0);
 
     int addZoneVertices(int zoneIndex, int startSection, int endSection,
                          const QVector3D &left, const QVector3D &right,
-                         const QColor &color, int layerId = -1);
+                         const QColor &color, int layerId = -1,
+                         qint64 timeMs = 0);
+
+    // Yield colouring on the coverage layer (no separate yield layer):
+    // recolour the triangles created in a measurement window, and switch
+    // between yield and section colours for the whole layer.
+    int applyYieldColorRange(qint64 fromMs, qint64 toMs, const QColor &yieldColor,
+                             int layerId = -1);
+    void setYieldColorsOn(bool on, int layerId = -1);
+    // Loaded map: recolour the triangles whose timestamp equals a capture_ms in
+    // the map (one pass, no ordering assumptions).
+    int applyYieldColorsByTimestamp(const QHash<qint64, QColor> &colorsByTs, int layerId = -1);
 
     // Display-only follow-up quads from the last committed edge to the tool
     // (screen only: not saved, not counted in the worked area).

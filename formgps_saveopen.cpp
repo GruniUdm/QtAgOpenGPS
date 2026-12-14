@@ -193,6 +193,9 @@ void FormGPS::FileSaveHeadLines()
 
 void FormGPS::FileLoadHeadLines()
 {
+    // Store-backed fields loaded their headlines from the GeoPackage on open;
+    // this legacy loader must not create Fields/<name>/ just to read a file.
+    if (m_storeFieldId > 0) return;
 #ifdef __ANDROID__
     QString directoryName = androidDirectory + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
 #else
@@ -382,6 +385,8 @@ void FormGPS::FileSaveTracks()
 
 void FormGPS::FileLoadTracks()
 {
+    // Store-backed fields loaded their tracks on open (fileOpenFieldFromStore)
+    if (m_storeFieldId > 0) return;
     BACKEND_TRACK(track);
 
     track.gArr.clear();
@@ -521,6 +526,8 @@ void FormGPS::FileLoadTracks()
 
 void FormGPS::FileSaveCurveLines()
 {
+    // Curve lines are part of the tracks, saved by storeSaveTracks()
+    if (m_storeFieldId > 0) return;
     BACKEND_TRACK(track);
 
 #ifdef __ANDROID__
@@ -586,6 +593,8 @@ void FormGPS::FileSaveCurveLines()
 
 void FormGPS::FileLoadCurveLines()
 {
+    // Store-backed fields loaded their tracks on open (fileOpenFieldFromStore)
+    if (m_storeFieldId > 0) return;
     BACKEND_TRACK(track);
 
     //This method is only used if there is no TrackLines.txt and we are importing the old
@@ -701,6 +710,8 @@ void FormGPS::FileLoadCurveLines()
 
 void FormGPS::FileSaveABLines()
 {
+    // AB lines are part of the tracks, saved by storeSaveTracks()
+    if (m_storeFieldId > 0) return;
     BACKEND_TRACK(track);
 
 #ifdef __ANDROID__
@@ -756,6 +767,8 @@ void FormGPS::FileSaveABLines()
 
 void FormGPS::FileLoadABLines()
 {
+    // Store-backed fields loaded their tracks on open (fileOpenFieldFromStore)
+    if (m_storeFieldId > 0) return;
     //This method is only used if TracksLines.txt is not present. This loads the old ABLines.txt
     //into the new unified tracks system.  When importing the old lines files, this method must
     //run before FileLoadCurveLines().
@@ -2009,7 +2022,7 @@ void FormGPS::FileSaveSections()
     if (m_storeFieldId > 0) { storeSaveSections(); return; }
     // Phase 0.4: swap the pending list out under the mutex so the GPS
     // thread can keep appending while we serialize/write
-    QVector<QSharedPointer<PatchTriangleList>> patches;
+    QVector<PatchChunk> patches;
     {
         QMutexLocker locker(&saveBuffersMutex);
         patches.swap(tool.patchSaveList);
@@ -2026,7 +2039,7 @@ void FormGPS::FileSaveSections()
     writeSectionsBuffer(directoryName, patches);
 }
 
-void FormGPS::writeSectionsBuffer(const QString &directoryName, const QVector<QSharedPointer<PatchTriangleList>> &patches)
+void FormGPS::writeSectionsBuffer(const QString &directoryName, const QVector<PatchChunk> &patches)
 {
     if (patches.isEmpty()) return;
 
@@ -2037,8 +2050,10 @@ void FormGPS::writeSectionsBuffer(const QString &directoryName, const QVector<QS
     buffer.reserve(patches.count() * 500);  // Pre-allocate ~500 bytes per patch
 
     //for each patch, write out the list of triangles to the buffer
-    for(const QSharedPointer<PatchTriangleList> &triList: patches)
+    for (const PatchChunk &chunk : patches)
     {
+        if (!chunk.triangles) continue;
+        const QSharedPointer<PatchTriangleList> &triList = chunk.triangles;
         int count2 = triList->count();
         buffer += QString::number(count2) + '\n';
 
@@ -2524,6 +2539,23 @@ void FormGPS::FileSaveRecPath()
 
 void FormGPS::FileSaveRecPath(const QString &filename)
 {
+    // Named paths live in the GeoPackage (field-level, job_id NULL), never in
+    // a Fields/<name>/ folder - they must survive job changes like before.
+    if (m_storeFieldId > 0) {
+        QString name = filename;
+        if (name.endsWith(QStringLiteral(".rec"), Qt::CaseInsensitive))
+            name.chop(4);
+        RecPathRec rec;
+        rec.name = name;
+        for (const CRecPathPt &p : RecordedPath::instance()->recList)
+            rec.pts.append(RecPathPtRec{ p.easting, p.northing, p.heading, p.speed, p.autoBtnState });
+        if (!FieldStore::instance()->saveNamedRecPath(m_storeFieldId, rec))
+            qWarning() << "FileSaveRecPath: could not save" << name << "to the GeoPackage";
+        else
+            qDebug() << "Path saved to GeoPackage:" << name;
+        return;
+    }
+
 #ifdef __ANDROID__
     QString directoryName = androidDirectory + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
 #else
@@ -2572,73 +2604,6 @@ void FormGPS::FileSaveRecPath(const QString &filename)
     if (!recpathfile.commit())
         qWarning() << "couldn't commit " << filepath;
     qDebug() << "Path saved to:" << filepath;
-}
-
-void FormGPS::FileLoadRecPath()
-{
-    //current field directory should already exist
-#ifdef __ANDROID__
-    QString directoryName = androidDirectory + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
-#else
-    QString directoryName = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
-                            + "/" + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
-#endif
-
-    QDir loadDir(directoryName);
-    if (!loadDir.exists()) {
-        bool ok = loadDir.mkpath(directoryName);
-        if (!ok) {
-            qWarning() << "Couldn't create path " << directoryName;
-            return;
-        }
-    }
-
-    QString filename = directoryName + "/" + caseInsensitiveFilename(directoryName, "RecPath.txt");
-
-    QFile recFile(filename);
-    if (!recFile.open(QIODevice::ReadOnly))
-    {
-        TimedMessageBox(1500, tr("Field Error"), (tr("Couldn't open ") + filename + tr(" for reading!")));
-        return;
-    }
-
-    QTextStream reader(&recFile);
-    reader.setLocale(QLocale::C);
-
-    //read header
-    QString line = reader.readLine();
-    line = reader.readLine();
-    int numPoints = line.toInt();
-    RecordedPath::instance()->recList.clear();
-    RecordedPath::instance()->recList.reserve(numPoints);  // Phase 1.1: Pre-allocate
-
-    while (!reader.atEnd())
-    {
-        for (int v = 0; v < numPoints; v++)
-        {
-            line = reader.readLine();
-            // Phase 1.2: Parse without QStringList allocation
-            int comma1 = line.indexOf(',');
-            int comma2 = line.indexOf(',', comma1 + 1);
-            int comma3 = line.indexOf(',', comma2 + 1);
-            int comma4 = line.indexOf(',', comma3 + 1);
-            if (comma1 == -1 || comma2 == -1 || comma3 == -1 || comma4 == -1) {
-                RecordedPath::instance()->recList.clear();
-                qWarning() << "Ignoring " << filename << " because it is corrupt and cannot be read.";
-                return;
-            }
-
-            CRecPathPt point(
-                QStringView(line).left(comma1).toDouble(),
-                QStringView(line).mid(comma1 + 1, comma2 - comma1 - 1).toDouble(),
-                QStringView(line).mid(comma2 + 1, comma3 - comma2 - 1).toDouble(),
-                QStringView(line).mid(comma3 + 1, comma4 - comma3 - 1).toDouble(),
-                (QStringView(line).mid(comma4 + 1) == u"True"));
-
-            //add the point
-            RecordedPath::instance()->recList.append(point);
-        }
-    }
 }
 
 void FormGPS::FileLoadRecPath(const QString &filename)
@@ -2783,23 +2748,22 @@ void FormGPS::FileSaveNMEA()
 {
     CNMEA &pn = *Backend::instance()->pn();
 
+    // The NMEA log lives next to fields.gpkg, never in a per-field txt folder
+    // (store-backed fields do not create Fields/<name>/ any more).
 #ifdef __ANDROID__
-    QString directoryName = androidDirectory + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
+    const QString root = androidDirectory + QCoreApplication::applicationName();
 #else
-    QString directoryName = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
-                            + "/" + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
+    const QString root = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
+                         + "/" + QCoreApplication::applicationName();
 #endif
 
-    QDir saveDir(directoryName);
-    if (!saveDir.exists()) {
-        bool ok = saveDir.mkpath(directoryName);
-        if (!ok) {
-            qWarning() << "Couldn't create path " << directoryName;
-            return;
-        }
+    QDir logDir(root);
+    if (!logDir.exists() && !logDir.mkpath(root)) {
+        qWarning() << "Couldn't create path " << root;
+        return;
     }
 
-    QString filename = directoryName + "/" + caseInsensitiveFilename(directoryName, "NMEA_log.txt");
+    QString filename = root + "/NMEA_log.txt";
 
     QFile nmeafile(filename);
     if (!nmeafile.open(QIODevice::Append))
@@ -2867,23 +2831,25 @@ void FormGPS::writeElevationBuffer(const QString &directoryName, const QByteArra
 
 void FormGPS::ExportFieldAs_KML()
 {
+    // A KML export is a standalone artefact: Documents/<app>/Export/<field>.kml.
+    // It must never create the old Fields/<name>/ folder for a store field.
 #ifdef __ANDROID__
-    QString directoryName = androidDirectory + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
+    const QString root = androidDirectory + QCoreApplication::applicationName();
 #else
-    QString directoryName = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
-                            + "/" + QCoreApplication::applicationName() + "/Fields/" + currentFieldDirectory;
+    const QString root = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
+                         + "/" + QCoreApplication::applicationName();
 #endif
 
-    QDir saveDir(directoryName);
-    if (!saveDir.exists()) {
-        bool ok = saveDir.mkpath(directoryName);
-        if (!ok) {
-            qWarning() << "Couldn't create path " << directoryName;
-            return;
-        }
+    const QString exportDir = root + "/Export";
+    QDir exportQDir(exportDir);
+    if (!exportQDir.exists() && !exportQDir.mkpath(exportDir)) {
+        qWarning() << "Couldn't create path " << exportDir;
+        return;
     }
 
-    QString filename = directoryName + "/" + caseInsensitiveFilename(directoryName, "Field.kml");
+    const QString fieldName = currentFieldDirectory.isEmpty()
+                                  ? QStringLiteral("Field") : currentFieldDirectory;
+    QString filename = exportDir + "/" + fieldName + ".kml";
 
     QSaveFile kmlFile(filename);
     if (!kmlFile.open(QIODevice::WriteOnly)) {

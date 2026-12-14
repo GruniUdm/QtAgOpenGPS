@@ -19,6 +19,7 @@
 #include <QJsonObject>
 #include <QUuid>
 #include <QSet>
+#include <QHash>
 #include <cmath>
 
 #include <clipper2/clipper.h>
@@ -224,6 +225,11 @@ FieldStore *FieldStore::instance()
     return s_instance;
 }
 
+namespace {
+bool tableExists(QSqlDatabase &db, const QString &table);
+bool dropLegacyYieldTables(QSqlDatabase &db);
+}
+
 FieldStore::FieldStore(QObject *parent) : QObject(parent) {}
 
 FieldStore::~FieldStore() { close(); }
@@ -275,6 +281,9 @@ bool FieldStore::open(const QString &filePath)
     if (!submitWriteSync([this](QSqlDatabase &db) { return ensureSchema(db); })) {
         close();
         return false;
+    }
+    if (!submitWriteSync([](QSqlDatabase &db) { return dropLegacyYieldTables(db); })) {
+        qWarning() << "FieldStore: could not drop retired yield tables";
     }
     // Phase 1 (3.7): verify an existing database (e.g. after a crash)
     if (existed && !integrityOk())
@@ -500,7 +509,11 @@ CREATE TABLE IF NOT EXISTS patches (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   field_id INTEGER NOT NULL REFERENCES fields(id) ON DELETE CASCADE,
   job_id INTEGER REFERENCES jobs(id) ON DELETE CASCADE,
-  tractor_uuid TEXT, patch_index INTEGER, color INTEGER, geom BLOB, strip BLOB);
+  tractor_uuid TEXT, patch_index INTEGER, color INTEGER, geom BLOB, strip BLOB,
+  pulse_count INTEGER, capture_ms INTEGER, period_ms REAL, speed_kph REAL,
+  yield_cen_ha REAL, mass_kg REAL, area_m2 REAL, crop_index INTEGER,
+  color_index INTEGER, yield_source INTEGER DEFAULT 0, yield_delay_ms INTEGER,
+  moisture REAL);
 CREATE TABLE IF NOT EXISTS contours (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   field_id INTEGER NOT NULL REFERENCES fields(id) ON DELETE CASCADE,
@@ -510,21 +523,8 @@ CREATE TABLE IF NOT EXISTS recpaths (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   field_id INTEGER NOT NULL REFERENCES fields(id) ON DELETE CASCADE,
   job_id INTEGER REFERENCES jobs(id) ON DELETE CASCADE,
-  name TEXT, geom BLOB, speeds TEXT, work_flags TEXT, headings TEXT);
-CREATE TABLE IF NOT EXISTS yield_samples (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  field_id INTEGER NOT NULL REFERENCES fields(id) ON DELETE CASCADE,
-  job_id INTEGER REFERENCES jobs(id) ON DELETE CASCADE,
-  sample_index INTEGER, pulse_count INTEGER,
-  capture_ms INTEGER, period_ms DOUBLE, low_time_ms DOUBLE, speed_kph DOUBLE,
-  yield_cen_ha DOUBLE, mass_kg DOUBLE, area_m2 DOUBLE);
-CREATE TABLE IF NOT EXISTS yield_strips (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  field_id INTEGER NOT NULL REFERENCES fields(id) ON DELETE CASCADE,
-  job_id INTEGER REFERENCES jobs(id) ON DELETE CASCADE,
-  sample_id INTEGER NOT NULL REFERENCES yield_samples(id) ON DELETE CASCADE,
-  sort_order INTEGER, strip_type INTEGER, strip_index INTEGER,
-  start_section INTEGER, end_section INTEGER, geom BLOB);
+  name TEXT, geom BLOB, speeds TEXT, work_flags TEXT, headings TEXT,
+  npts INTEGER, length_m REAL);
 CREATE TABLE IF NOT EXISTS coverage (
   job_id INTEGER PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
   field_id INTEGER NOT NULL REFERENCES fields(id) ON DELETE CASCADE,
@@ -565,8 +565,6 @@ CREATE INDEX IF NOT EXISTS idx_tram_lines_field ON tram_lines(field_id);
 CREATE INDEX IF NOT EXISTS idx_patches_field ON patches(field_id);
 CREATE INDEX IF NOT EXISTS idx_contours_field ON contours(field_id);
 CREATE INDEX IF NOT EXISTS idx_recpaths_field ON recpaths(field_id);
-CREATE INDEX IF NOT EXISTS idx_yield_field ON yield_samples(field_id);
-CREATE INDEX IF NOT EXISTS idx_yield_strips_sample ON yield_strips(sample_id);
 CREATE INDEX IF NOT EXISTS idx_elevation_field ON elevation(field_id);
 CREATE INDEX IF NOT EXISTS idx_jobs_field ON jobs(field_id);
 )SQL";
@@ -674,7 +672,7 @@ CREATE INDEX IF NOT EXISTS idx_jobs_field ON jobs(field_id);
         { "headlines", "LINESTRING" }, { "tracks", "LINESTRING" }, { "flags", "POINT" },
         { "tram", "LINESTRING" }, { "tram_lines", "LINESTRING" }, { "patches", "POLYGON" },
         { "contours", "LINESTRING" }, { "recpaths", "LINESTRING" },
-        { "coverage", "MULTIPOLYGON" }, { "yield_strips", "LINESTRING" },
+        { "coverage", "MULTIPOLYGON" },
     };
     for (const Feat &f : kFeat) {
         QSqlQuery c(db);
@@ -695,7 +693,7 @@ CREATE INDEX IF NOT EXISTS idx_jobs_field ON jobs(field_id);
         if (!g.exec()) { qWarning() << "FieldStore geomcols:" << g.lastError().text(); return false; }
     }
     // attribute-only tables
-    for (const char *t : { "jobs", "yield_samples", "elevation", "aog_meta" }) {
+    for (const char *t : { "jobs", "elevation", "aog_meta" }) {
         QSqlQuery c(db);
         c.prepare(QStringLiteral("INSERT OR IGNORE INTO gpkg_contents"
                                  "(table_name,data_type,identifier) VALUES(?,?,?)"));
@@ -776,6 +774,211 @@ static bool setSchemaVersion(QSqlDatabase &db, int version)
     return q.exec();
 }
 
+namespace {
+
+gpkg::GeoRef fieldGeoRef(QSqlDatabase &db, int fieldId);   // defined below
+
+bool tableExists(QSqlDatabase &db, const QString &table)
+{
+    QSqlQuery q(db);
+    q.prepare(QStringLiteral("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?"));
+    q.addBindValue(table);
+    return q.exec() && q.next();
+}
+
+// v3 cleanup: retire the separate yield tables in their own transaction. This
+// runs after ensureSchema() has committed, so no statement from the backfill
+// can still hold a table lock (SQLite returns SQLITE_LOCKED otherwise).
+bool dropLegacyYieldTables(QSqlDatabase &db)
+{
+    auto run = [&db](const QString &sql) {
+        QSqlQuery q(db);
+        return q.exec(sql);
+    };
+    // Always clear stale registrations, even if a previous run already managed
+    // to drop one of the tables.
+    run(QStringLiteral("DELETE FROM gpkg_geometry_columns WHERE table_name='yield_strips'"));
+    run(QStringLiteral("DELETE FROM gpkg_contents WHERE table_name IN ('yield_samples','yield_strips')"));
+    return run(QStringLiteral("DROP TABLE IF EXISTS yield_strips"))
+        && run(QStringLiteral("DROP TABLE IF EXISTS yield_samples"));
+}
+
+double quadAreaM2(const QPointF &l0, const QPointF &r0,
+                  const QPointF &l1, const QPointF &r1)
+{
+    const double cross = l0.x() * r0.y() - r0.x() * l0.y()
+                       + r0.x() * r1.y() - r1.x() * r0.y()
+                       + r1.x() * l1.y() - l1.x() * r1.y()
+                       + l1.x() * l0.y() - l0.x() * l1.y();
+    return std::fabs(cross) * 0.5;
+}
+
+// v3 helper: rewrite legacy yield_samples/yield_strips rows into patches.
+// Each pair of consecutive cross-sections becomes one swept quad with the
+// measurement attributes of the second sample attached.
+bool backfillYieldToPatches(QSqlDatabase &db)
+{
+    QSqlQuery q(db);
+    if (!q.exec(QStringLiteral(
+            "SELECT s.id,s.job_id,s.pulse_count,s.capture_ms,s.period_ms,s.speed_kph,"
+            "s.yield_cen_ha,s.mass_kg,s.area_m2,j.field_id"
+            " FROM yield_samples s JOIN jobs j ON j.id=s.job_id"
+            " ORDER BY s.job_id,s.sample_index")))
+        return false;
+
+    struct Prev { QPointF l, r; bool has = false; };
+    QHash<QString, Prev> chains;
+    QHash<int, int> lastPulse, nextIndex, lastType, lastIndex;
+    QHash<int, gpkg::GeoRef> refs;
+
+    auto chainKey = [](int job, int type, int index) {
+        return QStringLiteral("%1:%2:%3").arg(job).arg(type).arg(index);
+    };
+    auto resetJob = [&](int job) {
+        const QString prefix = QString::number(job) + QLatin1Char(':');
+        for (auto it = chains.begin(); it != chains.end(); ) {
+            if (it.key().startsWith(prefix)) it = chains.erase(it);
+            else ++it;
+        }
+    };
+    auto refFor = [&](int fieldId) -> gpkg::GeoRef {
+        auto it = refs.constFind(fieldId);
+        if (it != refs.constEnd()) return it.value();
+        gpkg::GeoRef ref = fieldGeoRef(db, fieldId);
+        refs.insert(fieldId, ref);
+        return ref;
+    };
+
+    while (q.next()) {
+        const int sampleId = q.value(0).toInt();
+        const int jobId = q.value(1).toInt();
+        const int pulse = q.value(2).toInt();
+        const qint64 capture = q.value(3).toLongLong();
+        const double period = q.value(4).toDouble();
+        const double speed = q.value(5).toDouble();
+        const double yieldCen = q.value(6).toDouble();
+        const double sampleMass = q.value(7).toDouble();
+        const int fieldId = q.value(9).toInt();
+
+        bool gap = false;
+        if (lastPulse.contains(jobId)) {
+            const int prev = lastPulse.value(jobId);
+            int diff = pulse - prev;
+            if (pulse < prev) diff = pulse + 65536 - prev;   // 16-bit wrap
+            if (diff > 2) gap = true;
+        }
+        const bool stopped = period <= 0.0 || speed < 1.0;
+        if (gap || stopped) resetJob(jobId);
+        lastPulse.insert(jobId, pulse);
+        if (stopped || fieldId <= 0) continue;
+
+        QSqlQuery sq(db);
+        sq.prepare(QStringLiteral("SELECT strip_type,strip_index,start_section,end_section,geom"
+                                  " FROM yield_strips WHERE sample_id=? ORDER BY sort_order"));
+        sq.addBindValue(sampleId);
+        if (!sq.exec()) continue;
+
+        struct Quad { int type, index, start, end; QVector<QPointF> pts; };
+        QVector<Quad> quads;
+        QVector<double> areas;
+        const gpkg::GeoRef ref = refFor(fieldId);
+
+        while (sq.next()) {
+            gpkg::GeomType gt; QVector<QVector<QPointF>> rings; int srs = 0;
+            if (!gpkg::decode(sq.value(4).toByteArray(), gt, rings, srs)
+                || rings.isEmpty() || rings[0].size() < 2)
+                continue;
+            const QVector<QPointF> &line = rings[0];
+            double e = 0, n = 0;
+            QPointF l, r;
+            gpkg::toLocal(ref, line[0].y(), line[0].x(), e, n); l = QPointF(e, n);
+            gpkg::toLocal(ref, line[1].y(), line[1].x(), e, n); r = QPointF(e, n);
+
+            const int type = sq.value(0).toInt();
+            const int index = sq.value(1).toInt();
+            Prev &prev = chains[chainKey(jobId, type, index)];
+            if (!prev.has) {
+                prev.l = l; prev.r = r; prev.has = true;
+                continue;
+            }
+            Quad quad;
+            quad.type = type;
+            quad.index = index;
+            quad.start = sq.value(2).toInt();
+            quad.end = sq.value(3).toInt();
+            quad.pts = { prev.l, prev.r, l, r };
+            quads.append(quad);
+            areas.append(quadAreaM2(prev.l, prev.r, l, r));
+            prev.l = l; prev.r = r;
+        }
+        sq.finish();
+        if (quads.isEmpty()) continue;
+
+        double totalArea = 0.0;
+        for (double a : areas) totalArea += a;
+        if (totalArea <= 0.0) continue;
+
+        if (!nextIndex.contains(jobId)) {
+            QSqlQuery mx(db);
+            mx.prepare(QStringLiteral("SELECT COALESCE(MAX(patch_index),-1)+1 FROM patches WHERE job_id=?"));
+            mx.addBindValue(jobId);
+            int start = 0;
+            if (mx.exec() && mx.next()) start = mx.value(0).toInt();
+            nextIndex.insert(jobId, start);
+        }
+
+        for (int i = 0; i < quads.size(); ++i) {
+            const Quad &quad = quads[i];
+            const double area = areas[i];
+            double mass = sampleMass * area / totalArea;
+            if (sampleMass <= 0.0 && yieldCen > 0.0)
+                mass = yieldCen * area / 100.0;
+
+            QVector<QPointF> outline = { quad.pts[0], quad.pts[2], quad.pts[3], quad.pts[1] };
+            QVector<QPointF> wgs;
+            wgs.reserve(outline.size());
+            for (const QPointF &p : outline)
+                wgs.append(gpkg::toWgs(ref, p.x(), p.y()));
+            const int colorIndex = quad.type == 0 ? quad.index : -1;
+            const int patchIndex = nextIndex[jobId]++;
+
+            QSqlQuery ins(db);
+            ins.prepare(QStringLiteral(
+                "INSERT INTO patches(field_id,job_id,tractor_uuid,patch_index,color,geom,strip,"
+                "pulse_count,capture_ms,period_ms,speed_kph,yield_cen_ha,mass_kg,area_m2,"
+                "crop_index,color_index,yield_source,yield_delay_ms,moisture)"
+                " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"));
+            ins.addBindValue(fieldId);
+            ins.addBindValue(jobId);
+            ins.addBindValue(FieldStore::localTractorUuid());
+            ins.addBindValue(patchIndex);
+            ins.addBindValue(0);
+            ins.addBindValue(gpkg::encodePolygon({ wgs }, 4326));
+            ins.addBindValue(gpkg::encodeLineString(quad.pts, -1));
+            ins.addBindValue(pulse);
+            ins.addBindValue(capture);
+            ins.addBindValue(period);
+            ins.addBindValue(speed);
+            ins.addBindValue(yieldCen);
+            ins.addBindValue(mass);
+            ins.addBindValue(area);
+            ins.addBindValue(QVariant());
+            ins.addBindValue(colorIndex);
+            ins.addBindValue(1);
+            ins.addBindValue(0);
+            ins.addBindValue(QVariant());
+            if (!ins.exec()) {
+                qWarning() << "FieldStore migration v3 backfill:" << ins.lastError().text();
+                return false;
+            }
+        }
+    }
+    q.finish();
+    return true;
+}
+
+} // namespace
+
 bool FieldStore::applyMigrations(QSqlDatabase &db)
 {
     int version = schemaVersion(db);
@@ -810,7 +1013,7 @@ bool FieldStore::applyMigrations(QSqlDatabase &db)
             { "tram", "geom" }, { "tram_lines", "geom" },
             { "patches", "geom" }, { "patches", "strip" },
             { "contours", "geom" }, { "recpaths", "geom" },
-            { "coverage", "geom" }, { "yield_strips", "geom" },
+            { "coverage", "geom" },
         };
         for (const GeomColumn &gc : kGeomColumns) {
             QSqlQuery q(db);
@@ -826,6 +1029,128 @@ bool FieldStore::applyMigrations(QSqlDatabase &db)
         version = 2;
     }
 
+    // v3: yield lives in the patches attributes; the separate yield tables are
+    // retired. Old rows are converted on a best-effort basis, then dropped.
+    if (version < 3) {
+        QSet<QString> patchColumns;
+        QSqlQuery info(db);
+        if (info.exec(QStringLiteral("PRAGMA table_info(patches)")))
+            while (info.next()) patchColumns.insert(info.value(1).toString());
+        info.finish();
+
+        struct NewColumn { const char *name; const char *decl; };
+        static const NewColumn kNewColumns[] = {
+            { "pulse_count",    "INTEGER" },
+            { "capture_ms",     "INTEGER" },
+            { "period_ms",      "REAL" },
+            { "speed_kph",      "REAL" },
+            { "yield_cen_ha",   "REAL" },
+            { "mass_kg",        "REAL" },
+            { "area_m2",        "REAL" },
+            { "crop_index",     "INTEGER" },
+            { "color_index",    "INTEGER" },
+            { "yield_source",   "INTEGER DEFAULT 0" },
+            { "yield_delay_ms", "INTEGER" },
+            { "moisture",       "REAL" },
+        };
+        for (const NewColumn &c : kNewColumns) {
+            if (patchColumns.contains(QString::fromLatin1(c.name))) continue;
+            if (!execSql(db, QStringLiteral("ALTER TABLE patches ADD COLUMN %1 %2")
+                                  .arg(QLatin1String(c.name), QLatin1String(c.decl))))
+                return false;
+        }
+        if (!execSql(db, QStringLiteral(
+                "CREATE INDEX IF NOT EXISTS idx_patches_window ON patches(job_id, capture_ms)")))
+            return false;
+
+        if (tableExists(db, QStringLiteral("yield_samples"))
+            && tableExists(db, QStringLiteral("yield_strips"))) {
+            if (!backfillYieldToPatches(db)) return false;
+        }
+        // The retired tables are dropped after this transaction commits; see
+        // dropLegacyYieldTables(). Dropping them here can hit SQLITE_LOCKED
+        // while the backfill's read statements are still being finalized.
+        version = 3;
+    }
+
+    // v4: drop patches that cannot be drawn or attributed. A strip with fewer
+    // than two cross-sections left a 2-byte GPKG header instead of a polygon,
+    // and patches of a field that no longer exists (written before patches were
+    // per-job, with foreign keys off) have nothing to belong to.
+    if (version < 4) {
+        if (!execSql(db, QStringLiteral(
+                "DELETE FROM patches WHERE geom IS NULL OR length(geom) <= 2")))
+            return false;
+        if (!execSql(db, QStringLiteral(
+                "DELETE FROM patches WHERE field_id NOT IN (SELECT id FROM fields)")))
+            return false;
+        if (!execSql(db, QStringLiteral(
+                "DELETE FROM patches WHERE job_id IS NOT NULL"
+                " AND job_id NOT IN (SELECT id FROM jobs)")))
+            return false;
+        version = 4;
+    }
+
+    // v5: recorded paths carry their size in the table (npts, length_m), so
+    // QGIS and the field views show point count and length as attributes
+    // instead of an opaque geometry blob. Old rows are backfilled from geom.
+    if (version < 5) {
+        QSet<QString> recColumns;
+        QSqlQuery info(db);
+        if (info.exec(QStringLiteral("PRAGMA table_info(recpaths)")))
+            while (info.next()) recColumns.insert(info.value(1).toString());
+        info.finish();
+
+        struct NewColumn { const char *name; const char *decl; };
+        static const NewColumn kRecColumns[] = {
+            { "npts",     "INTEGER" },
+            { "length_m", "REAL" },
+        };
+        for (const NewColumn &c : kRecColumns) {
+            if (recColumns.contains(QString::fromLatin1(c.name))) continue;
+            if (!execSql(db, QStringLiteral("ALTER TABLE recpaths ADD COLUMN %1 %2")
+                                  .arg(QLatin1String(c.name), QLatin1String(c.decl))))
+                return false;
+        }
+
+        struct RecRow { int id; int fieldId; QByteArray geom; };
+        QVector<RecRow> rows;
+        {
+            QSqlQuery sel(db);
+            if (sel.exec(QStringLiteral("SELECT id, field_id, geom FROM recpaths WHERE npts IS NULL")))
+                while (sel.next())
+                    rows.append({ sel.value(0).toInt(), sel.value(1).toInt(),
+                                  sel.value(2).toByteArray() });
+        }
+        QHash<int, gpkg::GeoRef> refs;
+        for (const RecRow &r : rows) {
+            if (!refs.contains(r.fieldId))
+                refs.insert(r.fieldId, fieldGeoRef(db, r.fieldId));
+            const gpkg::GeoRef ref = refs.value(r.fieldId);
+
+            gpkg::GeomType t;
+            QVector<QVector<QPointF>> rings;
+            int srs = 0;
+            int npts = 0;
+            double length = 0, prevE = 0, prevN = 0;
+            if (gpkg::decode(r.geom, t, rings, srs) && !rings.isEmpty()) {
+                for (const QPointF &w : rings[0]) {
+                    double e = 0, n = 0;
+                    gpkg::toLocal(ref, w.y(), w.x(), e, n);
+                    if (npts > 0) length += std::hypot(e - prevE, n - prevN);
+                    prevE = e; prevN = n; npts++;
+                }
+            }
+            QSqlQuery up(db);
+            up.prepare(QStringLiteral("UPDATE recpaths SET npts=?, length_m=? WHERE id=?"));
+            up.addBindValue(npts);
+            up.addBindValue(length);
+            up.addBindValue(r.id);
+            if (!up.exec()) return false;
+        }
+        version = 5;
+    }
+
     if (!setSchemaVersion(db, version)) return false;
     // extents / last_change of everything registered so far
     return refreshContents(db);
@@ -838,7 +1163,6 @@ bool FieldStore::applyMigrations(QSqlDatabase &db)
 static const char *const kExtentTables[] = {
     "fields", "boundaries", "headlands", "headlines", "tracks", "flags",
     "tram", "tram_lines", "patches", "contours", "recpaths", "coverage",
-    "yield_strips",
 };
 
 void FieldStore::touchContents(QSqlDatabase &db, const char *table)
@@ -1357,32 +1681,47 @@ int FieldStore::lastJob(int fieldId)
 
 int FieldStore::ensureDefaultJob(int fieldId)
 {
-    // If the field already has jobs, nothing to migrate.
-    int existing = lastJob(fieldId);
-    if (existing > 0) {
-        // Assign any orphan per-job rows (job_id NULL) to the most recent job.
+    // Named recorded paths (job_id NULL) belong to the field by design and must
+    // never be adopted into a job. Only legacy session rows are adopted: orphan
+    // coverage/contours and the pre-Phase-3 "RecPath" row.
+    auto adoptOrphans = [&](int jobId) {
         submitWriteSync([&](QSqlDatabase &db) {
-            for (const char *t : { "patches", "contours", "recpaths", "yield_samples" }) {
+            for (const char *t : { "patches", "contours" }) {
                 QSqlQuery q(db);
                 q.prepare(QStringLiteral("UPDATE %1 SET job_id=? WHERE field_id=? AND job_id IS NULL")
                               .arg(QLatin1String(t)));
-                q.addBindValue(existing);
+                q.addBindValue(jobId);
                 q.addBindValue(fieldId);
-                q.exec();
+                if (!q.exec()) return false;
             }
-            return true;
+            QSqlQuery r(db);
+            r.prepare(QStringLiteral("UPDATE recpaths SET job_id=? WHERE field_id=? AND job_id IS NULL"
+                                     " AND name='RecPath'"));
+            r.addBindValue(jobId);
+            r.addBindValue(fieldId);
+            return r.exec();
         });
+    };
+
+    // If the field already has jobs, nothing to migrate.
+    int existing = lastJob(fieldId);
+    if (existing > 0) {
+        adoptOrphans(existing);
         return existing;
     }
-    // Does the field have any session data at all?
+    // Does the field have session data at all? Named field paths alone do not
+    // justify a synthetic "imported" job.
     bool hasData = false;
     withReadDb([&](QSqlDatabase &db) {
-        for (const char *t : { "patches", "contours", "recpaths", "yield_samples" }) {
-            QSqlQuery q(db);
-            q.prepare(QStringLiteral("SELECT 1 FROM %1 WHERE field_id=? LIMIT 1").arg(QLatin1String(t)));
-            q.addBindValue(fieldId);
-            if (q.exec() && q.next()) { hasData = true; break; }
-        }
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral(
+            "SELECT (SELECT 1 FROM patches WHERE field_id=? LIMIT 1),"
+            " (SELECT 1 FROM contours WHERE field_id=? LIMIT 1),"
+            " (SELECT 1 FROM recpaths WHERE field_id=? AND job_id IS NULL"
+            "  AND name='RecPath' LIMIT 1)"));
+        for (int i = 0; i < 3; i++) q.addBindValue(fieldId);
+        if (q.exec() && q.next())
+            hasData = !q.value(0).isNull() || !q.value(1).isNull() || !q.value(2).isNull();
         return true;
     });
     if (!hasData) return -1;
@@ -1397,19 +1736,8 @@ int FieldStore::ensureDefaultJob(int fieldId)
     rec.endedAt = nowIso();
     rec.lastOpenedAt = nowIso();
     int id = createJob(fieldId, rec);
-    if (id > 0) {
-        submitWriteSync([&](QSqlDatabase &db) {
-            for (const char *t : { "patches", "contours", "recpaths", "yield_samples" }) {
-                QSqlQuery q(db);
-                q.prepare(QStringLiteral("UPDATE %1 SET job_id=? WHERE field_id=? AND job_id IS NULL")
-                              .arg(QLatin1String(t)));
-                q.addBindValue(id);
-                q.addBindValue(fieldId);
-                q.exec();
-            }
-            return true;
-        });
-    }
+    if (id > 0)
+        adoptOrphans(id);
     return id;
 }
 
@@ -1443,6 +1771,15 @@ const GisLayer kFieldLayers[] = {
       "id, field_id, kind, geom" },
     { "tram_lines", "7 Tramlines all", "LINESTRING",
       "id, field_id, line_index, geom" },
+    // Named paths have job_id NULL (they belong to the field); session paths
+    // carry the job. The names are resolved here so QGIS shows readable
+    // attributes instead of bare ids.
+    { "recpaths",   "9 Recorded paths", "LINESTRING",
+      "id, field_id,"
+      " (SELECT name FROM fields WHERE id=field_id) AS field,"
+      " job_id, (SELECT task_name FROM jobs WHERE id=job_id) AS job,"
+      " name AS path, npts, round(length_m, 1) AS length_m,"
+      " (job_id IS NULL) AS field_path, geom" },
 };
 
 // layer names are identifiers in SQL and file names to the user: drop what
@@ -1551,69 +1888,41 @@ bool FieldStore::rebuildGisViews(int fieldId)
                     return false;
             }
 
-            // one dissolved coverage layer per job that has one
+            // One layer per job, holding that job's coverage patches: a polygon
+            // per section per yield frame, with the yield attributes. The
+            // dissolved coverage stays internal (area/overview) and is not a
+            // separate QGIS layer, so a job is one structure and not a job layer
+            // plus a patches layer.
             QSqlQuery jobs(db);
-            jobs.prepare(QStringLiteral("SELECT c.job_id, j.task_name, j.work_type, c.area_m2"
-                                        " FROM coverage c JOIN jobs j ON j.id=c.job_id"
-                                        " WHERE c.field_id=? ORDER BY j.last_opened_at, c.job_id"));
+            jobs.prepare(QStringLiteral("SELECT j.id, j.task_name, j.work_type,"
+                                        " COUNT(p.id), COALESCE(SUM(p.area_m2), 0)"
+                                        " FROM jobs j JOIN patches p ON p.job_id = j.id"
+                                        " WHERE j.field_id=?"
+                                        " GROUP BY j.id ORDER BY j.last_opened_at, j.id"));
             jobs.addBindValue(f.id);
             if (!jobs.exec()) return false;
             while (jobs.next()) {
                 const int jid = jobs.value(0).toInt();
                 const QString task = jobs.value(1).toString();
                 const QString wt = jobs.value(2).toString();
-                const double area = jobs.value(3).toDouble();
+                const int patchCount = jobs.value(3).toInt();
+                const double area = jobs.value(4).toDouble();
                 const QString name = QStringLiteral("%1 · 8 Job %2")
                     .arg(prefix, sanitizeLayerName(task));
                 const QString quoted = sqlQuote(name);
-                const QString viewSql = QStringLiteral("CREATE VIEW %1 AS SELECT job_id, field_id,"
-                                                       " patch_count, area_m2, updated_at, geom"
-                                                       " FROM coverage WHERE job_id=%2").arg(quoted).arg(jid);
+                const QString viewSql = QStringLiteral(
+                    "CREATE VIEW %1 AS SELECT p.id, p.job_id, p.field_id, p.patch_index,"
+                    " p.color, p.pulse_count, p.capture_ms, p.period_ms, p.speed_kph,"
+                    " p.yield_cen_ha, p.mass_kg, p.area_m2, p.crop_index, p.color_index,"
+                    " p.yield_source, p.yield_delay_ms, p.geom"
+                    " FROM patches p WHERE p.job_id=%2").arg(quoted).arg(jid);
                 if (!execSql(db, viewSql)) continue;
-                const QString desc = QStringLiteral("Field %1, job %2%3, %4 m2")
+                const QString desc = QStringLiteral("Field %1, job %2%3, %4 patches, %5 m2")
                     .arg(f.name, task,
                          wt.isEmpty() ? QString() : QStringLiteral(" (%1)").arg(wt))
+                    .arg(patchCount)
                     .arg(area, 0, 'f', 0);
-                if (!registerLayer(name, QStringLiteral("coverage"), QStringLiteral("MULTIPOLYGON"),
-                                   desc, f.id, jid))
-                    return false;
-            }
-
-            // one yield layer per job that recorded any (strips are cross-sections;
-            // QGIS draws them as the lines they are)
-            QSqlQuery yjobs(db);
-            yjobs.prepare(QStringLiteral("SELECT j.id, j.task_name, j.work_type,"
-                                        " COUNT(s.id), COALESCE(SUM(s.mass_kg),0), COALESCE(SUM(s.area_m2),0)"
-                                        " FROM jobs j JOIN yield_samples s ON s.job_id=j.id"
-                                        " WHERE j.field_id=? GROUP BY j.id"
-                                        " ORDER BY j.last_opened_at, j.id"));
-            yjobs.addBindValue(f.id);
-            if (!yjobs.exec()) return false;
-            while (yjobs.next()) {
-                const int jid = yjobs.value(0).toInt();
-                const QString task = yjobs.value(1).toString();
-                const QString wt = yjobs.value(2).toString();
-                const int nSamples = yjobs.value(3).toInt();
-                const double massKg = yjobs.value(4).toDouble();
-                const double areaM2 = yjobs.value(5).toDouble();
-                const QString name = QStringLiteral("%1 · 9 Yield %2")
-                    .arg(prefix, sanitizeLayerName(task));
-                const QString quoted = sqlQuote(name);
-                const QString viewSql = QStringLiteral("CREATE VIEW %1 AS SELECT s.id, s.job_id,"
-                                                       " s.field_id, s.capture_ms, s.speed_kph,"
-                                                       " s.yield_cen_ha, s.mass_kg, s.area_m2,"
-                                                       " t.strip_type, t.strip_index,"
-                                                       " t.start_section, t.end_section, t.geom"
-                                                       " FROM yield_strips t"
-                                                       " JOIN yield_samples s ON s.id=t.sample_id"
-                                                       " WHERE t.job_id=%2").arg(quoted).arg(jid);
-                if (!execSql(db, viewSql)) continue;
-                const QString desc = QStringLiteral("Field %1, job %2%3, %4 samples, "
-                                                    "%5 kg over %6 m2")
-                    .arg(f.name, task,
-                         wt.isEmpty() ? QString() : QStringLiteral(" (%1)").arg(wt))
-                    .arg(nSamples).arg(massKg, 0, 'f', 1).arg(areaM2, 0, 'f', 0);
-                if (!registerLayer(name, QStringLiteral("yield_strips"), QStringLiteral("LINESTRING"),
+                if (!registerLayer(name, QStringLiteral("patches"), QStringLiteral("POLYGON"),
                                    desc, f.id, jid))
                     return false;
             }
@@ -1991,6 +2300,38 @@ QList<FlagRec> FieldStore::loadFlags(int fieldId)
 // ===========================================================================
 // patches / contours (append-only hot paths)
 // ===========================================================================
+// Column order shared by loadPatches/loadPatchGroups.
+static PatchRec patchFromRow(const QSqlQuery &q, int off)
+{
+    PatchRec r;
+    r.color = q.value(off + 0).toUInt();
+    gpkg::GeomType t; QVector<QVector<QPointF>> rings; int srs = 0;
+    if (gpkg::decode(q.value(off + 1).toByteArray(), t, rings, srs) && !rings.isEmpty())
+        r.strip = rings[0];
+    const QVariant pulse = q.value(off + 2);
+    const QVariant period = q.value(off + 4);
+    const QVariant speed = q.value(off + 5);
+    const QVariant yield = q.value(off + 6);
+    r.hasYield = !yield.isNull();
+    r.pulseCount = pulse.isNull() ? 0 : pulse.toInt();
+    r.captureMs = q.value(off + 3).isNull() ? 0 : q.value(off + 3).toLongLong();
+    r.periodMs = period.isNull() ? 0.0 : period.toDouble();
+    r.speedKph = speed.isNull() ? 0.0 : speed.toDouble();
+    r.yieldCenHa = yield.isNull() ? 0.0 : yield.toDouble();
+    r.massKg = q.value(off + 7).isNull() ? 0.0 : q.value(off + 7).toDouble();
+    r.areaM2 = q.value(off + 8).isNull() ? 0.0 : q.value(off + 8).toDouble();
+    r.cropIndex = q.value(off + 9).isNull() ? -1 : q.value(off + 9).toInt();
+    r.colorIndex = q.value(off + 10).isNull() ? -2 : q.value(off + 10).toInt();
+    r.yieldSource = q.value(off + 11).isNull() ? 0 : q.value(off + 11).toInt();
+    r.yieldDelayMs = q.value(off + 12).isNull() ? 0 : q.value(off + 12).toInt();
+    r.moisture = q.value(off + 13).isNull() ? 0.0 : q.value(off + 13).toDouble();
+    return r;
+}
+
+static const char *const kPatchColumns =
+    "color,strip,pulse_count,capture_ms,period_ms,speed_kph,yield_cen_ha,mass_kg,"
+    "area_m2,crop_index,color_index,yield_source,yield_delay_ms,moisture";
+
 bool FieldStore::appendPatches(int jobId, const QList<PatchRec> &recs, bool dedup)
 {
     return appendPatchesFrom(jobId, localTractorUuid(), recs, dedup);
@@ -2020,14 +2361,21 @@ bool FieldStore::appendPatchesFrom(int jobId, const QString &tractorUuid,
                 while (ex.next()) seen.insert(ex.value(0).toByteArray());
         }
         for (const PatchRec &r : recs) {
+            // A strip needs at least two cross-sections (four points) to form a
+            // polygon; anything shorter used to be written as a 2-byte GPKG
+            // header, which QGIS reports as an invalid feature.
+            if (r.strip.size() < 4) continue;
             QByteArray stripBlob = gpkg::encodeLineString(r.strip, -1);
             if (dedup) {
                 if (seen.contains(stripBlob)) continue;
                 seen.insert(stripBlob);
             }
+            const bool hasYield = r.hasYield;
             QSqlQuery q(db);
-            q.prepare(QStringLiteral("INSERT INTO patches(field_id,job_id,tractor_uuid,patch_index,color,geom,strip)"
-                                     " VALUES(?,?,?,?,?,?,?)"));
+            q.prepare(QStringLiteral("INSERT INTO patches(field_id,job_id,tractor_uuid,patch_index,color,geom,strip,"
+                                     "pulse_count,capture_ms,period_ms,speed_kph,yield_cen_ha,mass_kg,area_m2,"
+                                     "crop_index,color_index,yield_source,yield_delay_ms,moisture)"
+                                     " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"));
             q.addBindValue(fieldId);
             q.addBindValue(jobId);
             q.addBindValue(tractor);
@@ -2036,6 +2384,18 @@ bool FieldStore::appendPatchesFrom(int jobId, const QString &tractorUuid,
             q.addBindValue(gpkg::encodePolygon({ localToWgsPts(stripOutline(r.strip), ref) }, 4326));
             // lossless local strip (srs -1 = undefined cartesian)
             q.addBindValue(stripBlob);
+            q.addBindValue(hasYield ? QVariant(r.pulseCount) : QVariant());
+            q.addBindValue(r.captureMs > 0 ? QVariant(r.captureMs) : QVariant());
+            q.addBindValue(hasYield ? QVariant(r.periodMs) : QVariant());
+            q.addBindValue(hasYield ? QVariant(r.speedKph) : QVariant());
+            q.addBindValue(hasYield ? QVariant(r.yieldCenHa) : QVariant());
+            q.addBindValue(hasYield ? QVariant(r.massKg) : QVariant());
+            q.addBindValue((hasYield || r.areaM2 > 0.0) ? QVariant(r.areaM2) : QVariant());
+            q.addBindValue(r.cropIndex >= 0 ? QVariant(r.cropIndex) : QVariant());
+            q.addBindValue(r.colorIndex > -2 ? QVariant(r.colorIndex) : QVariant());
+            q.addBindValue(r.yieldSource);
+            q.addBindValue(hasYield ? QVariant(r.yieldDelayMs) : QVariant());
+            q.addBindValue(hasYield ? QVariant(r.moisture) : QVariant());
             if (!q.exec()) { qWarning() << "appendPatches:" << q.lastError().text(); return false; }
         }
                 touchContents(db, "patches");
@@ -2048,17 +2408,12 @@ QList<PatchRec> FieldStore::loadPatches(int jobId)
     QList<PatchRec> out;
     withReadDb([&](QSqlDatabase &db) {
         QSqlQuery q(db);
-        q.prepare(QStringLiteral("SELECT color,strip FROM patches WHERE job_id=? ORDER BY patch_index"));
+        q.prepare(QStringLiteral("SELECT %1 FROM patches WHERE job_id=? ORDER BY patch_index")
+                      .arg(QLatin1String(kPatchColumns)));
         q.addBindValue(jobId);
         if (!q.exec()) return false;
-        while (q.next()) {
-            PatchRec r;
-            r.color = q.value(0).toUInt();
-            gpkg::GeomType t; QVector<QVector<QPointF>> rings; int srs;
-            if (gpkg::decode(q.value(1).toByteArray(), t, rings, srs) && !rings.isEmpty())
-                r.strip = rings[0];
-            out.append(r);
-        }
+        while (q.next())
+            out.append(patchFromRow(q, 0));
         return true;
     });
     return out;
@@ -2069,8 +2424,9 @@ QList<PatchGroupRec> FieldStore::loadPatchGroups(int jobId)
     QList<PatchGroupRec> out;
     withReadDb([&](QSqlDatabase &db) {
         QSqlQuery q(db);
-        q.prepare(QStringLiteral("SELECT tractor_uuid,color,strip FROM patches"
-                                 " WHERE job_id=? ORDER BY patch_index"));
+        q.prepare(QStringLiteral("SELECT tractor_uuid,%1 FROM patches"
+                                 " WHERE job_id=? ORDER BY patch_index")
+                      .arg(QLatin1String(kPatchColumns)));
         q.addBindValue(jobId);
         if (!q.exec()) return false;
         // one group per tractor, in the order the tractors first appear
@@ -2080,12 +2436,7 @@ QList<PatchGroupRec> FieldStore::loadPatchGroups(int jobId)
             if (tractor.isEmpty()) tractor = localTractorUuid();
             int i = at.value(tractor, -1);
             if (i < 0) { i = out.size(); at.insert(tractor, i); out.append(PatchGroupRec{ tractor, {} }); }
-            PatchRec r;
-            r.color = q.value(1).toUInt();
-            gpkg::GeomType t; QVector<QVector<QPointF>> rings; int srs;
-            if (gpkg::decode(q.value(2).toByteArray(), t, rings, srs) && !rings.isEmpty())
-                r.strip = rings[0];
-            out[i].patches.append(r);
+            out[i].patches.append(patchFromRow(q, 1));
         }
         return true;
     });
@@ -2254,6 +2605,15 @@ TramRec FieldStore::loadTram(int fieldId)
     return out;
 }
 
+// straight-line length of a path in the field's local metre plane
+static double recPathLengthM(const QVector<RecPathPtRec> &pts)
+{
+    double len = 0;
+    for (int i = 1; i < pts.size(); i++)
+        len += std::hypot(pts[i].e - pts[i - 1].e, pts[i].n - pts[i - 1].n);
+    return len;
+}
+
 bool FieldStore::saveRecPaths(int jobId, const QList<RecPathRec> &recs, bool replace)
 {
     return submitWriteSync([&](QSqlDatabase &db) {
@@ -2276,8 +2636,8 @@ bool FieldStore::saveRecPaths(int jobId, const QList<RecPathRec> &recs, bool rep
                 headings.append(p.heading);
             }
             QSqlQuery q(db);
-            q.prepare(QStringLiteral("INSERT INTO recpaths(field_id,job_id,name,geom,speeds,work_flags,headings)"
-                                     " VALUES(?,?,?,?,?,?,?)"));
+            q.prepare(QStringLiteral("INSERT INTO recpaths(field_id,job_id,name,geom,speeds,work_flags,headings,"
+                                     "npts,length_m) VALUES(?,?,?,?,?,?,?,?,?)"));
             q.addBindValue(fieldId);
             q.addBindValue(jobId);
             q.addBindValue(r.name);
@@ -2285,10 +2645,12 @@ bool FieldStore::saveRecPaths(int jobId, const QList<RecPathRec> &recs, bool rep
             q.addBindValue(QJsonDocument(speeds).toJson(QJsonDocument::Compact));
             q.addBindValue(QJsonDocument(works).toJson(QJsonDocument::Compact));
             q.addBindValue(QJsonDocument(headings).toJson(QJsonDocument::Compact));
+            q.addBindValue(r.pts.size());
+            q.addBindValue(recPathLengthM(r.pts));
             if (!q.exec()) { qWarning() << "saveRecPaths:" << q.lastError().text(); return false; }
         }
-                touchContents(db, "recpaths");
-return true;
+        touchContents(db, "recpaths");
+        return true;
     });
 }
 
@@ -2325,124 +2687,111 @@ QList<RecPathRec> FieldStore::loadRecPaths(int jobId)
     return out;
 }
 
-// ===========================================================================
-// yield / elevation
-// ===========================================================================
-bool FieldStore::appendYieldRecords(int jobId, const QList<YieldRecordRec> &recs)
+// ---------------------------------------------------------------------------
+// named recorded paths (field-level: job_id NULL)
+// ---------------------------------------------------------------------------
+bool FieldStore::saveNamedRecPath(int fieldId, const RecPathRec &rec)
 {
-    if (recs.isEmpty()) return true;
     return submitWriteSync([&](QSqlDatabase &db) {
-        int fieldId = jobFieldId(db, jobId);
         gpkg::GeoRef ref = fieldGeoRef(db, fieldId);
-        QSqlQuery cnt(db);
-        cnt.prepare(QStringLiteral("SELECT COALESCE(MAX(sample_index),-1) FROM yield_samples WHERE job_id=?"));
-        cnt.addBindValue(jobId);
-        int sampleIndex = 0;
-        if (cnt.exec() && cnt.next()) sampleIndex = cnt.value(0).toInt() + 1;
-        for (const YieldRecordRec &r : recs) {
-            QSqlQuery q(db);
-            q.prepare(QStringLiteral("INSERT INTO yield_samples(field_id,job_id,sample_index,pulse_count,"
-                                     "capture_ms,period_ms,low_time_ms,speed_kph,yield_cen_ha,mass_kg,area_m2)"
-                                     " VALUES(?,?,?,?,?,?,?,?,?,?,?)"));
-            q.addBindValue(fieldId);
-            q.addBindValue(jobId);
-            q.addBindValue(sampleIndex++);
-            q.addBindValue(r.pulseCount);
-            q.addBindValue(r.captureMs);
-            q.addBindValue(r.periodMs);
-            q.addBindValue(r.lowTimeMs);
-            q.addBindValue(r.speedKph);
-            q.addBindValue(r.yieldCenHa);
-            q.addBindValue(r.massKg);
-            q.addBindValue(r.patchAreaM2);
-            if (!q.exec()) { qWarning() << "appendYieldRecords sample:" << q.lastError().text(); return false; }
-            const int sampleId = q.lastInsertId().toInt();
 
-            int order = 0;
-            for (const YieldStripRec &s : r.strips) {
-                QVector<QPointF> line;
-                line.append(gpkg::toWgs(ref, s.lx, s.ly));
-                line.append(gpkg::toWgs(ref, s.rx, s.ry));
-                QSqlQuery sq(db);
-                sq.prepare(QStringLiteral("INSERT INTO yield_strips(field_id,job_id,sample_id,sort_order,"
-                                          "strip_type,strip_index,start_section,end_section,geom)"
-                                          " VALUES(?,?,?,?,?,?,?,?,?)"));
-                sq.addBindValue(fieldId);
-                sq.addBindValue(jobId);
-                sq.addBindValue(sampleId);
-                sq.addBindValue(order++);
-                sq.addBindValue(s.type);
-                sq.addBindValue(s.index);
-                sq.addBindValue(s.startSection);
-                sq.addBindValue(s.endSection);
-                sq.addBindValue(gpkg::encodeLineString(line, 4326));
-                if (!sq.exec()) { qWarning() << "appendYieldRecords strip:" << sq.lastError().text(); return false; }
-            }
+        // one row per name: saving over an existing path replaces it
+        QSqlQuery del(db);
+        del.prepare(QStringLiteral("DELETE FROM recpaths WHERE field_id=? AND job_id IS NULL AND name=?"));
+        del.addBindValue(fieldId);
+        del.addBindValue(rec.name);
+        if (!del.exec()) return false;
+
+        QVector<StorePt> pts;
+        QJsonArray speeds, works, headings;
+        pts.reserve(rec.pts.size());
+        for (const RecPathPtRec &p : rec.pts) {
+            pts.append({ p.e, p.n, p.heading });
+            speeds.append(p.speed);
+            works.append(p.work);
+            headings.append(p.heading);
         }
-        touchContents(db, "yield_strips");
+
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("INSERT INTO recpaths(field_id,job_id,name,geom,speeds,work_flags,headings,"
+                                 "npts,length_m) VALUES(?,NULL,?,?,?,?,?,?,?)"));
+        q.addBindValue(fieldId);
+        q.addBindValue(rec.name);
+        q.addBindValue(ptsToLineBlob(pts, ref));
+        q.addBindValue(QJsonDocument(speeds).toJson(QJsonDocument::Compact));
+        q.addBindValue(QJsonDocument(works).toJson(QJsonDocument::Compact));
+        q.addBindValue(QJsonDocument(headings).toJson(QJsonDocument::Compact));
+        q.addBindValue(rec.pts.size());
+        q.addBindValue(recPathLengthM(rec.pts));
+        if (!q.exec()) { qWarning() << "saveNamedRecPath:" << q.lastError().text(); return false; }
+        touchContents(db, "recpaths");
         return true;
     });
 }
 
-QList<YieldRecordRec> FieldStore::loadYieldRecords(int jobId)
+QList<RecPathRec> FieldStore::loadNamedRecPaths(int fieldId)
 {
-    QList<YieldRecordRec> out;
+    QList<RecPathRec> out;
     withReadDb([&](QSqlDatabase &db) {
-        int fieldId = jobFieldId(db, jobId);
         gpkg::GeoRef ref = fieldGeoRef(db, fieldId);
         QSqlQuery q(db);
-        q.prepare(QStringLiteral("SELECT id,pulse_count,capture_ms,period_ms,low_time_ms,speed_kph,"
-                                 "yield_cen_ha,mass_kg,area_m2 FROM yield_samples"
-                                 " WHERE job_id=? ORDER BY sample_index"));
-        q.addBindValue(jobId);
+        q.prepare(QStringLiteral("SELECT name,geom,speeds,work_flags,headings FROM recpaths"
+                                 " WHERE field_id=? AND job_id IS NULL ORDER BY name"));
+        q.addBindValue(fieldId);
         if (!q.exec()) return false;
-        QHash<int, int> idxById;
         while (q.next()) {
-            YieldRecordRec r;
-            const int sampleId = q.value(0).toInt();
-            r.pulseCount = q.value(1).toInt();
-            r.captureMs = q.value(2).toLongLong();
-            r.periodMs = q.value(3).toDouble();
-            r.lowTimeMs = q.value(4).toDouble();
-            r.speedKph = q.value(5).toDouble();
-            r.yieldCenHa = q.value(6).toDouble();
-            r.massKg = q.value(7).toDouble();
-            r.patchAreaM2 = q.value(8).toDouble();
-            idxById.insert(sampleId, out.size());
+            RecPathRec r;
+            r.name = q.value(0).toString();
+            const QVector<double> headings = headingsFromJson(q.value(4).toByteArray());
+            const QVector<StorePt> pts = blobToPts(q.value(1).toByteArray(), ref, headings);
+            const QJsonArray speeds = QJsonDocument::fromJson(q.value(2).toByteArray()).array();
+            const QJsonArray works = QJsonDocument::fromJson(q.value(3).toByteArray()).array();
+            r.pts.reserve(pts.size());
+            for (int i = 0; i < pts.size(); i++) {
+                RecPathPtRec p;
+                p.e = pts[i].e; p.n = pts[i].n; p.heading = pts[i].h;
+                p.speed = i < speeds.size() ? speeds[i].toDouble() : 0;
+                p.work = i < works.size() ? works[i].toBool() : false;
+                r.pts.append(p);
+            }
             out.append(r);
-        }
-        // strips of every sample in one pass, then distributed by sample_id
-        QSqlQuery s(db);
-        s.prepare(QStringLiteral("SELECT sample_id,strip_type,strip_index,start_section,end_section,geom"
-                                 " FROM yield_strips WHERE job_id=? ORDER BY sample_id,sort_order"));
-        s.addBindValue(jobId);
-        if (!s.exec()) return false;
-        while (s.next()) {
-            const int sampleId = s.value(0).toInt();
-            auto it = idxById.constFind(sampleId);
-            if (it == idxById.constEnd()) continue;
-            YieldStripRec rec;
-            rec.type = s.value(1).toInt();
-            rec.index = s.value(2).toInt();
-            rec.startSection = s.value(3).toInt();
-            rec.endSection = s.value(4).toInt();
-            gpkg::GeomType t; QVector<QVector<QPointF>> rings; int srs = 0;
-            if (!gpkg::decode(s.value(5).toByteArray(), t, rings, srs) || rings.isEmpty())
-                continue;
-            const QVector<QPointF> &line = rings[0];
-            if (line.size() < 2) continue;
-            double e = 0, n = 0;
-            gpkg::toLocal(ref, line[0].y(), line[0].x(), e, n);
-            rec.lx = e; rec.ly = n;
-            gpkg::toLocal(ref, line[1].y(), line[1].x(), e, n);
-            rec.rx = e; rec.ry = n;
-            out[it.value()].strips.append(rec);
         }
         return true;
     });
     return out;
 }
 
+QStringList FieldStore::namedRecPathNames(int fieldId)
+{
+    QStringList names;
+    withReadDb([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("SELECT DISTINCT name FROM recpaths"
+                                 " WHERE field_id=? AND job_id IS NULL ORDER BY name"));
+        q.addBindValue(fieldId);
+        if (!q.exec()) return false;
+        while (q.next()) names.append(q.value(0).toString());
+        return true;
+    });
+    return names;
+}
+
+bool FieldStore::deleteNamedRecPath(int fieldId, const QString &name)
+{
+    return submitWriteSync([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("DELETE FROM recpaths WHERE field_id=? AND job_id IS NULL AND name=?"));
+        q.addBindValue(fieldId);
+        q.addBindValue(name);
+        if (!q.exec()) { qWarning() << "deleteNamedRecPath:" << q.lastError().text(); return false; }
+        touchContents(db, "recpaths");
+        return true;
+    });
+}
+
+// ===========================================================================
+// elevation
+// ===========================================================================
 bool FieldStore::appendElevation(int fieldId, const QList<ElevationRowRec> &recs)
 {
     if (recs.isEmpty()) return true;
@@ -2637,7 +2986,7 @@ bool FieldStore::clearCoverage(int jobId)
 {
     return submitWriteSync([&](QSqlDatabase &db) {
         // per-job session data only; elevation is field-level (shared)
-        for (const char *table : { "patches", "contours", "yield_samples", "recpaths" }) {
+        for (const char *table : { "patches", "contours", "recpaths" }) {
             QSqlQuery q(db);
             q.prepare(QStringLiteral("DELETE FROM %1 WHERE job_id=?").arg(QLatin1String(table)));
             q.addBindValue(jobId);

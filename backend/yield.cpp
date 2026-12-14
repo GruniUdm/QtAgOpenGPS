@@ -1,4 +1,5 @@
 #include "yield.h"
+#include "yieldwindow.h"
 #include "agioservice.h"
 #include "backend/backend.h"
 #include "backend/fieldstore.h"
@@ -16,6 +17,8 @@
 #include <QTextStream>
 #include <QDir>
 #include <QStandardPaths>
+#include <algorithm>
+#include <utility>
 
 Q_LOGGING_CATEGORY(yield_log, "backend.yield")
 
@@ -45,12 +48,10 @@ bool Yield::s_cpp_created = false;
 Yield::Yield(QObject *parent)
     : QObject{parent}
 {
-    // Create yield overlay layer
-    m_yieldLayerId = LayerService::instance()->createLayer("Yield");
-    // Yield layer always 100% visible
-    LayerService::instance()->setLayerAlpha(m_yieldLayerId, 1.0);
-    // Draw yield above the coverage (sections) layer
-    LayerService::instance()->setLayerZOrder(m_yieldLayerId, 10);
+    // Yield is not a layer of its own: the coverage (patches) layer carries the
+    // yield colour on its triangles and this switch picks between the yield and
+    // the section colour for the whole layer.
+    LayerService::instance()->setYieldColorsOn(SettingsManager::instance()->yield_isOn());
 
     QObject::connect(AgIOService::instance(), &AgIOService::yieldDataReady,
             this, &Yield::onYieldDataReady, Qt::QueuedConnection);
@@ -98,18 +99,15 @@ Yield::Yield(QObject *parent)
             m_zeroSpeedCounts = 0;
             m_windowCount = 0;
             m_windowHead = 0;
+            m_lastWindowCaptureMs = 0;
+            m_lastWindowPulseCount = -1;
             m_lastDrawnSections.clear();
-            LayerService::instance()->flushPendingSections(m_yieldLayerId);
         }
-        //writeDiagnostics(QStringLiteral("yield_isOn = %1").arg(on ? "true" : "false"));
-        LayerService::instance()->setLayerVisible(m_yieldLayerId, on);
+        // Recolour the coverage in place: no reload, no second layer.
+        LayerService::instance()->setYieldColorsOn(on);
     });
 
     loadColorStops();
-
-    // Initial visibility
-    LayerService::instance()->setLayerVisible(m_yieldLayerId,
-        SettingsManager::instance()->yield_isOn());
 }
 
 Yield::~Yield() = default;
@@ -362,13 +360,14 @@ void Yield::pushWindowSample(qint64 ts, double speedKph, double activeWidthM,
         m_windowCount++;
 }
 
-bool Yield::windowStateForCut(qint64 cutTimeMs, double periodMs,
+bool Yield::windowStateForCut(qint64 cutStartMs, qint64 cutTimeMs, double periodMs,
                               double &avgSpeedKph, double &patchAreaM2, int &cutSampleIndex) const
 {
     if (m_windowCount == 0)
         return false;
 
-    const qint64 cutStartMs = cutTimeMs - static_cast<qint64>(periodMs);
+    if (cutStartMs > cutTimeMs)
+        qSwap(cutStartMs, cutTimeMs);
 
     double area = 0.0;
     double speedSum = 0.0;
@@ -418,7 +417,11 @@ bool Yield::windowStateForCut(qint64 cutTimeMs, double periodMs,
         coveredMs += cutTimeMs - lastWinTs;
     }
 
-    if (bestIdx < 0 || coveredMs < periodMs / 2.0)
+    // The buffer must cover at least half of the window, otherwise the window
+    // is a startup/data-gap artefact. Windows far shorter than the nominal
+    // period (out-of-order packets) are too short to measure anything.
+    const qint64 windowMs = cutTimeMs - cutStartMs;
+    if (bestIdx < 0 || coveredMs < windowMs / 2.0 || windowMs < periodMs / 8.0)
         return false;
 
     cutSampleIndex = bestIdx;
@@ -434,13 +437,50 @@ void Yield::processCount(int pulseCount, double periodMs, double lowTimeMs, qint
     const int delayMs = SettingsManager::instance()->yield_delayTime() * 1000;
     const qint64 cutTimeMs = nowMs - delayMs;
 
+    YieldWindow win;
+    win.pulseCount = pulseCount;
+    win.captureMs = cutTimeMs;
+    // The flow counter integrates continuously, so a count that follows the
+    // previous one must start where the previous window ended: packet arrival
+    // jitter is not grain flow, and using the nominal period here leaves an
+    // uncoloured band between two measurements on the map.
+    win.cutStartMs = yieldwindow::cutStartMs(
+        cutTimeMs,
+        static_cast<qint64>(periodMs),
+        m_lastWindowPulseCount >= 0,
+        m_lastWindowCaptureMs,
+        m_lastWindowPulseCount,
+        pulseCount);
+    win.periodMs = periodMs;
+    win.delayMs = delayMs;
+
     double avgSpeedKph = 0.0;
     double patchAreaM2 = 0.0;
     int cutIdx = -1;
-    if (!windowStateForCut(cutTimeMs, periodMs, avgSpeedKph, patchAreaM2, cutIdx)) {
-        // Not enough samples around the cut window (startup, data gaps) - drop count.
-        // Nothing was swept, so the next accepted measurement must not extend a
-        // quad back to the strip before this gap.
+    const bool haveWindow = windowStateForCut(win.cutStartMs, cutTimeMs, periodMs,
+                                              avgSpeedKph, patchAreaM2, cutIdx);
+    if (haveWindow) {
+        win.speedKph = avgSpeedKph;
+        win.areaM2 = patchAreaM2;
+    }
+
+    auto recordWindow = [this](const YieldWindow &w) {
+        m_windows.append(w);
+        static constexpr int kMaxWindows = 4096;   // ~2.3 h at 2 s
+        if (m_windows.size() > kMaxWindows)
+            m_windows.remove(0, m_windows.size() - kMaxWindows);
+        // Anchor for the next window: it starts here unless the counter shows
+        // a gap (lost counts) or the packets stop for too long.
+        m_lastWindowCaptureMs = w.captureMs;
+        m_lastWindowPulseCount = w.pulseCount;
+    };
+
+    if (!haveWindow || avgSpeedKph < MIN_YIELD_SPEED_KPH) {
+        // Not enough samples around the cut window (startup, data gaps) or the
+        // machine stood still. Coverage still gets a window boundary so it is
+        // written with yield_cen_ha NULL instead of being merged into a
+        // neighbouring measurement.
+        recordWindow(win);
         gridResetChains();
         set_massFlow(0.0);
         set_yieldCenHa(0.0);
@@ -451,15 +491,6 @@ void Yield::processCount(int pulseCount, double periodMs, double lowTimeMs, qint
     m_currentPeriodMs = periodMs;
     m_currentLowTimeMs = lowTimeMs;
     m_currentSpeedKph = avgSpeedKph;
-
-    // Gate on the average speed over the cut window, not the instantaneous fix.
-    if (avgSpeedKph < MIN_YIELD_SPEED_KPH) {
-        // Machine stood still: no ground swept, so break the strips here too.
-        gridResetChains();
-        set_massFlow(0.0);
-        set_yieldCenHa(0.0);
-        return;
-    }
 
     const double periodSec = periodMs / 1000.0;
     const double lowTimeSec = lowTimeMs / 1000.0;
@@ -492,20 +523,28 @@ void Yield::processCount(int pulseCount, double periodMs, double lowTimeMs, qint
     set_massFlow(massFlowKgS);
     set_yieldCenHa(yieldCenHa);
 
-    // Draw the patch immediately with the geometry at the cut moment.
-    drawPatch(m_window[cutIdx].cmds, yieldCenHa);
+    // Paint the measurement window: the coverage quads for it are already in
+    // the coverage layer, drawn at map time with the section colour.
+    drawPatch(m_window[cutIdx].cmds, yieldCenHa, win.cutStartMs, win.captureMs);
 
-    YieldRecord rec;
-    rec.pulseCount = pulseCount;
-    rec.periodMs = periodMs;
-    rec.lowTimeMs = lowTimeMs;
-    rec.speedKph = avgSpeedKph;
-    rec.captureMs = cutTimeMs;
-    rec.yieldCenHa = yieldCenHa;
-    rec.patchAreaM2 = patchAreaM2;
-    rec.massKg = patchMassKg;
-    rec.cmds = m_window[cutIdx].cmds;
-    m_records.append(rec);
+    win.valid = true;
+    win.yieldCenHa = yieldCenHa;
+    recordWindow(win);
+
+    if (!m_storeMode) {
+        // Legacy txt fields still use the record list.
+        YieldRecord rec;
+        rec.pulseCount = pulseCount;
+        rec.periodMs = periodMs;
+        rec.lowTimeMs = lowTimeMs;
+        rec.speedKph = avgSpeedKph;
+        rec.captureMs = cutTimeMs;
+        rec.yieldCenHa = yieldCenHa;
+        rec.patchAreaM2 = patchAreaM2;
+        rec.massKg = patchMassKg;
+        rec.cmds = m_window[cutIdx].cmds;
+        m_records.append(rec);
+    }
     m_lastRecordedPulseCount = pulseCount;
 
     qCDebug(yield_log) << "processCount: patchArea=" << patchAreaM2
@@ -552,7 +591,8 @@ void Yield::gridPublish()
     set_overlapPercent(m_grid.overlapPercent());
 }
 
-void Yield::drawPatch(const QVector<YieldDrawCmd> &cmds, double yieldCenHa)
+void Yield::drawPatch(const QVector<YieldDrawCmd> &cmds, double yieldCenHa,
+                      qint64 cutStartMs, qint64 captureMs)
 {
     // One measurement is one pass over the ground: quads swept now are counted
     // against ground covered by earlier measurements.
@@ -569,32 +609,230 @@ void Yield::drawPatch(const QVector<YieldDrawCmd> &cmds, double yieldCenHa)
     }
 
     if (active != m_lastDrawnSections) {
-        // The covered section set changed (or became empty): flush pending layer
-        // strips so re-entry never connects quads across a gap.
-        LayerService::instance()->flushPendingSections(m_yieldLayerId);
+        // The covered section set changed (or became empty): the swept chains
+        // must not connect quads across a gap.
         m_lastDrawnSections = active;
         gridResetChains();
     }
 
-    if (cmds.isEmpty())
+    // No geometry of our own: the section quads are already in the coverage
+    // layer, we only sweep the area grid and then paint the measurement window
+    // with the yield colour.
+    for (const YieldDrawCmd &cmd : cmds) {
+        if (cmd.type == 1)
+            gridJoin(m_gridChainZone[cmd.index], cmd.left, cmd.right);
+        else
+            gridJoin(m_gridChainSection[cmd.index], cmd.left, cmd.right);
+    }
+    gridPublish();
+
+    if (cmds.isEmpty() || yieldCenHa <= 0.0)
         return;
 
     QColor color = colorForYield(yieldCenHa);
-    color.setAlpha(255);
+    color.setAlpha(SettingsManager::instance()->display_isDayMode() ? 152 : 76);
+    LayerService::instance()->applyYieldColorRange(cutStartMs, captureMs, color);
+}
 
-    for (const YieldDrawCmd &cmd : cmds) {
-        if (cmd.type == 1) {
-            LayerService::instance()->addZoneVertices(
-                cmd.index, cmd.startSection, cmd.endSection,
-                cmd.left, cmd.right, color, m_yieldLayerId);
-            gridJoin(m_gridChainZone[cmd.index], cmd.left, cmd.right);
-        } else {
-            LayerService::instance()->addSectionVertices(
-                cmd.index, cmd.left, cmd.right, color, m_yieldLayerId);
-            gridJoin(m_gridChainSection[cmd.index], cmd.left, cmd.right);
-        }
+static QColor sectionSettingColor(int index)
+{
+    SettingsManager *sm = SettingsManager::instance();
+    switch (index) {
+    case 0: return sm->color_sec01();
+    case 1: return sm->color_sec02();
+    case 2: return sm->color_sec03();
+    case 3: return sm->color_sec04();
+    case 4: return sm->color_sec05();
+    case 5: return sm->color_sec06();
+    case 6: return sm->color_sec07();
+    case 7: return sm->color_sec08();
+    case 8: return sm->color_sec09();
+    case 9: return sm->color_sec10();
+    case 10: return sm->color_sec11();
+    case 11: return sm->color_sec12();
+    case 12: return sm->color_sec13();
+    case 13: return sm->color_sec14();
+    case 14: return sm->color_sec15();
+    case 15: return sm->color_sec16();
+    default: return QColor();
     }
-    gridPublish();
+}
+
+static double quadAreaM2(const QPointF &l0, const QPointF &r0,
+                         const QPointF &l1, const QPointF &r1)
+{
+    const double cross = l0.x() * r0.y() - r0.x() * l0.y()
+                       + r0.x() * r1.y() - r1.x() * r0.y()
+                       + r1.x() * l1.y() - l1.x() * r1.y()
+                       + l1.x() * l0.y() - l0.x() * l1.y();
+    return std::fabs(cross) * 0.5;
+}
+
+static double stripAreaM2(const QVector<QPointF> &strip)
+{
+    double area = 0.0;
+    for (int i = 0; i + 3 < strip.size(); i += 2)
+        area += quadAreaM2(strip[i], strip[i + 1], strip[i + 2], strip[i + 3]);
+    return area;
+}
+
+QColor Yield::sectionColor(int colorIndex, const QColor &fallback) const
+{
+    SettingsManager *sm = SettingsManager::instance();
+    if (colorIndex <= -2)   // legacy row without color_index
+        return fallback.isValid() ? fallback : sm->display_colorSectionsDay();
+    if (colorIndex >= 0 && sm->color_isMultiColorSections() && sm->tool_isSectionsNotZones()) {
+        const QColor c = sectionSettingColor(colorIndex);
+        if (c.isValid()) return c;
+    }
+    return sm->display_colorSectionsDay();
+}
+
+QColor Yield::patchColor(const PatchRec &p) const
+{
+    if (p.colorIndex <= -2)
+        return sectionColor(p.colorIndex, QColor::fromRgba(p.color));
+    if (p.hasYield && SettingsManager::instance()->yield_isOn())
+        return colorForYield(p.yieldCenHa);
+    return sectionColor(p.colorIndex);
+}
+
+void Yield::addStoredPatches(const QList<PatchRec> &patches)
+{
+    for (const PatchRec &p : patches)
+        if (p.hasYield) m_patches.append(p);
+}
+
+QList<PatchRec> Yield::buildYieldPatches(const QVector<PatchChunk> &chunks) const
+{
+    QList<PatchRec> out;
+
+    auto windowAt = [this](qint64 t) -> const YieldWindow * {
+        for (int i = m_windows.size() - 1; i >= 0; --i) {
+            const YieldWindow &w = m_windows[i];
+            if (t < w.cutStartMs) continue;
+            if (t > w.captureMs) return nullptr;   // windows are time-ordered
+            return &w;
+        }
+        return nullptr;
+    };
+
+    for (const PatchChunk &chunk : chunks) {
+        if (!chunk.triangles || chunk.triangles->size() < 7) continue;
+        const PatchTriangleList &tl = *chunk.triangles;
+        const int pairCount = (tl.size() - 1) / 2;
+        if (pairCount <= 0) continue;
+
+        const int colorIndex = chunk.colorIndex != -2
+            ? chunk.colorIndex : (chunk.type == 1 ? -1 : chunk.startSection);
+        const QColor chunkColor = QColor::fromRgbF(tl[0].x(), tl[0].y(), tl[0].z());
+
+        auto makePatch = [&](QVector<QPointF> strip, const YieldWindow *w, double area) {
+            PatchRec p;
+            p.strip = std::move(strip);
+            p.colorIndex = colorIndex;
+            p.cropIndex = m_currentCropIndex;
+            p.areaM2 = area;
+            if (w && w->valid) {
+                p.hasYield = true;
+                p.captureMs = w->captureMs;
+                p.pulseCount = w->pulseCount;
+                p.periodMs = w->periodMs;
+                p.speedKph = w->speedKph;
+                p.yieldCenHa = w->yieldCenHa;
+                p.massKg = w->yieldCenHa * area / 100.0;
+                p.yieldSource = 1;
+                p.yieldDelayMs = w->delayMs;
+                p.moisture = m_moisture;
+            } else {
+                p.hasYield = false;
+                p.captureMs = chunk.times.isEmpty() ? 0 : chunk.times.last();
+                p.yieldSource = 0;
+            }
+            QColor c;
+            if (p.hasYield && SettingsManager::instance()->yield_isOn())
+                c = colorForYield(p.yieldCenHa);
+            else
+                c = sectionColor(p.colorIndex, chunkColor);
+            c.setAlpha(255);
+            p.color = c.rgba();
+            return p;
+        };
+
+        if (chunk.times.size() != pairCount) {
+            // No usable timestamps: keep the geometry but attach no yield.
+            QVector<QPointF> strip;
+            strip.reserve(tl.size() - 1);
+            for (int i = 1; i < tl.size(); ++i)
+                strip.append(QPointF(tl[i].x(), tl[i].y()));
+            const double area = stripAreaM2(strip);
+            out.append(makePatch(std::move(strip), nullptr, area));
+            continue;
+        }
+
+        struct Run {
+            const YieldWindow *win = nullptr;
+            QVector<QPointF> pts;
+            double area = 0.0;
+        };
+        QVector<Run> runs;
+
+        for (int i = 1; i < pairCount; ++i) {
+            const qint64 t0 = chunk.times[i - 1];
+            const qint64 t1 = chunk.times[i];
+            if (t1 <= t0) continue;
+
+            const QPointF l0(tl[i * 2 - 1].x(), tl[i * 2 - 1].y());
+            const QPointF r0(tl[i * 2].x(), tl[i * 2].y());
+            const QPointF l1(tl[i * 2 + 1].x(), tl[i * 2 + 1].y());
+            const QPointF r1(tl[i * 2 + 2].x(), tl[i * 2 + 2].y());
+
+            QVector<qint64> cuts;
+            cuts.append(t0);
+            cuts.append(t1);
+            for (const YieldWindow &w : m_windows) {
+                if (w.captureMs <= t0 || w.cutStartMs >= t1) continue;
+                cuts.append(qBound(t0, w.cutStartMs, t1));
+                cuts.append(qBound(t0, w.captureMs, t1));
+            }
+            std::sort(cuts.begin(), cuts.end());
+            cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
+
+            for (int k = 1; k < cuts.size(); ++k) {
+                const qint64 a = cuts[k - 1];
+                const qint64 b = cuts[k];
+                if (b <= a) continue;
+                const double fa = double(a - t0) / double(t1 - t0);
+                const double fb = double(b - t0) / double(t1 - t0);
+                const QPointF la(l0.x() + (l1.x() - l0.x()) * fa,
+                                 l0.y() + (l1.y() - l0.y()) * fa);
+                const QPointF ra(r0.x() + (r1.x() - r0.x()) * fa,
+                                 r0.y() + (r1.y() - r0.y()) * fa);
+                const QPointF lb(l0.x() + (l1.x() - l0.x()) * fb,
+                                 l0.y() + (l1.y() - l0.y()) * fb);
+                const QPointF rb(r0.x() + (r1.x() - r0.x()) * fb,
+                                 r0.y() + (r1.y() - r0.y()) * fb);
+
+                const qint64 mid = a + (b - a) / 2;
+                const YieldWindow *w = windowAt(mid);
+
+                if (runs.isEmpty() || runs.last().win != w) {
+                    Run run;
+                    run.win = w;
+                    run.pts = { la, ra, lb, rb };
+                    runs.append(run);
+                } else {
+                    runs.last().pts.append(lb);
+                    runs.last().pts.append(rb);
+                }
+                runs.last().area += quadAreaM2(la, ra, lb, rb);
+            }
+        }
+
+        for (const Run &run : runs)
+            out.append(makePatch(run.pts, run.win, run.area));
+    }
+    return out;
 }
 
 void Yield::startCalibration() {
@@ -733,9 +971,14 @@ void Yield::saveYieldData(const QString &fieldDir)
 void Yield::loadYieldData(const QString &fieldDir)
 {
     m_records.clear();
+    m_patches.clear();
+    m_windows.clear();
+    m_storeMode = false;
     m_lastRecordedPulseCount = -1;
     m_windowCount = 0;
     m_windowHead = 0;
+    m_lastWindowCaptureMs = 0;
+    m_lastWindowPulseCount = -1;
     m_lastDrawnSections.clear();
 
     QString dirPath;
@@ -827,92 +1070,69 @@ void Yield::loadYieldData(const QString &fieldDir)
 void Yield::loadYieldDataFromStore(int jobId)
 {
     m_records.clear();
+    m_patches.clear();
+    m_windows.clear();
+    m_storeMode = true;
     m_lastRecordedPulseCount = -1;
     m_windowCount = 0;
     m_windowHead = 0;
+    m_lastWindowCaptureMs = 0;
+    m_lastWindowPulseCount = -1;
     m_lastDrawnSections.clear();
 
-    const QList<YieldRecordRec> recs = FieldStore::instance()->loadYieldRecords(jobId);
-    m_records.reserve(recs.size());
-    for (const YieldRecordRec &r : recs) {
-        YieldRecord rec;
-        rec.pulseCount = r.pulseCount;
-        rec.periodMs = r.periodMs;
-        rec.lowTimeMs = r.lowTimeMs;
-        rec.speedKph = r.speedKph;
-        rec.captureMs = r.captureMs;
-        rec.yieldCenHa = r.yieldCenHa;
-        rec.patchAreaM2 = r.patchAreaM2;
-        rec.massKg = r.massKg;
-        rec.cmds.reserve(r.strips.size());
-        for (const YieldStripRec &c : r.strips) {
-            YieldDrawCmd cmd;
-            cmd.type = c.type;
-            cmd.index = c.index;
-            cmd.startSection = c.startSection;
-            cmd.endSection = c.endSection;
-            cmd.left = QVector3D(c.lx, c.ly, 0);
-            cmd.right = QVector3D(c.rx, c.ry, 0);
-            rec.cmds.append(cmd);
-        }
-        m_records.append(rec);
+    const QList<PatchRec> patches = FieldStore::instance()->loadPatches(jobId);
+    double totalMassKg = 0.0;
+    double totalAreaM2 = 0.0;
+    for (const PatchRec &p : patches) {
+        if (!p.hasYield) continue;
+        m_patches.append(p);
+        totalMassKg += p.massKg;
+        totalAreaM2 += p.areaM2;
     }
-    if (!m_records.isEmpty())
-        m_lastRecordedPulseCount = m_records.last().pulseCount;
-    m_savedRecordCount = m_records.size();
-}
-
-void Yield::saveYieldDataToStore(int jobId)
-{
-    if (m_records.isEmpty())
-        return;
-    // m_savedRecordCount is -1 after clearRecords(); clamp so we never index
-    // m_records with a negative value (crash on closing a freshly created field)
-    const int start = qMax(0, m_savedRecordCount);
-    if (m_records.size() <= start)
-        return;
-    QList<YieldRecordRec> recs;
-    recs.reserve(m_records.size() - start);
-    for (int i = start; i < m_records.size(); i++) {
-        const YieldRecord &r = m_records[i];
-        YieldRecordRec rec;
-        rec.pulseCount = r.pulseCount;
-        rec.periodMs = r.periodMs;
-        rec.lowTimeMs = r.lowTimeMs;
-        rec.speedKph = r.speedKph;
-        rec.captureMs = r.captureMs;
-        rec.yieldCenHa = r.yieldCenHa;
-        rec.patchAreaM2 = r.patchAreaM2;
-        rec.massKg = r.massKg;
-        rec.strips.reserve(r.cmds.size());
-        for (const YieldDrawCmd &c : r.cmds) {
-            YieldStripRec strip;
-            strip.type = c.type;
-            strip.index = c.index;
-            strip.startSection = c.startSection;
-            strip.endSection = c.endSection;
-            strip.lx = c.left.x(); strip.ly = c.left.y();
-            strip.rx = c.right.x(); strip.ry = c.right.y();
-            rec.strips.append(strip);
-        }
-        recs.append(rec);
-    }
-    if (FieldStore::instance()->appendYieldRecords(jobId, recs))
-        m_savedRecordCount = m_records.size();
+    set_totalYield(totalMassKg / 100.0);
+    set_totalAreaHa(totalAreaM2 / 10000.0);
+    m_savedRecordCount = 0;
 }
 
 void Yield::recalculateAll()
 {
     // Reset the grid before the empty check: loading a field without yield
     // records must leave no area behind from the previously open field.
-    LayerService::instance()->clearLayer(m_yieldLayerId);
-    LayerService::instance()->flushPendingSections(m_yieldLayerId);
     gridClear();
+
+    if (m_storeMode || !m_patches.isEmpty()) {
+        // The patches are already drawn in the coverage layer (formgps_store
+        // builds them with capture_ms as their timestamp). All that is left is
+        // to paint every measurement window with its yield colour and to sweep
+        // the area grid.
+        qint64 lastCapture = -1;
+        const int alpha = SettingsManager::instance()->display_isDayMode() ? 152 : 76;
+        QHash<qint64, QColor> colorsByCapture;
+        for (const PatchRec &p : m_patches) {
+            if (!p.hasYield || p.strip.size() < 4) continue;
+            if (p.captureMs != lastCapture) {
+                m_grid.beginPass();   // one pass per measurement window
+                lastCapture = p.captureMs;
+                QColor color = colorForYield(p.yieldCenHa);
+                color.setAlpha(alpha);
+                colorsByCapture.insert(p.captureMs, color);
+            }
+            const QVector<QPointF> &s = p.strip;
+            for (int i = 0; i + 3 < s.size(); i += 2) {
+                m_grid.addQuad(s[i].x(), s[i].y(), s[i + 1].x(), s[i + 1].y(),
+                               s[i + 3].x(), s[i + 3].y(), s[i + 2].x(), s[i + 2].y());
+            }
+        }
+        LayerService::instance()->applyYieldColorsByTimestamp(colorsByCapture);
+        gridPublish();
+        qCDebug(yield_log) << "recalculateAll(store): coloured" << m_patches.size() << "patches";
+        return;
+    }
 
     if (m_records.isEmpty())
         return;
 
-    double periodSec, lowTimeSec, patchAreaM2, patchVolumeL, patchMassKg, yieldCenHa;
+    double periodSec, lowTimeSec, patchAreaM2, patchVolumeL, patchMassKg;
     double total = 0.0;
     double sensorFactor = activeSensorFactor();
     double testWeight = activeTestWeight();
@@ -925,14 +1145,6 @@ void Yield::recalculateAll()
         effectiveWidth = toolWidth - overlap;
         if (effectiveWidth <= 0.0) effectiveWidth = 1.0;
     }
-
-    // Track previous left/right per section/zone for creating quads
-    struct PrevLR { QVector3D left, right; bool has = false; };
-    QHash<int, PrevLR> prevBySection;
-    QHash<int, PrevLR> prevByZone;
-
-    QVector<CoverageTriangle> triangles;
-    triangles.reserve(m_records.size() * 4);
 
     int lastValidPulseCount = -1;
     double totalAreaHa = 0.0;
@@ -949,12 +1161,6 @@ void Yield::recalculateAll()
         if (periodSec <= 0.0 || rec.speedKph < MIN_YIELD_SPEED_KPH) {
             // Standstill/near-zero speed: not a real covered patch. Exclude from
             // both the map and the total (a stored yieldCenHa may be inflated).
-            for (const YieldDrawCmd &cmd : rec.cmds) {
-                if (cmd.type == 1)
-                    prevByZone[cmd.index].has = false;
-                else
-                    prevBySection[cmd.index].has = false;
-            }
             gridResetChains();
             continue;
         }
@@ -962,12 +1168,6 @@ void Yield::recalculateAll()
         // Gap in pulseCount → physical gap (no data recorded between these two records)
         if (lastValidPulseCount >= 0 &&
             (rec.pulseCount - lastValidPulseCount > 2 || rec.pulseCount < lastValidPulseCount)) {
-            for (const YieldDrawCmd &cmd : rec.cmds) {
-                if (cmd.type == 1)
-                    prevByZone[cmd.index].has = false;
-                else
-                    prevBySection[cmd.index].has = false;
-            }
             gridResetChains();
         }
         lastValidPulseCount = rec.pulseCount;
@@ -998,45 +1198,24 @@ void Yield::recalculateAll()
         if (patchAreaM2 > 0.0)
             totalAreaHa += patchAreaM2 / 10000.0;
 
-        yieldCenHa = rec.yieldCenHa;
-        if (yieldCenHa <= 0.0 && patchAreaM2 > 0.0)
-            yieldCenHa = (patchMassKg / patchAreaM2) * 100.0;
-
-        QColor color = colorForYield(yieldCenHa);
-        color.setAlpha(255);
-
+        // Legacy .txt fields: the coverage quads are not loaded with their
+        // timestamps, so there is nothing to recolour - only totals and the
+        // area grid are recomputed. Importing an old .txt converts it to
+        // patches (legacyfieldimport), which is the supported path.
         for (const YieldDrawCmd &cmd : rec.cmds) {
             if (cmd.type == 1) {
-                PrevLR &prev = prevByZone[cmd.index];
-                if (prev.has) {
-                    triangles.append(CoverageTriangle(prev.left, prev.right, cmd.left, color));
-                    triangles.append(CoverageTriangle(cmd.left, prev.right, cmd.right, color));
-                }
-                prev.left = cmd.left;
-                prev.right = cmd.right;
-                prev.has = true;
                 gridJoin(m_gridChainZone[cmd.index], cmd.left, cmd.right);
             } else {
-                PrevLR &prev = prevBySection[cmd.index];
-                if (prev.has) {
-                    triangles.append(CoverageTriangle(prev.left, prev.right, cmd.left, color));
-                    triangles.append(CoverageTriangle(cmd.left, prev.right, cmd.right, color));
-                }
-                prev.left = cmd.left;
-                prev.right = cmd.right;
-                prev.has = true;
                 gridJoin(m_gridChainSection[cmd.index], cmd.left, cmd.right);
             }
         }
     }
 
-    LayerService::instance()->addTriangles(m_yieldLayerId, triangles);
     gridPublish();
     set_totalYield(total);
     set_totalAreaHa(totalAreaHa);
 
-    qCDebug(yield_log) << "recalculateAll: drew" << triangles.size()
-                       << "triangles from" << m_records.size()
+    qCDebug(yield_log) << "recalculateAll: " << m_records.size()
                        << "records, totalYield=" << total
                        << "totalAreaHa=" << totalAreaHa
                        << "applied=" << appliedAreaHa()
@@ -1046,6 +1225,8 @@ void Yield::recalculateAll()
 void Yield::clearRecords()
 {
     m_records.clear();
+    m_patches.clear();
+    m_windows.clear();
     m_savedRecordCount = -1;
     m_lastRecordedPulseCount = -1;
     m_lastProcessedPulseCount = -1;
@@ -1057,9 +1238,9 @@ void Yield::clearRecords()
     m_currentSpeedKph = 0.0;
     m_windowCount = 0;
     m_windowHead = 0;
+    m_lastWindowCaptureMs = 0;
+    m_lastWindowPulseCount = -1;
     m_lastDrawnSections.clear();
-    LayerService::instance()->clearLayer(m_yieldLayerId);
-    LayerService::instance()->flushPendingSections(m_yieldLayerId);
     gridClear();
     set_totalYield(0.0);
     set_totalAreaHa(0.0);
@@ -1120,6 +1301,47 @@ QVariantList Yield::getYieldPolygonsGeo()
         point["lon"] = lon;
         return point;
     };
+
+    if (m_storeMode || !m_patches.isEmpty()) {
+        auto toGeoPt = [pn](const QPointF &p) -> QVariantMap {
+            double lat = 0.0, lon = 0.0;
+            pn->ConvertLocalToWGS84(p.y(), p.x(), lat, lon);
+            QVariantMap point;
+            point["lat"] = lat;
+            point["lon"] = lon;
+            return point;
+        };
+        auto colorString = [](const QColor &c) {
+            return QString("#%1%2%3")
+                .arg(QString::number(c.red(), 16).rightJustified(2, '0'))
+                .arg(QString::number(c.green(), 16).rightJustified(2, '0'))
+                .arg(QString::number(c.blue(), 16).rightJustified(2, '0'));
+        };
+
+        for (const PatchRec &p : m_patches) {
+            if (!p.hasYield || p.strip.size() < 4) continue;
+            QColor color = colorForYield(p.yieldCenHa);
+            color.setAlpha(200);
+            const QString colorStr = colorString(color);
+            const QVector<QPointF> &s = p.strip;
+            for (int i = 0; i + 3 < s.size(); i += 2) {
+                QVariantList points;
+                points << toGeoPt(s[i]);
+                points << toGeoPt(s[i + 1]);
+                points << toGeoPt(s[i + 3]);
+                points << toGeoPt(s[i + 2]);
+                points << toGeoPt(s[i]);
+                QVariantMap poly;
+                poly["points"] = points;
+                poly["color"] = colorStr;
+                poly["yield"] = p.yieldCenHa;
+                result << poly;
+            }
+        }
+        qCDebug(yield_log) << "getYieldPolygonsGeo(store):" << result.size()
+                           << "polygons from" << m_patches.size() << "patches";
+        return result;
+    }
 
     // Connect consecutive left/right section edges so each polygon is the
     // actual swept strip between two samples, not an invisible sliver.

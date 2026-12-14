@@ -125,11 +125,19 @@ public:
     // Returns number of triangles added (0 or 2)
     int addSectionVertices(int layerId, int sectionIndex,
                            const QVector3D &left, const QVector3D &right,
-                           const QColor &color);
+                           const QColor &color, qint64 timeMs = 0);
 
     int addZoneVertices(int layerId, int zoneIndex, int startSection, int endSection,
                         const QVector3D &left, const QVector3D &right,
-                        const QColor &color);
+                        const QColor &color, qint64 timeMs = 0);
+
+    // Yield display on the coverage layer itself. Every triangle in
+    // [fromMs, toMs] that belongs to a measurement window gets yieldColor;
+    // the layer-wide switch decides whether it is drawn instead of the
+    // section colour. Both only touch colours - no geometry is added.
+    int applyYieldColorRange(int layerId, qint64 fromMs, qint64 toMs, const QColor &yieldColor);
+    int applyYieldColorsByTimestamp(int layerId, const QHash<qint64, QColor> &colorsByTs);
+    void setYieldColorsOn(int layerId, bool on);
 
     // Display-only follow-up quads (see CoverageLayer::liveTriangles):
     // clear, add one per drawing zone/section, then commit to repaint

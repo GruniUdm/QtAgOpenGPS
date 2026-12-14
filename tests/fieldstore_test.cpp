@@ -124,6 +124,21 @@ void testStore(FieldStore &fs)
     });
     check(specOk, "schema", "GPKG spec tables + registrations");
 
+    // yield was folded into patches; the old sample/strip tables are gone
+    bool yieldSchemaOk = fs.withReadDb([](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        if (!q.exec("SELECT count(*) FROM sqlite_master WHERE type='table' "
+                    "AND name IN ('yield_samples','yield_strips')")
+            || !q.next() || q.value(0).toInt() != 0) return false;
+        QStringList cols;
+        if (!q.exec("PRAGMA table_info(patches)")) return false;
+        while (q.next()) cols << q.value(1).toString();
+        return cols.contains("capture_ms") && cols.contains("yield_cen_ha")
+            && cols.contains("color_index") && cols.contains("mass_kg")
+            && cols.contains("yield_source");
+    });
+    check(yieldSchemaOk, "schema", "yield attributes live on patches; old tables dropped");
+
     // application_id / user_version
     bool idOk = fs.withReadDb([](QSqlDatabase &db) {
         QSqlQuery q(db);
@@ -318,21 +333,103 @@ void testEntities(FieldStore &fs)
     }
     check(rpOk, "entities", "recpaths round-trip");
 
-    // yield
-    YieldRecordRec yr;
-    yr.pulseCount = 42; yr.periodMs = 100.5; yr.lowTimeMs = 20.25; yr.speedKph = 7.7;
-    yr.captureMs = 123456789; yr.yieldCenHa = 3.14; yr.patchAreaM2 = 12.5; yr.massKg = 0.3925;
-    YieldStripRec yc; yc.type = 1; yc.index = 2; yc.startSection = 0; yc.endSection = 3;
-    yc.lx = 1; yc.ly = 2; yc.rx = 4; yc.ry = 5;
-    yr.strips = { yc };
-    check(fs.appendYieldRecords(jid, { yr }), "entities", "appendYieldRecords");
-    QList<YieldRecordRec> yrs = fs.loadYieldRecords(jid);
-    check(yrs.size() == 1 && yrs[0].pulseCount == 42 && yrs[0].captureMs == 123456789
-          && near(yrs[0].yieldCenHa, 3.14, 1e-12) && near(yrs[0].massKg, 0.3925, 1e-12)
-          && yrs[0].strips.size() == 1 && yrs[0].strips[0].type == 1
-          && yrs[0].strips[0].index == 2 && near(yrs[0].strips[0].rx, 4, 1e-6)
-          && near(yrs[0].strips[0].ry, 5, 1e-6),
-          "entities", "yield round-trip");
+    // named rec paths are field-level (job_id NULL): they survive jobs,
+    // replace by name and never mix with the active session's RecPath
+    RecPathRec ferry;
+    ferry.name = "ferry";
+    ferry.pts = { {0, 0, 0.1, 5.0, true}, {12, 3, 0.2, 6.0, false} };
+    RecPathRec night;
+    night.name = "night";
+    night.pts = { {1, 1, 0.3, 4.0, true}, {9, 9, 0.4, 7.0, true}, {15, 2, 0.5, 3.0, false} };
+    check(fs.saveNamedRecPath(fid, ferry), "entities", "saveNamedRecPath");
+    check(fs.saveNamedRecPath(fid, night), "entities", "saveNamedRecPath second name");
+
+    // saving the same name again replaces the old points instead of appending
+    RecPathRec ferry2 = ferry;
+    ferry2.pts = { {2, 2, 0.5, 8.0, false}, {4, 4, 0.6, 9.0, true} };
+    check(fs.saveNamedRecPath(fid, ferry2), "entities", "saveNamedRecPath replaces by name");
+
+    QStringList names = fs.namedRecPathNames(fid);
+    check(names == QStringList({ "ferry", "night" }), "entities", "named paths listed once each");
+
+    QList<RecPathRec> named = fs.loadNamedRecPaths(fid);
+    bool namedOk = named.size() == 2;
+    if (namedOk) {
+        for (const RecPathRec &r : named) {
+            const RecPathRec &src = (r.name == "ferry") ? ferry2 : night;
+            if (r.pts.size() != src.pts.size()) { namedOk = false; break; }
+            for (int i = 0; i < r.pts.size(); i++) {
+                const RecPathPtRec &a = r.pts[i]; const RecPathPtRec &b = src.pts[i];
+                if (!near(a.e, b.e, 1e-6) || !near(a.n, b.n, 1e-6)
+                    || !near(a.heading, b.heading, 1e-12) || !near(a.speed, b.speed, 1e-12)
+                    || a.work != b.work) { namedOk = false; break; }
+            }
+        }
+    }
+    check(namedOk, "entities", "named paths round-trip");
+
+    // QGIS attributes: point count and length are stored in the table itself
+    QString recMeta;
+    fs.withReadDb([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("SELECT npts, length_m FROM recpaths"
+                                 " WHERE field_id=? AND job_id IS NULL AND name='ferry'"));
+        q.addBindValue(fid);
+        if (q.exec() && q.next())
+            recMeta = QStringLiteral("%1|%2").arg(q.value(0).toInt())
+                          .arg(q.value(1).toDouble(), 0, 'f', 4);
+        return true;
+    });
+    check(recMeta == "2|2.8284", "entities", "named path stores npts and length_m");
+
+    // opening the field must not adopt named paths into a job
+    fs.ensureDefaultJob(fid);
+    check(fs.namedRecPathNames(fid).size() == 2,
+          "entities", "ensureDefaultJob keeps named paths field-level");
+
+    // a field without any session (no job) still holds its named paths
+    FieldRecord noJob;
+    noJob.name = "NoJobField"; noJob.originLat = 53.5; noJob.originLon = -111.0;
+    const int nfid = fs.createField(noJob);
+    check(nfid > 0 && fs.saveNamedRecPath(nfid, ferry), "entities", "named path without a job");
+    check(fs.ensureDefaultJob(nfid) <= 0,
+          "entities", "named paths alone do not create a synthetic job");
+    check(fs.namedRecPathNames(nfid) == QStringList({ "ferry" })
+          && fs.namedRecPathNames(fid).size() == 2, "entities", "named paths are per field");
+    check(fs.deleteField(nfid), "entities", "deleting the field drops its named paths");
+
+    check(fs.deleteNamedRecPath(fid, "night"), "entities", "deleteNamedRecPath");
+    check(fs.namedRecPathNames(fid) == QStringList({ "ferry" }),
+          "entities", "only the named path is deleted");
+    check(fs.loadRecPaths(jid).size() == 1, "entities", "session RecPath untouched by named paths");
+
+    // yield attributes round-trip on a patch
+    PatchRec yp;
+    yp.strip = { {70, 0}, {70, 5}, {80, 0}, {80, 5} };
+    yp.hasYield = true; yp.pulseCount = 42; yp.captureMs = 123456789;
+    yp.periodMs = 100.5; yp.speedKph = 7.7; yp.yieldCenHa = 3.14;
+    yp.areaM2 = 12.5; yp.massKg = 0.3925; yp.cropIndex = 1;
+    yp.colorIndex = 2; yp.yieldSource = 1; yp.yieldDelayMs = 8000; yp.moisture = 11.5;
+    check(fs.appendPatches(jid, { yp }), "entities", "appendPatches yield");
+    QList<PatchRec> yps = fs.loadPatches(jid);
+    const PatchRec &yr = yps.last();
+    check(yps.size() == 4 && yr.hasYield && yr.pulseCount == 42 && yr.captureMs == 123456789
+          && near(yr.yieldCenHa, 3.14, 1e-12) && near(yr.massKg, 0.3925, 1e-12)
+          && near(yr.areaM2, 12.5, 1e-12) && near(yr.speedKph, 7.7, 1e-12)
+          && yr.colorIndex == 2 && yr.cropIndex == 1 && yr.yieldSource == 1
+          && yr.yieldDelayMs == 8000 && near(yr.moisture, 11.5, 1e-12)
+          && yr.strip == yp.strip,
+          "entities", "yield patch round-trip");
+    PatchRec noYield;
+    noYield.strip = { {90, 0}, {90, 5}, {100, 0}, {100, 5} };
+    fs.appendPatches(jid, { noYield });
+    yps = fs.loadPatches(jid);
+    check(yps.size() == 5 && !yps.last().hasYield && yps.last().yieldCenHa == 0.0,
+          "entities", "patch without yield keeps NULL yield_cen_ha");
+    // a strip without two cross-sections cannot form a polygon: skip it
+    PatchRec blankPatch;
+    check(fs.appendPatches(jid, { blankPatch }), "entities", "appendPatches tolerates empty patch");
+    check(fs.loadPatches(jid).size() == 5, "entities", "empty patch not stored");
 
     // elevation
     ElevationRowRec er; er.e = 1; er.n = 2; er.elev = 3.5; er.quality = 4; er.heading = 0.5; er.roll = 0.1;
@@ -340,6 +437,28 @@ void testEntities(FieldStore &fs)
     QList<ElevationRowRec> ers = fs.loadElevation(fid);
     check(ers.size() == 1 && near(ers[0].elev, 3.5, 1e-12) && ers[0].quality == 4,
           "entities", "elevation round-trip");
+
+    // v4 cleanup: a patch row with no geometry is dropped when the file reopens
+    fs.submitWriteSync([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare("INSERT INTO patches(field_id,job_id,patch_index,color,strip) VALUES(?,?,?,?,?)");
+        q.addBindValue(fid);
+        q.addBindValue(jid);
+        q.addBindValue(500);
+        q.addBindValue(0);
+        q.addBindValue(gpkg::encodeLineString({ {0, 0}, {0, 5}, {10, 0}, {10, 5} }, -1));
+        return q.exec();
+    });
+    const int beforeCleanup = fs.loadPatches(jid).size();
+    // migrations are versioned: step back so the v4 cleanup runs on reopen
+    fs.submitWriteSync([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        return q.exec("UPDATE aog_meta SET value='3' WHERE key='schema_version'");
+    });
+    fs.close();
+    check(fs.open(fs.filePath()), "entities", "reopen for v4 cleanup");
+    check(fs.loadPatches(jid).size() == beforeCleanup - 1,
+          "entities", "v4 drops patch without geometry");
 
     fs.deleteField(fid);
 }
@@ -379,8 +498,11 @@ void testImport(FieldStore &fs, const QString &root)
     writeFile(fd + "/mission.rec",
         "$RecPath\n1\n5,5,0.2,4.0,True\n");
     writeFile(fd + "/YieldData.txt",
-        "$YieldData\n1\n42,100.5,20.25,7.7,123456789,3.14,12.5,1\n"
-        "1,2,0,3,1,2,3,4,5,6,12345\n");
+        "$YieldData\n2\n"
+        "42,100.5,20.25,7.7,123456789,3.14,12.5,1\n"
+        "1,2,0,3,1,2,3,4,5,6,12345\n"
+        "43,100.5,20.25,7.7,123456889,3.14,12.5,1\n"
+        "1,2,0,3,1,12,3,4,15,6,12345\n");
     writeFile(fd + "/Elevation.txt",
         "2024\n$FieldDir\nLegacyField\n$Offsets\n0,0\nConvergence\n0\nStartFix\n53.5,-111.0\n"
         "Easting,Northing,Elevation,Quality,Heading,Roll\n1,2,3.5,4,0.5,0.1\n");
@@ -406,17 +528,21 @@ void testImport(FieldStore &fs, const QString &root)
     int jid = fs.lastJob(id);
     check(jid > 0 && fs.jobsForField(id).size() == 1, "import", "imported job created");
     QList<PatchRec> pa = fs.loadPatches(jid);
-    check(pa.size() == 1 && pa[0].strip.size() == 3, "import", "patch strip (color removed)");
-    // color 0.5,0.25,0.125 -> 128,64,32
-    check(((pa[0].color >> 16) & 0xFF) == 128 && ((pa[0].color >> 8) & 0xFF) == 64
-          && (pa[0].color & 0xFF) == 32, "import", "patch float color -> RGB");
+    check(pa.size() == 1 && pa[0].strip.size() == 4 && pa[0].hasYield
+          && pa[0].yieldSource == 2 && near(pa[0].yieldCenHa, 3.14, 1e-12)
+          && near(pa[0].massKg, 0.3925, 1e-12) && near(pa[0].areaM2, 30.0, 1e-9)
+          && pa[0].color == 12345u,
+          "import", "yield patches preferred over sections");
     check(fs.loadContours(jid).size() == 1, "import", "contour imported");
     check(fs.loadHeadlands(id).size() == 1, "import", "headland imported");
     TramRec tram = fs.loadTram(id);
     check(tram.outer.size() == 5 && tram.inner.size() == 5 && tram.lines.size() == 1, "import", "tram imported");
     QList<RecPathRec> rp = fs.loadRecPaths(jid);
-    check(rp.size() == 2, "import", "RecPath + .rec imported");
-    check(fs.loadYieldRecords(jid).size() == 1, "import", "yield imported");
+    check(rp.size() == 1 && rp[0].name == "RecPath", "import", "session RecPath imported");
+    const QList<RecPathRec> namedImported = fs.loadNamedRecPaths(id);
+    check(namedImported.size() == 1 && namedImported[0].name == "mission"
+          && namedImported[0].pts.size() == 1,
+          "import", "*.rec imported as a named field path");
     check(fs.loadElevation(id).size() == 1, "import", "elevation imported");
 
     // idempotent: re-import returns same id, no duplicates
@@ -695,6 +821,143 @@ int main(int argc, char **argv)
         fsm2.close();
     }
 
+    // migration v3: old yield_sample/yield_strip rows become patch attributes
+    {
+        const QString mPath = dir.path() + "/yieldmig.gpkg";
+        int mfid = -1, mjid = -1;
+        const qint64 cap1 = 1724160000000LL, cap2 = 1724160002000LL;
+        {
+            FieldStore fsm;
+            fsm.open(mPath);
+            FieldRecord mr;
+            mr.name = "YieldMig"; mr.originLat = 53.5; mr.originLon = -111.0;
+            mfid = fsm.createField(mr);
+            JobRec mj;
+            mj.fieldId = mfid; mj.taskName = "yieldmig"; mj.workType = "harvest";
+            mjid = fsm.createJob(mfid, mj);
+
+            const gpkg::GeoRef ref = gpkg::makeGeoRef(53.5, -111.0);
+            auto wgsLine = [&](double lx, double ly, double rx, double ry) {
+                return gpkg::encodeLineString(
+                    { gpkg::toWgs(ref, lx, ly), gpkg::toWgs(ref, rx, ry) }, 4326);
+            };
+
+            bool downgraded = fsm.submitWriteSync([&](QSqlDatabase &db) {
+                QSqlQuery q(db);
+                bool ok = q.exec(QStringLiteral("DROP INDEX IF EXISTS idx_patches_window"));
+                const QStringList cols = {
+                    "pulse_count", "capture_ms", "period_ms", "speed_kph",
+                    "yield_cen_ha", "mass_kg", "area_m2", "crop_index", "color_index",
+                    "yield_source", "yield_delay_ms", "moisture" };
+                for (const QString &c : cols) {
+                    if (!ok) break;
+                    ok = q.exec(QStringLiteral("ALTER TABLE patches DROP COLUMN ") + c);
+                }
+                if (!ok) return false;
+                if (!q.exec(QStringLiteral(
+                        "CREATE TABLE yield_samples ("
+                        "id INTEGER PRIMARY KEY AUTOINCREMENT, field_id INTEGER NOT NULL,"
+                        "job_id INTEGER, sample_index INTEGER, pulse_count INTEGER,"
+                        "capture_ms INTEGER, period_ms DOUBLE, low_time_ms DOUBLE,"
+                        "speed_kph DOUBLE, yield_cen_ha DOUBLE, mass_kg DOUBLE, area_m2 DOUBLE)")))
+                    return false;
+                if (!q.exec(QStringLiteral(
+                        "CREATE TABLE yield_strips ("
+                        "id INTEGER PRIMARY KEY AUTOINCREMENT, field_id INTEGER NOT NULL,"
+                        "job_id INTEGER, sample_id INTEGER NOT NULL, sort_order INTEGER,"
+                        "strip_type INTEGER, strip_index INTEGER, start_section INTEGER,"
+                        "end_section INTEGER, geom BLOB)")))
+                    return false;
+                if (!q.exec(QStringLiteral(
+                        "INSERT INTO gpkg_contents(table_name,data_type,identifier)"
+                        " VALUES('yield_samples','attributes','yield_samples')")))
+                    return false;
+                if (!q.exec(QStringLiteral(
+                        "INSERT INTO gpkg_contents(table_name,data_type,identifier,srs_id)"
+                        " VALUES('yield_strips','features','yield_strips',4326)")))
+                    return false;
+                if (!q.exec(QStringLiteral(
+                        "INSERT INTO gpkg_geometry_columns"
+                        "(table_name,column_name,geometry_type_name,srs_id,z,m)"
+                        " VALUES('yield_strips','geom','LINESTRING',4326,0,0)")))
+                    return false;
+                if (!q.exec(QStringLiteral(
+                        "UPDATE aog_meta SET value='2' WHERE key='schema_version'")))
+                    return false;
+
+                struct Sample { int pulse; qint64 cap; double ly; };
+                const Sample samples[] = { { 10, cap1, 0.0 }, { 11, cap2, 10.0 } };
+                for (int i = 0; i < 2; ++i) {
+                    QSqlQuery ins(db);
+                    ins.prepare(QStringLiteral(
+                        "INSERT INTO yield_samples(field_id,job_id,sample_index,pulse_count,"
+                        "capture_ms,period_ms,low_time_ms,speed_kph,yield_cen_ha,mass_kg,area_m2)"
+                        " VALUES(?,?,?,?,?,?,?,?,?,?,?)"));
+                    ins.addBindValue(mfid);
+                    ins.addBindValue(mjid);
+                    ins.addBindValue(i);
+                    ins.addBindValue(samples[i].pulse);
+                    ins.addBindValue(samples[i].cap);
+                    ins.addBindValue(2000.0);
+                    ins.addBindValue(500.0);
+                    ins.addBindValue(8.0);
+                    ins.addBindValue(30.0);
+                    ins.addBindValue(0.4);
+                    ins.addBindValue(40.0);
+                    if (!ins.exec()) return false;
+                    const int sampleId = ins.lastInsertId().toInt();
+                    QSqlQuery strip(db);
+                    strip.prepare(QStringLiteral(
+                        "INSERT INTO yield_strips(field_id,job_id,sample_id,sort_order,"
+                        "strip_type,strip_index,start_section,end_section,geom)"
+                        " VALUES(?,?,?,?,?,?,?,?,?)"));
+                    strip.addBindValue(mfid);
+                    strip.addBindValue(mjid);
+                    strip.addBindValue(sampleId);
+                    strip.addBindValue(0);
+                    strip.addBindValue(0);
+                    strip.addBindValue(3);
+                    strip.addBindValue(3);
+                    strip.addBindValue(3);
+                    strip.addBindValue(wgsLine(0.0, samples[i].ly, 4.0, samples[i].ly));
+                    if (!strip.exec()) return false;
+                }
+                return true;
+            });
+            check(downgraded, "migration", "prepared v2 gpkg with yield tables");
+            fsm.close();
+        }
+
+        FieldStore fsm2;
+        check(fsm2.open(mPath), "migration", "v2 gpkg reopens");
+        QList<PatchRec> mp = fsm2.loadPatches(mjid);
+        check(mp.size() == 1 && mp[0].hasYield && mp[0].pulseCount == 11
+              && mp[0].captureMs == cap2 && mp[0].colorIndex == 3
+              && mp[0].yieldSource == 1 && near(mp[0].yieldCenHa, 30.0, 1e-9)
+              && near(mp[0].massKg, 0.4, 1e-9) && near(mp[0].areaM2, 40.0, 1e-6),
+              "migration", "yield samples/strips -> yield patch");
+        int oldTables = -1, oldContents = -1;
+        QString version;
+        fsm2.withReadDb([&](QSqlDatabase &db) {
+            QSqlQuery q(db);
+            if (q.exec(QStringLiteral("SELECT count(*) FROM sqlite_master WHERE type='table' "
+                                      "AND name IN ('yield_samples','yield_strips')"))
+                && q.next()) oldTables = q.value(0).toInt();
+            QSqlQuery t(db);
+            if (t.exec(QStringLiteral("SELECT value FROM aog_meta WHERE key='schema_version'"))
+                && t.next()) version = t.value(0).toString();
+            QSqlQuery c(db);
+            if (c.exec(QStringLiteral("SELECT count(*) FROM gpkg_contents WHERE table_name "
+                                      "IN ('yield_samples','yield_strips')"))
+                && c.next()) oldContents = c.value(0).toInt();
+            return true;
+        });
+        check(oldTables == 0, "migration", "old yield tables dropped");
+        check(version == "5", "migration", "schema_version -> 5");
+        check(oldContents == 0, "migration", "old yield registrations dropped");
+        fsm2.close();
+    }
+
     // import: two tractors record the same task name -> one job, both coverages
     {
         const QString mrgPath = dir.path() + "/merge.gpkg";
@@ -794,7 +1057,7 @@ int main(int argc, char **argv)
     const QString wkt = readDb("SELECT definition FROM gpkg_spatial_ref_sys WHERE srs_id=4326");
     check(wkt.contains("AUTHORITY[\"EPSG\",\"4326\"]") && wkt.count('[') == wkt.count(']'),
           "schema", "EPSG:4326 WKT is balanced and authoritative");
-    check(readDb("SELECT value FROM aog_meta WHERE key='schema_version'") == "2",
+    check(readDb("SELECT value FROM aog_meta WHERE key='schema_version'") == "5",
           "schema", "schema_version recorded");
     // extents: a field with a boundary gets a real envelope (the entity
     // tests delete their field, so build a fresh one here)
@@ -822,6 +1085,18 @@ int main(int argc, char **argv)
     const QString vminx = readDb("SELECT min_x FROM gpkg_contents WHERE table_name='ExtentField · 1 Boundary'");
     check(vminx != "" && vminx != "NULL", "gis", "view extent filled for QGIS");
     check(layerCount("ExtentField · 9 Flags") == 0, "gis", "empty layers are skipped");
+    // recorded paths are a field layer with readable attributes
+    RecPathRec gisPath;
+    gisPath.name = "gispath";
+    gisPath.pts = { {0, 0, 0, 0, false}, {3, 4, 0, 0, true} };
+    fs4.saveNamedRecPath(xid, gisPath);
+    check(fs4.rebuildGisViews(), "gis", "rebuildGisViews after a named path");
+    check(layerCount("ExtentField · 9 Recorded paths") == 1, "gis", "recorded path layer exists");
+    const QString recAttrs = readDb(
+        "SELECT field || '|' || path || '|' || npts || '|' || length_m || '|' || field_path"
+        " FROM \"ExtentField · 9 Recorded paths\"");
+    check(recAttrs == "ExtentField|gispath|2|5.0|1", "gis",
+          "recorded path attributes (field/path/npts/length/field_path)");
     // jobs with dissolved coverage show up as one layer each
     const int gisJob = fs4.createJob(xid, [] { JobRec r; r.taskName = "gisjob"; r.workType = "spraying"; return r; }());
     fs4.appendPatches(gisJob, { PatchRec{ 0, { {0,0},{0,5},{10,0},{10,5} } } });
