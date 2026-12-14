@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <memory>
 
 namespace CoveragePlanner {
 
@@ -47,6 +48,18 @@ struct Pose {
     double th = 0;
     Pt pt() const { return Pt{x, y}; }
 };
+
+// How far `to` is ahead of `from` along heading `th`, m.
+double alongOf(const Pt &from, const Pt &to, double th)
+{
+    return (to.x - from.x) * std::cos(th) + (to.y - from.y) * std::sin(th);
+}
+
+// How far `to` is to the left of `from` along heading `th`, m (right is negative).
+double acrossOf(const Pt &from, const Pt &to, double th)
+{
+    return -(to.x - from.x) * std::sin(th) + (to.y - from.y) * std::cos(th);
+}
 
 double polylineLength(const QVector<Pt> &pts)
 {
@@ -460,6 +473,50 @@ QVector<Loop> loopsOf(const PathsD &region)
     return loops;
 }
 
+// Fast "inside the turn line": CYouTurn tests every turn point against the
+// turn line hundreds of times while it pushes the turn onto it, so the edges
+// are bucketed by horizontal band instead of scanning the whole contour.
+class TurnArea
+{
+public:
+    explicit TurnArea(const PathsD &paths)
+    {
+        const RectD b = GetBounds(paths);
+        m_n0 = b.top;
+        const int n = std::max(1, static_cast<int>(std::ceil((b.bottom - b.top) / kBand)) + 1);
+        m_bands.resize(n);
+        for (const PathD &path : paths) {
+            const int m = static_cast<int>(path.size());
+            for (int i = 0; i < m; i++) {
+                const PointD &p = path[i];
+                const PointD &q = path[(i + 1) % m];
+                const int b0 = static_cast<int>(std::floor((std::min(p.y, q.y) - m_n0) / kBand));
+                const int b1 = static_cast<int>(std::floor((std::max(p.y, q.y) - m_n0) / kBand));
+                for (int k = std::max(0, b0); k <= std::min(n - 1, b1); k++)
+                    m_bands[k].append(Edge{p.x, p.y, q.x, q.y});
+            }
+        }
+    }
+
+    bool contains(const Pt &p) const
+    {
+        const int k = static_cast<int>(std::floor((p.y - m_n0) / kBand));
+        if (k < 0 || k >= m_bands.size()) return false;
+        bool inside = false;
+        for (const Edge &e : m_bands[k]) {
+            if ((e.y1 > p.y) == (e.y2 > p.y)) continue;
+            if (p.x < e.x1 + (p.y - e.y1) / (e.y2 - e.y1) * (e.x2 - e.x1)) inside = !inside;
+        }
+        return inside;
+    }
+
+private:
+    struct Edge { double x1, y1, x2, y2; };
+    static constexpr double kBand = 4;
+    double m_n0 = 0;
+    QVector<QVector<Edge>> m_bands;
+};
+
 // ---------------------------------------------------------------------------
 // Swaths
 // ---------------------------------------------------------------------------
@@ -847,14 +904,20 @@ struct Regions {
     // CYouTurn's turn line: the outermost line turns may follow, i.e. the
     // edge of `turns` with its corners rounded to the turning radius
     QVector<Loop> turnLine;
+    // the same as a region, for the inside test the turn builder needs
+    PathsD turnPaths;
 };
 
 class Route
 {
 public:
     Route(const Params &p, const Regions &regions, const QVector<Loop> &transit,
-          const NavGraph &nav)
-        : m_p(p), m_regions(regions), m_transit(transit), m_nav(nav) {}
+          const NavGraph &nav, double edgeBand)
+        : m_p(p), m_regions(regions), m_transit(transit), m_nav(nav), m_edge(edgeBand)
+    {
+        if (!regions.turnPaths.empty()) m_turnArea = std::make_unique<TurnArea>(regions.turnPaths);
+        m_band = std::make_unique<TurnArea>(regions.turns);
+    }
 
     Result result;
 
@@ -871,7 +934,17 @@ private:
     const Regions &m_regions;
     const QVector<Loop> &m_transit;
     const NavGraph &m_nav;
+    // how far the passes end from the fence (headland band, or the turn line
+    // when there is no headland): a turn must meet the turn line near the end
+    // of its pass, not on the far side of a bay
+    const double m_edge;
+    std::unique_ptr<TurnArea> m_turnArea; // inside CYouTurn's turn line, null without one
+    std::unique_ptr<TurnArea> m_band;     // inside the turning band (the field less the turn margin), for cheap tests
     bool m_turning = false; // inside turnTo: check against the turn region
+
+    // One point inside the turning band, cheap: the own turn checks thousands
+    // of candidate points.
+    bool inBand(const Pt &p) const { return m_band && m_band->contains(p); }
 
     bool inside(const QVector<Pt> &pts) const
     {
@@ -884,6 +957,22 @@ private:
     QVector<Pt> edgeTurn(const Pose &from, const Pose &to, bool *ok) const;
     QVector<Pt> ringRoute(const Pose &to, bool *ok) const;
     QVector<Pt> cornerRoute(const Pose &to, bool *ok) const;
+
+    // AOG's AB turns (CYouTurn): built on the turn line, so the turn lies in
+    // the headland instead of bulging out of the field.
+    int passCrossing(const Pose &pass, Pt *cross, double *arc) const;
+    bool inTurnArea(const Pt &p) const;
+    QVector<Pt> pushToTurnLine(QVector<Pt> pts, double head, bool deleteSecondHalf) const;
+    static QVector<Pt> halfCircle(const Pt &start, double head, bool left, double radius);
+    QVector<Pt> aogOmega(double turnOffset, bool left, bool *ok) const;
+    QVector<Pt> aogWide(const Pose &to, bool left, bool *ok) const;
+
+    // The planner's own turn, as AOG's own route planner builds it: the
+    // shortest Dubins path between the ends of the two passes that stays in the
+    // turning band, slid out towards the turn line until it touches it.
+    QVector<Pt> ownTurn(const Pose &from, const Pose &to, bool *ok) const;
+    bool safeLine(const Pt &a, const Pt &b) const;
+    bool canSlide(const QVector<Pt> &path, const Pose &from, const Pose &to, double head, double d) const;
 
     void addPiece(PieceType type, const QVector<Pt> &pts, bool ok = true);
     void turnTo(const Pose &to);
@@ -1300,6 +1389,318 @@ QVector<Pt> Route::cornerRoute(const Pose &to, bool *ok) const
     return pts;
 }
 
+// ---------------------------------------------------------------------------
+// AOG's own turns: CYouTurn::CreateABOmegaTurn and CreateABWideTurn.
+//
+// The turn is built from where the pass line meets the turn line, not from the
+// end of the pass, and it is then pushed up against that line.  The loop lies
+// along the headland and bulges into the field, so it fits in the turning band
+// and is about 2*pi*R long; built from the pass end instead it would have to
+// bulge out towards the fence, miss by a few decimetres and be replaced by a
+// long detour.
+// ---------------------------------------------------------------------------
+
+// Where the pass line meets the turn line, the nearest crossing: CYouTurn's
+// FindABTurnPoint extends the pass and takes the closest hit.  -1 if none.
+int Route::passCrossing(const Pose &pass, Pt *cross, double *arc) const
+{
+    double best = kInf;
+    int bestLoop = -1;
+    double bestArc = -1;
+    for (int i = 0; i < m_regions.turnLine.size(); i++) {
+        double d = kInf;
+        const double s = m_regions.turnLine[i].rayHit(pass, &d);
+        if (s >= 0 && d < best) {
+            best = d;
+            bestArc = s;
+            bestLoop = i;
+        }
+    }
+    // the crossing has to be the end of this pass: a pass in a bay can meet the
+    // turn line again on the far side of the field
+    if (bestLoop >= 0
+        && best > m_edge + m_p.turnMargin + 2.0 * m_p.turnRadius + m_p.workWidth)
+        return -1;
+    if (bestLoop >= 0) {
+        *cross = m_regions.turnLine[bestLoop].poseAt(bestArc, 1).pt();
+        if (arc) *arc = bestArc;
+    }
+    return bestLoop;
+}
+
+// Inside the turn line: CYouTurn's IsPointInsideTurnArea() == 0.
+bool Route::inTurnArea(const Pt &p) const
+{
+    return m_turnArea && m_turnArea->contains(p);
+}
+
+// CYouTurn::MoveTurnInsideTurnLine.  The turn is generated at the turn line
+// and may poke out; slide it back along the pass until every point is inside
+// the turn line, then forward in 10 cm steps until it just touches it.  For a
+// half circle (deleteSecondHalf) the points past the touch point are dropped.
+QVector<Pt> Route::pushToTurnLine(QVector<Pt> pts, double head, bool deleteSecondHalf) const
+{
+    if (pts.size() < 2 || !m_turnArea) return pts;
+    const double ux = std::cos(head), uy = std::sin(head);
+    auto outside = [&]() {
+        for (const Pt &p : pts)
+            if (!inTurnArea(p)) return true;
+        return false;
+    };
+    // back along the pass, as CYouTurn does with 1 m steps.  The turn is as
+    // deep as its loops: half a circle is one radius, an omega loop about two
+    // and a half, so the limit has to follow the radius, not be a fixed 40 m.
+    const int backLimit = static_cast<int>(std::max(100.0, 4.0 * m_p.turnRadius));
+    for (int step = 0; outside(); step++) {
+        if (step > backLimit) return {};   // will not fit however far it is pushed
+        for (Pt &p : pts) {
+            p.x -= ux;
+            p.y -= uy;
+        }
+    }
+    // forward until a point reaches the turn line
+    int touch = -1;
+    for (int step = 0; step < 1000 && touch < 0; step++) {
+        for (Pt &p : pts) {
+            p.x += 0.1 * ux;
+            p.y += 0.1 * uy;
+        }
+        for (int i = 0; i < pts.size(); i++)
+            if (!inTurnArea(pts[i])) {
+                touch = i;
+                break;
+            }
+    }
+    if (deleteSecondHalf) {
+        if (touch <= 0) return {};
+        pts.resize(touch);
+    }
+    return pts;
+}
+
+// Half a circle of the turning radius from `start` heading `head`, as CYouTurn
+// builds it point by point (pointSpacing = R / 10).
+QVector<Pt> Route::halfCircle(const Pt &start, double head, bool left, double radius)
+{
+    QVector<Pt> pts;
+    const double step = std::max(0.1, radius / 10.0);
+    double h = head;
+    Pt p = start;
+    pts.append(p);
+    while (std::fabs(std::remainder(h - head, kTwoPi)) < kPi && pts.size() < 10000) {
+        p.x += step * std::cos(h);
+        p.y += step * std::sin(h);
+        h += (step / radius) * (left ? 1.0 : -1.0);
+        pts.append(p);
+    }
+    return pts;
+}
+
+// CYouTurn::CreateABOmegaTurn: passes closer than a turning diameter.  From the
+// point where the pass meets the turn line, a Dubins loop to the next pass's
+// point on that line with the heading reversed, then pushed onto the line.
+// The loop begins and ends on the pass lines; the pass it leaves and the one it
+// enters are trimmed to it by turnTo.
+QVector<Pt> Route::aogOmega(double turnOffset, bool left, bool *ok) const
+{
+    *ok = false;
+    if (!m_turnArea || turnOffset < 1e-6) return {};
+    const double r = m_p.turnRadius;
+    const double h = pose.th;
+
+    Pt cross;
+    if (passCrossing(pose, &cross, nullptr) < 0) return {};
+
+    Pose start;
+    start.x = cross.x;
+    start.y = cross.y;
+    start.th = h;
+    Pose goal = start;
+    const double side = left ? 1.0 : -1.0;
+    goal.x += side * turnOffset * -std::sin(h);   // left normal of the pass
+    goal.y += side * turnOffset * std::cos(h);
+    goal.th = h + kPi;
+
+    // the shortest loop that fits, else the shortest one pushed onto the line
+    QVector<Pt> turn;
+    QVector<Pt> shortest;
+    for (const DubinsPath &dp : dubinsAll(start, goal, r)) {
+        QVector<Pt> cand = dubinsPoints(start, goal, r, dp);
+        if (shortest.isEmpty()) shortest = cand;
+        bool all = cand.size() > 1;
+        for (const Pt &p : cand)
+            if (!inTurnArea(p)) { all = false; break; }
+        if (all) { turn = cand; break; }
+    }
+    if (turn.isEmpty()) turn = pushToTurnLine(shortest, h, false);
+    if (turn.size() < 2) return {};
+    *ok = true;
+    return turn;
+}
+
+// CYouTurn::CreateABWideTurn: passes further apart than a turning diameter.
+// Out of the pass, half a circle onto the turn line, along the line, half a
+// circle into the next pass.  Both half circles are pushed onto the line.
+QVector<Pt> Route::aogWide(const Pose &to, bool left, bool *ok) const
+{
+    *ok = false;
+    if (!m_turnArea) return {};
+    const double r = m_p.turnRadius;
+    const double h = pose.th;
+
+    Pt crossIn;
+    if (passCrossing(pose, &crossIn, nullptr) < 0) return {};
+    Pose next;
+    next.x = to.x;
+    next.y = to.y;
+    next.th = h + kPi;
+    Pt crossOut;
+    if (passCrossing(next, &crossOut, nullptr) < 0) return {};
+
+    QVector<Pt> semiIn = pushToTurnLine(halfCircle(crossIn, h, left, r), h, true);
+    if (semiIn.size() < 3) return {};
+    QVector<Pt> semiOut = pushToTurnLine(halfCircle(crossOut, h, !left, r), h, true);
+    if (semiOut.size() < 3) return {};
+
+    // along the turn line between the two half circles, the short way round
+    const Loop *line = nullptr;
+    double bestIn = kInf, bestOut = kInf;
+    double sIn = 0, sOut = 0;
+    for (const Loop &loop : m_regions.turnLine) {
+        double dIn, dOut;
+        const double a = loop.nearest(semiIn.last(), &dIn);
+        const double b = loop.nearest(semiOut.last(), &dOut);
+        if (dIn < bestIn && dOut < bestOut) {
+            bestIn = dIn;
+            bestOut = dOut;
+            sIn = a;
+            sOut = b;
+            line = &loop;
+        }
+    }
+    if (!line) return {};
+    const double fwd = line->wrap(sOut - sIn);
+    const double along = std::min(fwd, line->length - fwd);
+    const int dir = fwd <= line->length - fwd ? 1 : -1;
+    if (along > line->length / 2) return {};
+
+    QVector<Pt> out = semiIn;
+    out += line->walk(sIn, along, dir).mid(1);
+    std::reverse(semiOut.begin(), semiOut.end());
+    out += semiOut;
+    *ok = true;
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// The planner's own turn, copied from AOG's own route planner (FieldRoutePlanner
+// OwnTurn / SlideToTurnLine): when the AOG turn builder cannot place a turn, the
+// shortest Dubins path between the ends of the two passes that stays in the
+// turning band is taken, and then slid out along the pass in 25 cm steps until
+// it touches the turn line.  Both ends may be shifted along their passes (back
+// into the pass too), that is how a turn by a corner or a fence is made to fit.
+// ---------------------------------------------------------------------------
+
+// Straight line a -> b inside the turning band, sampled every metre.
+bool Route::safeLine(const Pt &a, const Pt &b) const
+{
+    const double len = dist(a, b);
+    const int n = std::max(1, static_cast<int>(std::ceil(len)));
+    for (int i = 0; i <= n; i++) {
+        const double t = n > 0 ? static_cast<double>(i) / n : 0;
+        const Pt p{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t};
+        if (!inBand(p)) return false;
+    }
+    return true;
+}
+
+// The whole path moved `d` along `head` stays in the band, and the straights
+// from the pass end to it and from it to the next pass start do too.
+bool Route::canSlide(const QVector<Pt> &path, const Pose &from, const Pose &to, double head, double d) const
+{
+    const double ux = std::cos(head), uy = std::sin(head);
+    auto moved = [&](const Pt &p) { return Pt{p.x + ux * d, p.y + uy * d}; };
+    if (!safeLine(from.pt(), moved(path.first()))) return false;
+    if (!safeLine(moved(path.last()), to.pt())) return false;
+    for (const Pt &p : path)
+        if (!inBand(moved(p))) return false;
+    return true;
+}
+
+// The turn is driven from where the vehicle is: points behind the end of the
+// pass (a turn shifted back into the pass, as AOG's own planner may build) are
+// skipped, as AOG's planner does when it drives the turn from the axis.  Without
+// this the route would go out and straight back — a needle, not a turn.
+static QVector<Pt> skipBehind(const QVector<Pt> &pts, const Pose &from)
+{
+    int i = 0;
+    while (i + 2 < pts.size() && alongOf(from.pt(), pts[i], from.th) < -0.5) i++;
+    return pts.mid(i);
+}
+
+QVector<Pt> Route::ownTurn(const Pose &from, const Pose &to, bool *ok) const
+{
+    *ok = false;
+    const double r = m_p.turnRadius;
+    // shifts of the start and the end along their passes: forwards as they are,
+    // backwards (into the pass) four times as expensive
+    static const double shifts[] = {0, 2, 5, 10, 15, 20, 30, -3, -6, -10, -15};
+    auto penalty = [](double d) { return d >= 0 ? d : -4.0 * d; };
+    const double h1 = from.th, h2 = to.th;
+
+    double bestCost = kInf;
+    QVector<Pt> best;
+    for (double d1 : shifts) {
+        for (double d2 : shifts) {
+            const double extra = penalty(d1) + penalty(d2);
+            if (extra >= bestCost) continue;
+            Pose s = from, e = to;
+            s.x += std::cos(h1) * d1;
+            s.y += std::sin(h1) * d1;
+            e.x += std::cos(h2) * -d2;
+            e.y += std::sin(h2) * -d2;
+            if (!safeLine(from.pt(), s.pt()) || !safeLine(e.pt(), to.pt())) continue;
+            for (const DubinsPath &dp : dubinsAll(s, e, r)) {
+                QVector<Pt> path = dubinsPoints(s, e, r, dp);
+                if (path.size() < 2) continue;
+                bool all = true;
+                for (int i = 0; i < path.size() && all; i++)
+                    if (!inBand(path[i])) all = false;
+                if (!all) continue;
+                const double cost = extra + polylineLength(path);
+                if (cost >= bestCost) continue;
+                bestCost = cost;
+                best = path;
+                if (d1 > 0) best.prepend(from.pt());
+                if (d2 > 0) best.append(to.pt());
+                break;   // words come shortest first: the first that fits wins
+            }
+        }
+    }
+    if (best.size() < 2) return {};
+
+    // slide it out onto the turn line: 25 cm steps, at most two radii
+    double slide = 0;
+    for (double d = 0.25; d <= 2.0 * r + 1e-9; d += 0.25) {
+        if (!canSlide(best, from, to, h1, d)) break;
+        slide = d;
+    }
+    if (slide > 0)
+        for (Pt &p : best) {
+            p.x += std::cos(h1) * slide;
+            p.y += std::sin(h1) * slide;
+        }
+
+    QVector<Pt> out;
+    // a straight from the end of the pass, if the turn now starts beyond it
+    if (alongOf(from.pt(), best.first(), h1) > 0.01) out.append(from.pt());
+    out += best;
+    // and on to the start of the next pass, if the turn ends short of it
+    if (alongOf(to.pt(), best.last(), h1) > 0.01) out.append(to.pt());
+    *ok = true;
+    return out;
+}
+
 void Route::addPiece(PieceType type, const QVector<Pt> &pts, bool ok)
 {
     if (pts.size() < 2) return;
@@ -1320,34 +1721,98 @@ void Route::turnTo(const Pose &to)
     m_turning = true;
     bool ok = false;
     QVector<Pt> pts;
+    const Pose from = pose;
+    const double head = from.th;
     // lateral distance from the line we are on to the next swath; with a
     // tool offset it already holds the 2 * offset CYouTurn adds
-    const double lateral = -(to.pt().x - pose.pt().x) * std::sin(pose.th)
-                           + (to.pt().y - pose.pt().y) * std::cos(pose.th);
-    const double stagger = (to.pt().x - pose.pt().x) * std::cos(pose.th)
-                           + (to.pt().y - pose.pt().y) * std::sin(pose.th);
-    // like CYouTurn: wide when the row offset exceeds a turning diameter,
-    // omega otherwise.  The K turn needs reversing, which a recorded path
-    // cannot do, so it is planned as a U turn (Result::kTurnReplaced).
-    // The wide turn runs along the turn line, as CYouTurn does; so does a
-    // turn between rows whose ends lie far apart on an edge that is nearly
-    // parallel to them, rather than cut across the headland.
+    const double lateral = -(to.pt().x - from.pt().x) * std::sin(head)
+                           + (to.pt().y - from.pt().y) * std::cos(head);
+    // CYouTurn: wide when the row offset exceeds a turning diameter, omega
+    // otherwise.  The K turn needs reversing, which a recorded path cannot do,
+    // so it is planned as a U turn (Result::kTurnReplaced).
     const bool wide = std::fabs(lateral) > 2.0 * m_p.turnRadius;
-    if (wide || std::fabs(stagger) > 2.0 * m_p.turnRadius) pts = edgeTurn(pose, to, &ok);
-    if (!ok && wide) pts = wideTurn(pose, to, &ok);
-    if (!ok) pts = omegaTurn(pose, to, &ok);
+
+    // AOG's turn first: it is built on the turn line and pushed up against it,
+    // so it stays in the turning band instead of bulging out of the field.
+    if (m_turnArea)
+        pts = wide ? aogWide(to, lateral > 0, &ok)
+                   : aogOmega(std::fabs(lateral), lateral > 0, &ok);
+
+    // AOG's turn has to sit exactly on the pass lines, and it may eat into the
+    // passes no further than AOG's planner allows (three radii back, four
+    // forward); otherwise it is the planner's own turn, as AOG's planner does.
+    if (ok) {
+        const double back = alongOf(from.pt(), pts.first(), head);
+        const double ahead = alongOf(to.pt(), pts.last(), head + kPi);
+        const bool onLine = std::fabs(acrossOf(from.pt(), pts.first(), head)) < 0.5
+                            && std::fabs(acrossOf(to.pt(), pts.last(), head + kPi)) < 0.5;
+        const bool canTrim = !result.pieces.isEmpty() && result.pieces.last().type == PieceType::Swath;
+        if (!onLine || back < -3.0 * m_p.turnRadius || ahead > 4.0 * m_p.turnRadius
+            || (back < -0.3 && !canTrim))
+            ok = false;
+    }
+
     if (!ok) {
-        // no single curve fits in the headland, try going round
-        bool okCorners;
-        QVector<Pt> around = cornerRoute(to, &okCorners);
-        if (okCorners) {
-            pts = around;
-            ok = true;
+        // AOG's builder cannot place the turn here (a corner, a gap, a pass by
+        // the fence): the planner's own turn, as AOG's own route planner builds
+        // it, counted as AOG's planner counts its own turns.
+        result.ownTurns++;
+        pts = ownTurn(from, to, &ok);
+        if (ok) pts = skipBehind(pts, from);
+        if (!ok) {
+            // nothing fits: go round the field corner
+            bool okCorners;
+            QVector<Pt> around = cornerRoute(to, &okCorners);
+            if (okCorners) {
+                pts = around;
+                ok = true;
+            }
         }
     }
-    addPiece(PieceType::Turn, pts, ok);
+
+    if (!ok || pts.size() < 2) {
+        pose = to;
+        addPiece(PieceType::Turn, pts, false);
+        result.turnCount++;
+        m_turning = false;
+        return;
+    }
+
+    // The turn eats into the pass it leaves and into the one it enters: the
+    // pass ends where the turn begins and the next one begins where the turn
+    // ends.  A bridge back to the pass start would be a needle in the route —
+    // the tractor would drive out and straight back — so the next pass starts
+    // where the turn ended instead.
+    double back = alongOf(from.pt(), pts.first(), head);
+    const bool canTrim = !result.pieces.isEmpty() && result.pieces.last().type == PieceType::Swath;
+    if (back < 0 && back > -0.6) {
+        // the turn starts a few centimetres behind the pass end: start it there
+        pts[0] = from.pt();
+        back = 0;
+    }
+    if (back < -0.3 && canTrim) {
+        QVector<Pt> &swath = result.pieces.last().pts;
+        const Pt end = swath.last();
+        swath.last() = Pt{end.x + std::cos(head) * back, end.y + std::sin(head) * back};
+        result.workLength += back;   // back is negative
+        result.eatenLength += -back;
+        pts[0] = swath.last();
+    } else if (back > 0.3) {
+        QVector<Pt> lead = straightPts(from.pt(), pts.first());
+        lead += pts.mid(1);
+        pts = lead;
+    }
+    const double ahead = alongOf(to.pt(), pts.last(), head + kPi);
+    if (ahead >= -0.3) {
+        result.eatenLength += std::max(0.0, ahead);
+        pose = Pose{pts.last().x, pts.last().y, head + kPi};
+    } else {
+        pts += straightPts(pts.last(), to.pt()).mid(1);
+        pose = to;
+    }
+
+    addPiece(PieceType::Turn, pts, true);
     result.turnCount++;
-    pose = to;
     m_turning = false;
 }
 
@@ -1428,6 +1893,8 @@ void Route::driveCells(const QVector<QVector<Swath>> &cells, const Frame &f, int
             if (hasPose) {
                 if (k == 0) transitTo(start);
                 else turnTo(start);
+                // a turn can eat into the pass: it begins where the turn ends
+                a = pose.pt();
             }
             addPiece(PieceType::Swath, {a, b});
             result.swathCount++;
@@ -1664,22 +2131,11 @@ Result planWithPasses(const QVector<Pt> &outer, const PathsD &field,
         }
     }
 
-    // The swaths are clipped to the mainland edge, so along sloped or notched
-    // boundaries their ends can stop short of the lap band, and the swath
-    // grid leaves narrow strips of the headland unpainted.  A second, inner
-    // lap (a seam lap) at passes*w + w/2 covers that strip without moving the
-    // mainland; it is only used when it really reduces the uncovered area.
-    QVector<QVector<Loop>> seamLaps;
-    if (!laps.isEmpty()) {
-        QVector<Loop> loops = loopsOf(lapRing((passes + 0.5) * w));
-        if (!loops.isEmpty()) {
-            seamLaps = laps;
-            seamLaps.append(loops);
-        }
-    }
-
-    // area left for the swaths
-    PathsD mainland = passes > 0 ? offsetRegion(field, -passes * w, JoinType::Miter) : field;
+    // area left for the swaths.  With no headland of its own the passes still
+    // have to end on the turn line: that is where AOG's turns begin, and a pass
+    // running past it to the fence has nothing to turn from.
+    const double edge = passes > 0 ? passes * w : p.turnMargin + 0.5;
+    PathsD mainland = offsetRegion(field, -edge, JoinType::Miter);
     mainland = SimplifyPaths(mainland, 0.05, true);
     for (const PathD &path : mainland)
         result.mainland.append(fromPath(path));
@@ -1709,7 +2165,7 @@ Result planWithPasses(const QVector<Pt> &outer, const PathsD &field,
 
     auto makeRoute = [&](const QVector<QVector<Loop>> &lapSet) {
         auto build = [&](int skip) {
-            Route route(p, regions, transit, nav);
+            Route route(p, regions, transit, nav, passes > 0 ? passes * w : p.turnMargin + 0.5);
             if (p.headlandMode == HeadlandMode::Before) route.driveLaps(lapSet, false);
             route.driveCells(cells, frame, skip);
             if (p.headlandMode == HeadlandMode::After) route.driveLaps(lapSet, true);
@@ -1737,23 +2193,12 @@ Result planWithPasses(const QVector<Pt> &outer, const PathsD &field,
         return Result{};
     };
 
+    // The number of rings driven is exactly the number of headland passes asked
+    // for: no extra lap is slipped in (the designer shows this number).
     Result route = makeRoute(laps);
     const double totalArea = std::fabs(Area(field));
     double gap = route.pieces.isEmpty() ? totalArea
                                         : uncoveredArea(field, route.pieces, w, p.toolOffset);
-    if (!seamLaps.isEmpty() && !route.pieces.isEmpty()
-        && gap > std::max(200.0, totalArea * 0.001)) {
-        Result withSeam = makeRoute(seamLaps);
-        double seamGap = withSeam.pieces.isEmpty()
-                             ? totalArea
-                             : uncoveredArea(field, withSeam.pieces, w, p.toolOffset);
-        bool worthIt = gap - seamGap > std::max(100.0, totalArea * 0.0005)
-                       && seamGap < gap * 0.75;
-        if (worthIt) {
-            route = withSeam;
-            gap = seamGap;
-        }
-    }
 
     route.mainland = result.mainland;
     route.cellCount = cells.size();
@@ -1814,27 +2259,14 @@ Result plan(const QVector<Pt> &outer, const QVector<QVector<Pt>> &holes,
         ? SimplifyPaths(offsetRegion(field, -p.turnMargin, JoinType::Miter), 0.1, true)
         : regions.laps;
     // a little inside the turn region so that simplifying cannot push it out
-    regions.turnLine = loopsOf(insetRounded(field, p.turnMargin + 0.2, p.turnRadius));
+    regions.turnPaths = insetRounded(field, p.turnMargin + 0.2, p.turnRadius);
+    regions.turnLine = loopsOf(regions.turnPaths);
 
-    // Widen the headland until every turn fits inside.  The swath angle is
-    // chosen once so that it does not jump around between attempts.
-    bool fixedAngle = false;
-    double angle = 0;
-    Result best;
-    for (int extra = 0; extra <= kMaxExtraPasses; extra++) {
-        Result r = planWithPasses(outer, field, regions, p, p.headlandPasses + extra,
-                                  angle, fixedAngle);
-        if (!r.ok) {
-            if (extra == 0) best = r;
-            break;
-        }
-        if (!fixedAngle) {
-            angle = compassToMath(r.swathAngleDeg);
-            fixedAngle = true;
-        }
-        if (!best.ok || r.turnsOutside < best.turnsOutside) best = r;
-        if (r.turnsOutside == 0) break;
-    }
+    // The headland is exactly what was asked for: the planner no longer widens
+    // it behind the user's back (the designer shows the requested number, and
+    // now the plan drives the same one).  A turn or transit that does not fit
+    // is reported (Result::turnsOutside) instead.
+    Result best = planWithPasses(outer, field, regions, p, p.headlandPasses, 0, false);
 
     best.fieldArea = fieldArea;
     best.kTurnReplaced = p.turnStyle == 1;

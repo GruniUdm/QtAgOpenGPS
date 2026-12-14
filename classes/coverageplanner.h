@@ -17,8 +17,6 @@
 
 namespace CoveragePlanner {
 
-constexpr int kMaxExtraPasses = 6;
-
 struct Pt {
     double x = 0; // easting
     double y = 0; // northing
@@ -91,6 +89,8 @@ struct Result {
     int cellCount = 0;
     int lapCount = 0;
     int turnCount = 0;
+    int ownTurns = 0;                 // turns AOG's builder could not place, planned by the fallback
+    double eatenLength = 0;           // m of pass the turns begin and end on (AOG turns eat into it)
     int turnsOutside = 0;             // turns or transits that could not be kept inside or driven
     bool usedSnake = false;
     bool kTurnReplaced = false;       // youturn_style K was asked for, U-turns were planned
@@ -105,9 +105,9 @@ struct Result {
 // outer is the field fence, holes are inner boundaries.  Points need not be
 // closed or oriented in any particular way.
 //
-// Nothing of the route, idle turns and transits included, may leave the
-// field: when a turn does not fit, the headland is widened pass by pass
-// (up to kMaxExtraPasses) until every turn fits.
+// The headland is exactly the requested number of passes; nothing is widened
+// behind the caller's back.  Turns and transits that do not fit are reported
+// in Result::turnsOutside, and the caller decides (more headland, less radius).
 Result plan(const QVector<Pt> &outer, const QVector<QVector<Pt>> &holes,
             const Params &params);
 

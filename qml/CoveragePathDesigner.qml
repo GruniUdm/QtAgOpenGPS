@@ -242,18 +242,22 @@ Popup{
                   + "   " + qsTr("Covered: ") + CoveragePathInterface.coveragePercent.toFixed(0) + "%"
         }
         Comp.TextLine {
-            visible: !CoveragePathInterface.isPathEmpty
-                     && CoveragePathInterface.headlandPassesUsed > SettingsManager.coverage_headlandPasses
-            color: "darkorange"
-            text: qsTr("Headland widened to %1 passes so that all turns stay in the field")
-                  .arg(CoveragePathInterface.headlandPassesUsed)
-                  + (SettingsManager.coverage_headlandMode === 0 ? " - " + qsTr("it is not driven, so it stays unworked") : "")
-        }
-        Comp.TextLine {
             visible: !CoveragePathInterface.isPathEmpty && CoveragePathInterface.turnsOutside > 0
             color: "red"
-            text: qsTr("Turns that do not fit in the field: ") + CoveragePathInterface.turnsOutside
-                  + " - " + qsTr("reduce the turn radius")
+            text: qsTr("Turns or transits that do not fit in the field: ") + CoveragePathInterface.turnsOutside
+                  + " - " + qsTr("add headland passes or reduce the turn radius")
+        }
+        Comp.TextLine {
+            visible: !CoveragePathInterface.isPathEmpty && CoveragePathInterface.ownTurns > 0
+            color: "darkorange"
+            text: qsTr("Turns the AOG builder could not place, planned here instead: ") + CoveragePathInterface.ownTurns
+        }
+        Comp.TextLine {
+            visible: !CoveragePathInterface.isPathEmpty && CoveragePathInterface.eatenMeters > 1
+            color: "darkorange"
+            text: qsTr("As in AOG, the turns start inside the pass: %1 m of the passes by the turn line is not driven")
+                  .arg(Math.round(CoveragePathInterface.eatenMeters))
+                  + " - " + qsTr("more headland passes close that strip")
         }
         Comp.TextLine {
             visible: !CoveragePathInterface.isPathEmpty && CoveragePathInterface.kTurnReplaced
