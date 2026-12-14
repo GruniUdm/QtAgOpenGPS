@@ -33,7 +33,11 @@ Item {
     //valueChanged signal
 
     function setValue(value) {
-        spinner.value = value
+        // Keep the component's own `value` in sync: assigning spinner.value
+        // breaks its binding, so without this the property stayed 0 and every
+        // caller that reads box.value after setValue() saved zeros.
+        spinBox_Customized.value = value
+        spinner.value = value * decimalFactor
         text_input.text = spinner.textFromValue(spinner.value, spinner.locale)
     }
 

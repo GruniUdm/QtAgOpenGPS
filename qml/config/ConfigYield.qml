@@ -92,13 +92,17 @@ Rectangle {
     }
 
     function resetYieldDefaults() {
-        saveCropSettings(cropID)
+        // Set the defaults first and save them afterwards: saving before
+        // setValue() stored the previous (often zero) crop entry on disk.
         sensorFactorBox.setValue(7)
+        testWeightBox.setValue(740)
         delayTimeBox.setValue(8)
         binCapacityBox.setValue(9000)
-        testWeightBox.setValue(740)
         setCropName(cropID, qsTr("Wheat"))
         reloadCropModel()
+        saveCropSettings(cropID)
+        SettingsManager.yield_delayTime = delayTimeBox.value
+        SettingsManager.yield_binCapacity = binCapacityBox.value
         notSaved = true
     }
 

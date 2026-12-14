@@ -505,6 +505,11 @@ void SettingsManager::initializeFromSettings()
             int val = str.toInt(&ok);
             if (ok) vector.append(val);
         }
+        // Sensor factor (L/s) and test weight (kg/m3) must both be positive.
+        // Entries saved by the old spin box bug read back as "0, 0" and zeroed
+        // every yield value, so heal them to the defaults on load.
+        if (vector.size() < 2 || vector[0] <= 0 || vector[1] <= 0)
+            vector = QVector<int>{1, 750};
         m_yield_confCrop0.setValue(vector);
     }
     {
@@ -516,6 +521,11 @@ void SettingsManager::initializeFromSettings()
             int val = str.toInt(&ok);
             if (ok) vector.append(val);
         }
+        // Sensor factor (L/s) and test weight (kg/m3) must both be positive.
+        // Entries saved by the old spin box bug read back as "0, 0" and zeroed
+        // every yield value, so heal them to the defaults on load.
+        if (vector.size() < 2 || vector[0] <= 0 || vector[1] <= 0)
+            vector = QVector<int>{1, 750};
         m_yield_confCrop1.setValue(vector);
     }
     {
@@ -527,6 +537,11 @@ void SettingsManager::initializeFromSettings()
             int val = str.toInt(&ok);
             if (ok) vector.append(val);
         }
+        // Sensor factor (L/s) and test weight (kg/m3) must both be positive.
+        // Entries saved by the old spin box bug read back as "0, 0" and zeroed
+        // every yield value, so heal them to the defaults on load.
+        if (vector.size() < 2 || vector[0] <= 0 || vector[1] <= 0)
+            vector = QVector<int>{1, 750};
         m_yield_confCrop2.setValue(vector);
     }
     {
@@ -538,6 +553,11 @@ void SettingsManager::initializeFromSettings()
             int val = str.toInt(&ok);
             if (ok) vector.append(val);
         }
+        // Sensor factor (L/s) and test weight (kg/m3) must both be positive.
+        // Entries saved by the old spin box bug read back as "0, 0" and zeroed
+        // every yield value, so heal them to the defaults on load.
+        if (vector.size() < 2 || vector[0] <= 0 || vector[1] <= 0)
+            vector = QVector<int>{1, 750};
         m_yield_confCrop3.setValue(vector);
     }
     m_yield_currentCrop.setValue(m_qsettings->value("yield/currentCrop", 0).toInt());
