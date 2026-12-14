@@ -632,6 +632,13 @@ if(AOG_BUILD_TESTS AND NOT ANDROID)
     target_include_directories(areagrid_test PRIVATE backend)
     target_link_libraries(areagrid_test PRIVATE Qt6::Core)
     add_test(NAME areagrid COMMAND areagrid_test)
+
+    add_executable(yieldwindow_test
+        tests/yieldwindow_test.cpp
+    )
+    target_include_directories(yieldwindow_test PRIVATE backend)
+    target_link_libraries(yieldwindow_test PRIVATE Qt6::Core)
+    add_test(NAME yieldwindow COMMAND yieldwindow_test)
 endif()
 
 # Low-latency RTSP player (FFmpeg)
