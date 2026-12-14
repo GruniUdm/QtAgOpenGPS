@@ -91,6 +91,8 @@ void FormCoveragePath::publishStats() {
     pi->set_swathAngle(r.swathAngleDeg);
     pi->set_swathCount(r.swathCount);
     pi->set_turnCount(r.turnCount);
+    pi->set_ownTurns(r.ownTurns);
+    pi->set_eatenMeters(r.eatenLength);
     pi->set_turnsOutside(r.turnsOutside);
     pi->set_headlandPassesUsed(r.headlandPasses);
     pi->set_pathLength(r.workLength + r.turnLength);
