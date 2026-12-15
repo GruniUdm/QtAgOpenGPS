@@ -13,6 +13,34 @@ Rectangle{
     height: childrenRect.height + 30 * theme.scaleHeight
     color: "#4d4d4d"
 
+    // Actual screen frame rate. FrameAnimation ticks once per rendered frame, so
+    // counting ticks over a time window reports the frames the screen really shows.
+    // It only runs while this panel is visible, since it forces the scene to redraw.
+    property int frameCount: 0
+    property double fpsWindowStart: 0
+    property int fps: 0
+
+    onVisibleChanged: if (!visible) fps = 0
+
+    FrameAnimation{
+        running: gpsData.visible
+        onTriggered: gpsData.frameCount++
+    }
+
+    Timer{
+        interval: 1000
+        repeat: true
+        running: gpsData.visible
+        triggeredOnStart: true
+        onTriggered: {
+            const now = Date.now()
+            if (gpsData.fpsWindowStart > 0 && gpsData.frameCount > 0)
+                gpsData.fps = Math.round(gpsData.frameCount * 1000 / (now - gpsData.fpsWindowStart))
+            gpsData.frameCount = 0
+            gpsData.fpsWindowStart = now
+        }
+    }
+
     Column{
         id: column
         anchors.horizontalCenter: parent.horizontalCenter
@@ -39,8 +67,9 @@ Rectangle{
         }
         Comp.TextLine{
             visible: Backend.fixFrame.fixQuality === 4 || Backend.fixFrame.fixQuality === 8  //should reference a setting if rtk is turned on
-            color: "white"; 
+            color: "white";
             text: qsTr("Fix: ") + Backend.fixFrame.fixQuality
         }
+        Comp.TextLine{ color: "white"; text: qsTr("UI FPS ", "frames per second drawn by the screen") + gpsData.fps}
     }
 }
