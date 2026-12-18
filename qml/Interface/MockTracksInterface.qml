@@ -54,6 +54,7 @@ Item {
     //signal updateModel()
 
     //offset and nudge signals
+    property double nudgeDistance: 0 // current line offset from AB reference (metres)
     signal ref_nudge(double dist_m) //negative left, positive right
 
     signal nudge_zero()

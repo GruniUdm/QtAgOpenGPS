@@ -78,6 +78,7 @@ class CTrack : public QAbstractListModel
     Q_PROPERTY(bool isAutoSnapToPivot READ isAutoSnapToPivot WRITE setIsAutoSnapToPivot NOTIFY isAutoSnapToPivotChanged BINDABLE bindableIsAutoSnapToPivot)
     Q_PROPERTY(bool isAutoSnapped READ isAutoSnapped WRITE setIsAutoSnapped NOTIFY isAutoSnappedChanged BINDABLE bindableIsAutoSnapped)
     Q_PROPERTY(int howManyPathsAway READ howManyPathsAway WRITE setHowManyPathsAway NOTIFY howManyPathsAwayChanged BINDABLE bindableHowManyPathsAway)
+    Q_PROPERTY(double nudgeDistance READ currentNudgeDistance WRITE setCurrentNudgeDistance NOTIFY nudgeDistanceChanged BINDABLE bindableCurrentNudgeDistance)
     Q_PROPERTY(int mode READ mode WRITE setMode NOTIFY modeChanged BINDABLE bindableMode)
     Q_PROPERTY(int newMode READ newMode WRITE setNewMode NOTIFY newModeChanged BINDABLE bindableNewMode)
     Q_PROPERTY(QString newName READ newName WRITE setNewName NOTIFY newNameChanged BINDABLE bindableNewName)
@@ -186,6 +187,11 @@ public:
     void setHowManyPathsAway(int value);
     QBindable<int> bindableHowManyPathsAway();
 
+    // Offset of the current line from the AB reference line (metres)
+    double currentNudgeDistance() const;
+    void setCurrentNudgeDistance(double value);
+    QBindable<double> bindableCurrentNudgeDistance();
+
     int mode() const;
     void setMode(int value);
     QBindable<int> bindableMode();
@@ -256,6 +262,7 @@ signals:
     void isAutoSnappedChanged();
     void isAutoTrackChanged();
     void howManyPathsAwayChanged();
+    void nudgeDistanceChanged();
     void newModeChanged();
     void newNameChanged();
     void newRefSideChanged();
@@ -355,6 +362,7 @@ private:
     Q_OBJECT_BINDABLE_PROPERTY(CTrack, int, m_newRefSide, &CTrack::newRefSideChanged)
     Q_OBJECT_BINDABLE_PROPERTY(CTrack, double, m_newHeading, &CTrack::newHeadingChanged)
     Q_OBJECT_BINDABLE_PROPERTY(CTrack, int, m_howManyPathsAway, &CTrack::howManyPathsAwayChanged)
+    Q_OBJECT_BINDABLE_PROPERTY(CTrack, double, m_nudgeDistance, &CTrack::nudgeDistanceChanged)
     Q_OBJECT_BINDABLE_PROPERTY(CTrack, int, m_mode, &CTrack::modeChanged)
     Q_OBJECT_BINDABLE_PROPERTY(CTrack, QString, m_currentName, &CTrack::currentNameChanged)
 

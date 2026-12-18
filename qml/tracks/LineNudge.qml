@@ -32,7 +32,8 @@ Comp.MoveablePopup{
             anchors.top: parent.top
             anchors.topMargin: 20
             anchors.leftMargin: 8
-            text: "< 3"
+            text: qsTr("Offset: ") + Utils.cm_to_unit_string(TracksInterface.nudgeDistance, 0)
+                  + " " + Utils.cm_unit_abbrev()
         }
         Comp.IconButtonTransparent{
             id: closeBtn

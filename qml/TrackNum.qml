@@ -17,6 +17,8 @@ Comp.OutlineText {
 
     // Phase 6.0.43: Parallel line number property
     property int parallelLineNum: TracksInterface.howManyPathsAway
+    // Offset of the current line from the AB reference line (metres)
+    property double nudgeDistance: TracksInterface.nudgeDistance
 
     function generate_text(track_no) {
         var track_num = track_no
@@ -54,10 +56,18 @@ Comp.OutlineText {
         }
     }
 
+    // Offset of the current line from the AB reference, shown next to the line number
+    function generate_offset_text(dist) {
+        if (Math.abs(dist) < 0.005)
+            return ""
+        var sign = dist > 0 ? "+" : ""
+        return "  " + sign + Utils.cm_to_unit_string(dist, 0) + " " + Utils.cm_unit_abbrev()
+    }
+
     //TODO: check settings to see if we should have a track 0
 
     // Phase 6.0.43: Display parallel line number instead of track index
-    text: generate_parallel_line_text(parallelLineNum)
+    text: generate_parallel_line_text(parallelLineNum) + generate_offset_text(nudgeDistance)
 
     color: "white"
     //visible: (aogInterface.currentABLine > -1)

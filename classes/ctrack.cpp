@@ -58,6 +58,7 @@ CTrack::CTrack(QObject* parent) : QAbstractListModel(parent)
     m_newMode = 0;
     m_newRefSide = 0;
     m_howManyPathsAway = 0;
+    m_nudgeDistance = 0.0;
     m_mode = 0;
     m_isAutoTrack = false;
     m_isAutoSnapToPivot = false;  // Match C# default
@@ -222,6 +223,7 @@ void CTrack::NudgeTrack(double dist)
             gArr[idx()].nudgeDistance += curve.isHeadingSameWay ? dist : -dist;
         }
 
+        setCurrentNudgeDistance(gArr[idx()].nudgeDistance);
         //if (gArr[idx()].nudgeDistance > 0.5 * mf.tool.width) gArr[idx()].nudgeDistance -= mf.tool.width;
         //else if (gArr[idx()].nudgeDistance < -0.5 * mf.tool.width) gArr[idx()].nudgeDistance += mf.tool.width;
     }
@@ -245,6 +247,7 @@ void CTrack::NudgeDistanceReset()
         }
 
         gArr[idx()].nudgeDistance = 0;
+        setCurrentNudgeDistance(0.0);
     }
 }
 
@@ -434,6 +437,9 @@ void CTrack::BuildCurrentLine(Vec3 pivot, double secondsSinceStart,
             // Update QML property for parallel line number display
             setHowManyPathsAway(curve.howManyPathsAway);
         }
+
+        // Update QML property for the offset of the current line from the AB reference
+        setCurrentNudgeDistance(gArr[idx()].nudgeDistance);
     }
     // Qt 6.8 Q_OBJECT_BINDABLE_PROPERTY: howManyPathsAway automatically emits when changed
 }
@@ -468,6 +474,8 @@ void CTrack::setIdx(int new_idx)
         // Manually emit related signals that depend on idx
         emit modeChanged();
         emit currentNameChanged();
+        setCurrentNudgeDistance(new_idx > -1 && new_idx < gArr.count()
+                                ? gArr[new_idx].nudgeDistance : 0.0);
     }
 }
 
@@ -533,6 +541,11 @@ QBindable<int> CTrack::bindableNewRefSide() { return QBindable<int>(&m_newRefSid
 int CTrack::howManyPathsAway() const { return m_howManyPathsAway; }
 void CTrack::setHowManyPathsAway(int value) { m_howManyPathsAway = value; }
 QBindable<int> CTrack::bindableHowManyPathsAway() { return QBindable<int>(&m_howManyPathsAway); }
+
+// nudgeDistance property
+double CTrack::currentNudgeDistance() const { return m_nudgeDistance; }
+void CTrack::setCurrentNudgeDistance(double value) { m_nudgeDistance = value; }
+QBindable<double> CTrack::bindableCurrentNudgeDistance() { return QBindable<double>(&m_nudgeDistance); }
 
 // mode property (depends on current track idx)
 int CTrack::mode() const {

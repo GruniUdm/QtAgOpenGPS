@@ -20,6 +20,7 @@ Item {
     property bool isAutoSnapToPivot: false
     property bool isAutoSnapped: false
     property int howManyPathsAway: 2
+    property double nudgeDistance: 0
     
     function rowCount() {
         return mymodel.count
