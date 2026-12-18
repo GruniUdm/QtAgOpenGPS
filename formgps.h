@@ -47,6 +47,8 @@
 
 #include <QVector>
 #include <QDateTime>
+#include <QColor>
+#include <functional>
 #include <QDebug>
 #include <QMutex>
 #include <QFuture>
@@ -501,6 +503,9 @@ public:
     QList<QVariant> cachedFieldList;
     bool fieldListDirty = true;
     bool fieldListScanRunning = false;
+    // Generation counter for asynchronous job-list requests; a result that
+    // arrives after a newer request (quick field switching) is discarded.
+    int jobListRequestId = 0;
     Q_INVOKABLE void ExportFieldAs_KML();
     QString GetBoundaryPointsLatLon(int bndNum);
 
@@ -521,6 +526,27 @@ public:
     // (no active session, coverage writes blocked).
     int m_storeJobId = -1;
     bool fileOpenFieldFromStore(int fieldId, int flags, int jobId = -1);
+
+    // Async GeoPackage field open: the worker only reads/decodes from the
+    // store (its own read connection); applyFieldOpenPayload runs on the GUI
+    // thread and moves the result into the live singletons/models.
+    struct LoadColors {
+        bool dayMode = false;
+        bool multiColor = false;
+        bool sectionsNotZones = false;
+        QColor sectionDay;
+        QVector<QColor> sectionColors;
+    };
+    struct FieldOpenPayload;
+    LoadColors currentLoadColors() const;
+    static std::shared_ptr<FieldOpenPayload> loadFieldOpenPayload(int fieldId, int flags,
+                                                                  int jobId,
+                                                                  const LoadColors &colors);
+    bool applyFieldOpenPayload(const std::shared_ptr<FieldOpenPayload> &data);
+    bool startStoreFieldOpenAsync(int fieldId, int flags, int jobId,
+                                  std::function<void(bool)> onDone = {});
+    bool m_fieldOpening = false;
+    int m_fieldOpenRequestId = 0;
     // First job of a field being created; set by the fieldNew* invokables
     // right before the (synchronous) field_new* call, consumed and cleared
     // by storeCreateField().
@@ -591,6 +617,8 @@ public:
     // Batch 13 - 7 actions Field Management - lines 1826-1832
     Q_INVOKABLE void fieldUpdateList();
     Q_INVOKABLE void fieldClose();
+    Q_PROPERTY(bool fieldOpening READ fieldOpening NOTIFY fieldOpeningChanged)
+    bool fieldOpening() const { return m_fieldOpening; }
     Q_INVOKABLE void fieldOpen(const QString& fieldName);
     Q_INVOKABLE void fieldOpenOnly(const QString& fieldName);
     Q_INVOKABLE void fieldOpenJob(const QString& fieldName, int jobId);
@@ -853,6 +881,9 @@ signals:
 
     // Emitted after a map click pick: >0 selects the flag, 0 deselects.
     void flagPicked(int flagNumber, double latitude, double longitude);
+
+    // Async field load started/finished (drives the QML loading overlay)
+    void fieldOpeningChanged();
 
 private:
     // OLD translator removed - now using m_translator

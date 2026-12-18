@@ -8,6 +8,7 @@
 #include "qmlutil.h"
 #include <QTimer>
 #include <QThread>
+#include <QtConcurrent/QtConcurrentRun>
 #include "cvehicle.h"
 #include "ccontour.h"
 #include "cabline.h"
@@ -409,22 +410,56 @@ void FormGPS::fieldOpen(const QString& fieldName) {
     field_open(fieldName);
 }
 
-// Phase 3: job-aware open variants used by FieldOpen.qml
+// Phase 3: job-aware open variants used by FieldOpen.qml.
+// GeoPackage fields are read/decoded in a worker thread; applying the result
+// to the live models happens back on the GUI thread (see
+// startStoreFieldOpenAsync in formgps_store.cpp).
 void FormGPS::fieldOpenOnly(const QString& fieldName) {
+    if (m_fieldOpening) return;
     FileSaveEverythingBeforeClosingField(false);
+    FieldStore *store = FieldStore::instance();
+    const int storeId = store->fieldIdByName(fieldName);
+    if (storeId > 0) {
+        store->ensureDefaultJob(storeId);
+        startStoreFieldOpenAsync(storeId, -1, -1);
+        return;
+    }
     if (FileOpenField(fieldName, -1, -1) && m_storeFieldId <= 0)
         field_load_json(fieldName);
 }
 
 void FormGPS::fieldOpenJob(const QString& fieldName, int jobId) {
+    if (m_fieldOpening) return;
     FileSaveEverythingBeforeClosingField(false);
+    FieldStore *store = FieldStore::instance();
+    const int storeId = store->fieldIdByName(fieldName);
+    if (storeId > 0) {
+        store->ensureDefaultJob(storeId);
+        if (jobId == -2) jobId = store->lastJob(storeId);
+        startStoreFieldOpenAsync(storeId, -1, jobId, [this, jobId](bool ok) {
+            if (ok && jobId > 0) storeResumeJob(jobId);
+        });
+        return;
+    }
     if (FileOpenField(fieldName, -1, jobId) && m_storeFieldId <= 0)
         field_load_json(fieldName);
 }
 
 void FormGPS::fieldOpenNewJob(const QString& fieldName, const QString& workType,
                               const QString& notes, const QString& taskName) {
+    if (m_fieldOpening) return;
     FileSaveEverythingBeforeClosingField(false);
+    FieldStore *store = FieldStore::instance();
+    const int storeId = store->fieldIdByName(fieldName);
+    if (storeId > 0) {
+        store->ensureDefaultJob(storeId);
+        startStoreFieldOpenAsync(storeId, -1, -1,
+                                 [this, workType, notes, taskName](bool ok) {
+            if (!ok) return;
+            storeStartNewJob(workType, notes, taskName);
+        });
+        return;
+    }
     if (!FileOpenField(fieldName, -1, -1)) return;
     if (m_storeFieldId <= 0) field_load_json(fieldName);
     storeStartNewJob(workType, notes, taskName);
@@ -438,23 +473,29 @@ void FormGPS::fieldDeleteJob(int jobId) {
 }
 
 void FormGPS::fieldRequestJobList(const QString& fieldName) {
-    int fid = FieldStore::instance()->fieldIdByName(fieldName);
-    QList<QVariant> list;
-    if (fid > 0) {
-        const QList<JobSummary> jobs = FieldStore::instance()->jobsForField(fid);
-        for (const JobSummary &j : jobs) {
-            QVariantMap m;
-            m["id"] = j.id;
-            m["taskName"] = j.taskName;
-            m["workType"] = j.workType;
-            m["lastOpenedAt"] = j.lastOpenedAt;
-            m["startedAt"] = j.startedAt;
-            m["status"] = j.status;
-            m["areaWorked"] = j.areaWorked;
-            list.append(m);
+    const int requestId = ++jobListRequestId;
+    QtConcurrent::run([this, fieldName, requestId]() {
+        int fid = FieldStore::instance()->fieldIdByName(fieldName);
+        QList<QVariant> list;
+        if (fid > 0) {
+            const QList<JobSummary> jobs = FieldStore::instance()->jobsForField(fid);
+            for (const JobSummary &j : jobs) {
+                QVariantMap m;
+                m["id"] = j.id;
+                m["taskName"] = j.taskName;
+                m["workType"] = j.workType;
+                m["lastOpenedAt"] = j.lastOpenedAt;
+                m["startedAt"] = j.startedAt;
+                m["status"] = j.status;
+                m["areaWorked"] = j.areaWorked;
+                list.append(m);
+            }
         }
-    }
-    FieldInterface::instance()->set_job_list(list);
+        QMetaObject::invokeMethod(this, [this, list, requestId]() {
+            if (requestId != jobListRequestId) return;
+            FieldInterface::instance()->set_job_list(list);
+        }, Qt::QueuedConnection);
+    });
 }
 
 void FormGPS::fieldNew(const QString& fieldName, const QString& workType,

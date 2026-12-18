@@ -54,52 +54,43 @@ ListView {
                 + d.toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
     }
 
+    property var jobRows: []
+
     function update_model() {
-        jobsModel.clear()
+        var rows = []
         for (var i = 0; i < jobs.length; i++) {
             var j = jobs[i]
-            jobsModel.append( { index: i,
-                                jobId: j.id,
-                                taskName: j.taskName ? j.taskName : "",
-                                workType: j.workType ? j.workType : "",
-                                startedAt: j.startedAt ? j.startedAt
-                                                       : (j.lastOpenedAt ? j.lastOpenedAt : ""),
-                                status: j.status ? j.status : ""
-                            } )
+            rows.push( { jobId: j.id,
+                         taskName: j.taskName ? j.taskName : "",
+                         workType: j.workType ? j.workType : "",
+                         startedAt: j.startedAt ? j.startedAt
+                                                : (j.lastOpenedAt ? j.lastOpenedAt : ""),
+                         status: j.status ? j.status : "" } )
         }
+        jobRows = rows
         sort()
     }
 
-    function listModelSort(listModel, compare_function) {
-        let indexes = [ ...Array(listModel.count).keys() ]
-
-        indexes.sort( (a, b) => compare_function( listModel.get(a), listModel.get(b) ) )
-        let sorted = 0
-
-        while ( sorted < indexes.length && sorted === indexes[sorted] ) sorted++
-
-        if ( sorted === indexes.length ) return
-
-        for ( let i = sorted; i < indexes.length; i++ ) {
-            listModel.move( indexes[i], listModel.count - 1, 1 )
-            listModel.insert( indexes[i], { } )
-        }
-
-        listModel.remove( sorted, indexes.length - sorted )
-
-        for( let j = 0; j < listModel.count ; j++) {
-            listModel.get(j).index = j
-        }
-    }
-
     function sort() {
-        let key = Math.abs(sortBy)
-        let dir = sortBy < 0 ? -1 : 1
-        let field = key === 2 ? "workType"
+        var key = Math.abs(sortBy)
+        var dir = sortBy < 0 ? -1 : 1
+        var field = key === 2 ? "workType"
                   : key === 3 ? "startedAt"   // ISO strings sort chronologically
                   : key === 4 ? "status"
                   : "taskName"
-        listModelSort( jobsModel, (a, b) => dir * a[field].localeCompare(b[field]) )
+        var rows = jobRows.slice()
+        rows.sort( (a, b) => dir * a[field].localeCompare(b[field]) )
+
+        jobsModel.clear()
+        for (var j = 0; j < rows.length; j++) {
+            var r = rows[j]
+            jobsModel.append( { index: j,
+                                jobId: r.jobId,
+                                taskName: r.taskName,
+                                workType: r.workType,
+                                startedAt: r.startedAt,
+                                status: r.status } )
+        }
 
         clear_selection()
     }

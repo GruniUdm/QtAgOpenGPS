@@ -178,6 +178,11 @@ public:
     void loadYieldData(const QString &fieldDir);
     // Phase 1: GeoPackage-backed persistence
     void loadYieldDataFromStore(int jobId);
+    // Same, when the caller already loaded the job's patches (field open
+    // needs them for the coverage layer too, so they are decoded only once).
+    // Takes the list by value so yield patches can be moved in without copying
+    // their strips.
+    void loadYieldDataFromStore(int jobId, QList<PatchRec> patches);
     void recalculateAll();
     // Cut coverage chunks at measurement-window boundaries and attach yield.
     QList<PatchRec> buildYieldPatches(const QVector<PatchChunk> &chunks) const;

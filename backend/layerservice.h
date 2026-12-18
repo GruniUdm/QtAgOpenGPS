@@ -85,8 +85,8 @@ public:
     // Add a single triangle to a layer
     void addTriangle(int layerId, const CoverageTriangle &triangle);
 
-    // Add multiple triangles to a layer
-    void addTriangles(int layerId, const QVector<CoverageTriangle> &triangles);
+    // Add multiple triangles to a layer (takes ownership to allow a move)
+    void addTriangles(int layerId, QVector<CoverageTriangle> triangles);
 
     // Convenience: Add triangle by vertices and color
     Q_INVOKABLE void addTriangle(int layerId,
@@ -95,8 +95,8 @@ public:
                                   const QVector3D &v2,
                                   const QColor &color);
 
-    // Convenience: Add to default layer
-    void addTrianglesToDefault(const QVector<CoverageTriangle> &triangles);
+    // Convenience: Add to default layer (takes ownership to allow a move)
+    void addTrianglesToDefault(QVector<CoverageTriangle> triangles);
 
     // Get triangle count for a layer
     Q_INVOKABLE int triangleCount(int layerId) const;

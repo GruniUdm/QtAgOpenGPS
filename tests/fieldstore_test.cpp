@@ -62,6 +62,10 @@ void testCodec()
     check(ok, "codec", "polygon round-trip + closure");
 
     check(!decode(QByteArray("garbage"), t, rings, srs), "codec", "rejects invalid blob");
+    check(!decode(ls.left(ls.size() - 3), t, rings, srs), "codec", "rejects truncated linestring");
+    check(decode(encodeLineString({}, 4326), t, rings, srs)
+          && t == LineString && rings.size() == 1 && rings[0].isEmpty(),
+          "codec", "empty linestring round-trip");
 }
 
 void testGeoRef()
@@ -277,6 +281,23 @@ void testEntities(FieldStore &fs)
     check(ps.size() == 3 && ps[0].strip == p1.strip && ps[1].strip == p2.strip
           && ps[2].strip == p3.strip && ps[0].color == p1.color && ps[2].color == p3.color,
           "entities", "patches lossless + incremental");
+
+    // streaming patch API used by field open
+    FieldStore::PatchGeometryStats gs;
+    check(fs.patchGeometryStats(jid, gs) && gs.patchCount == 3 && gs.pointCount == 14,
+          "entities", "patchGeometryStats counts patches + points");
+    QVector<quint32> streamColors;
+    QVector<QPointF> movedStrip;
+    int streamed = 0;
+    check(fs.forEachPatch(jid, [&](PatchRec &r) {
+              streamColors.append(r.color);
+              if (streamed == 0) movedStrip = std::move(r.strip);
+              ++streamed;
+              return true;
+          }) && streamed == 3 && streamColors[0] == p1.color
+          && streamColors[1] == p2.color && streamColors[2] == p3.color
+          && movedStrip == p1.strip,
+          "entities", "forEachPatch streams patches in order");
 
     // contours
     ContourRec c1; c1.pts = { {0, 0, 0.1}, {5, 5, 0.2}, {10, 10, 0.3} };

@@ -243,6 +243,14 @@ public:
     bool appendPatchesFrom(int jobId, const QString &tractorUuid,
                            const QList<PatchRec> &recs, bool dedup = false);
     QList<PatchRec> loadPatches(int jobId);
+    // Streaming variant for field open: hands each patch to fn in order
+    // without ever holding the whole decoded list in memory. fn may move
+    // fields it keeps out of rec. Returns false only if the query failed.
+    bool forEachPatch(int jobId, const std::function<bool(PatchRec &)> &fn);
+    struct PatchGeometryStats { int patchCount = 0; qint64 pointCount = 0; };
+    // Cheap length-only query used to reserve the coverage buffers before
+    // decoding any strip.
+    bool patchGeometryStats(int jobId, PatchGeometryStats &out);
     // Coverage of a job split by the tractor that recorded it, in patch order
     QList<PatchGroupRec> loadPatchGroups(int jobId);
     // This machine's stable id (serverImport/tractorUuid in the ini, created

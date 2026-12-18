@@ -1069,6 +1069,12 @@ void Yield::loadYieldData(const QString &fieldDir)
 
 void Yield::loadYieldDataFromStore(int jobId)
 {
+    loadYieldDataFromStore(jobId, FieldStore::instance()->loadPatches(jobId));
+}
+
+void Yield::loadYieldDataFromStore(int jobId, QList<PatchRec> patches)
+{
+    Q_UNUSED(jobId);
     m_records.clear();
     m_patches.clear();
     m_windows.clear();
@@ -1080,14 +1086,14 @@ void Yield::loadYieldDataFromStore(int jobId)
     m_lastWindowPulseCount = -1;
     m_lastDrawnSections.clear();
 
-    const QList<PatchRec> patches = FieldStore::instance()->loadPatches(jobId);
+    m_patches.reserve(patches.size());
     double totalMassKg = 0.0;
     double totalAreaM2 = 0.0;
-    for (const PatchRec &p : patches) {
+    for (PatchRec &p : patches) {
         if (!p.hasYield) continue;
-        m_patches.append(p);
         totalMassKg += p.massKg;
         totalAreaM2 += p.areaM2;
+        m_patches.append(std::move(p));
     }
     set_totalYield(totalMassKg / 100.0);
     set_totalAreaHa(totalAreaM2 / 10000.0);

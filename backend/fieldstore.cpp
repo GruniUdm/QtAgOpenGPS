@@ -23,6 +23,8 @@
 #include <cmath>
 
 #include <clipper2/clipper.h>
+#include <cstring>
+#include <QtEndian>
 
 // ===========================================================================
 // gpkg codec
@@ -109,8 +111,129 @@ QByteArray encodeMultiPolygon(const QVector<QVector<QVector<QPointF>>> &polygons
     return ba;
 }
 
+namespace {
+
+inline quint32 readU32LE(const uchar *p)
+{
+    quint32 v;
+    std::memcpy(&v, p, sizeof(v));
+    return qFromLittleEndian(v);
+}
+
+inline qint32 readI32LE(const uchar *p)
+{
+    qint32 v;
+    std::memcpy(&v, p, sizeof(v));
+    return qFromLittleEndian(v);
+}
+
+inline double readF64LE(const uchar *p)
+{
+    quint64 v;
+    std::memcpy(&v, p, sizeof(v));
+    v = qFromLittleEndian(v);
+    double d;
+    std::memcpy(&d, &v, sizeof(d));
+    return d;
+}
+
+// Fast path for the blobs this application writes: GeoPackage header with a
+// little-endian, envelope-less WKB Point/LineString/Polygon. Avoids
+// QDataStream operator>> overhead per coordinate, which dominated coverage
+// load time on weak CPUs.
+// Returns 1 = decoded, 0 = invalid/truncated, -1 = not applicable (fall back).
+int decodeFastLE(const QByteArray &blob, GeomType &type,
+                 QVector<QVector<QPointF>> &rings, int &srsId)
+{
+    const int size = blob.size();
+    if (size < 8) return -1;
+    const uchar *d = reinterpret_cast<const uchar *>(blob.constData());
+    if (d[0] != kMagic0 || d[1] != kMagic1) return -1;
+    const quint8 flags = d[3];
+    const bool headerLE = (flags & 0x01) || ((flags & 0x11) == 0x10);
+    const int envInd = (flags >> 1) & 0x07;
+    if (!headerLE || envInd != 0) return -1;
+    if (size < 13) return 0;
+
+    int pos = 8;
+    srsId = readI32LE(d + pos);
+    pos += 4;
+    if (pos >= size) return 0;
+    const quint8 wkbOrder = d[pos++];
+    if (wkbOrder != 1) return -1;   // big-endian WKB: use the generic decoder
+    if (pos + 4 > size) return 0;
+    const quint32 wkbType = readU32LE(d + pos);
+    pos += 4;
+    if (wkbType != Point && wkbType != LineString && wkbType != Polygon)
+        return -1;                  // MultiPolygon etc. are rare here
+
+    auto readPoint = [&](QPointF &out) -> bool {
+        if (pos + 16 > size) return false;
+        out = QPointF(readF64LE(d + pos), readF64LE(d + pos + 8));
+        pos += 16;
+        return true;
+    };
+
+    if (wkbType == Point) {
+        type = Point;
+        QPointF p;
+        if (!readPoint(p)) return 0;
+        rings.append(QVector<QPointF>{ p });
+        return 1;
+    }
+
+    auto readRing = [&](quint32 n, QVector<QPointF> &out) -> bool {
+        // Each point is 16 bytes; bound the allocation by the blob size.
+        if (static_cast<quint64>(n) > static_cast<quint64>(size - pos) / 16)
+            return false;
+        out.resize(static_cast<int>(n));
+        for (quint32 i = 0; i < n; ++i) {
+            if (pos + 16 > size) return false;
+            out[static_cast<int>(i)] = QPointF(readF64LE(d + pos), readF64LE(d + pos + 8));
+            pos += 16;
+        }
+        return true;
+    };
+
+    if (wkbType == LineString) {
+        type = LineString;
+        if (pos + 4 > size) return 0;
+        const quint32 n = readU32LE(d + pos);
+        pos += 4;
+        QVector<QPointF> pts;
+        if (!readRing(n, pts)) return 0;
+        rings.append(std::move(pts));
+        return 1;
+    }
+
+    type = Polygon;
+    if (pos + 4 > size) return 0;
+    const quint32 nr = readU32LE(d + pos);
+    pos += 4;
+    if (static_cast<quint64>(nr) > static_cast<quint64>(size - pos) / 4)
+        return 0;
+    rings.reserve(static_cast<int>(nr));
+    for (quint32 r = 0; r < nr; ++r) {
+        if (pos + 4 > size) return 0;
+        const quint32 n = readU32LE(d + pos);
+        pos += 4;
+        QVector<QPointF> ring;
+        if (!readRing(n, ring)) return 0;
+        rings.append(std::move(ring));
+    }
+    return 1;
+}
+
+} // namespace
+
 bool decode(const QByteArray &blob, GeomType &type, QVector<QVector<QPointF>> &rings, int &srsId)
 {
+    rings.clear();
+    const int fast = decodeFastLE(blob, type, rings, srsId);
+    if (fast >= 0) {
+        if (fast == 0) rings.clear();
+        return fast == 1;
+    }
     rings.clear();
     if (blob.size() < 8) return false;
     QDataStream ds(blob);
@@ -176,9 +299,12 @@ static constexpr double kDeg2Rad = 0.01745329251994329576923690766743;
 
 double mPerDegreeLon(double lat)
 {
-    return 111412.84 * std::cos(lat * kDeg2Rad)
-         - 93.5 * std::cos(3.0 * lat * kDeg2Rad)
-         + 0.118 * std::cos(5.0 * lat * kDeg2Rad);
+    // one cos per point instead of three: cos(3x) and cos(5x) via Chebyshev
+    const double c = std::cos(lat * kDeg2Rad);
+    const double c2 = c * c;
+    const double c3 = c * (4.0 * c2 - 3.0);
+    const double c5 = c * (16.0 * c2 * c2 - 20.0 * c2 + 5.0);
+    return 111412.84 * c - 93.5 * c3 + 0.118 * c5;
 }
 
 GeoRef makeGeoRef(double latStart, double lonStart)
@@ -285,9 +411,11 @@ bool FieldStore::open(const QString &filePath)
     if (!submitWriteSync([](QSqlDatabase &db) { return dropLegacyYieldTables(db); })) {
         qWarning() << "FieldStore: could not drop retired yield tables";
     }
-    // Phase 1 (3.7): verify an existing database (e.g. after a crash)
-    if (existed && !integrityOk())
-        qWarning() << "FieldStore: integrity check reported problems in" << filePath;
+    // A full PRAGMA quick_check scans the whole file (including the satellite
+    // tile cache) and used to block startup for seconds on weak devices. The
+    // check is still available through integrityOk() for maintenance/diagnostics,
+    // but it is no longer part of the synchronous open path.
+    Q_UNUSED(existed);
     return true;
 }
 
@@ -368,6 +496,12 @@ bool FieldStore::withReadDb(const std::function<bool(QSqlDatabase &)> &fn)
         execSql(db, QStringLiteral("PRAGMA foreign_keys=ON;"));
         execSql(db, QStringLiteral("PRAGMA busy_timeout=5000;"));
         execSql(db, QStringLiteral("PRAGMA query_only=ON;"));
+        // Read-side tuning: moderate page cache, in-memory temp structures and
+        // a small mmap window speed up the many sequential geometry reads on
+        // weak devices without a large RAM footprint.
+        execSql(db, QStringLiteral("PRAGMA cache_size=-4096;"));
+        execSql(db, QStringLiteral("PRAGMA temp_store=MEMORY;"));
+        execSql(db, QStringLiteral("PRAGMA mmap_size=16777216;"));
         QMutexLocker locker(&m_readConnMutex);
         m_readConnNames.append(name);
     }
@@ -567,6 +701,7 @@ CREATE INDEX IF NOT EXISTS idx_contours_field ON contours(field_id);
 CREATE INDEX IF NOT EXISTS idx_recpaths_field ON recpaths(field_id);
 CREATE INDEX IF NOT EXISTS idx_elevation_field ON elevation(field_id);
 CREATE INDEX IF NOT EXISTS idx_jobs_field ON jobs(field_id);
+CREATE INDEX IF NOT EXISTS idx_jobs_field_opened ON jobs(field_id, last_opened_at DESC, id DESC);
 )SQL";
 
     const QStringList stmts = QString::fromLatin1(kSchema).split(';', Qt::SkipEmptyParts);
@@ -981,7 +1116,8 @@ bool backfillYieldToPatches(QSqlDatabase &db)
 
 bool FieldStore::applyMigrations(QSqlDatabase &db)
 {
-    int version = schemaVersion(db);
+    const int startVersion = schemaVersion(db);
+    int version = startVersion;
 
     // v1: rewrite the EPSG:4326 definition. Older files carry a malformed
     // WKT (missing closure of DATUM) that GDAL refuses to parse; it was
@@ -1151,9 +1287,13 @@ bool FieldStore::applyMigrations(QSqlDatabase &db)
         version = 5;
     }
 
-    if (!setSchemaVersion(db, version)) return false;
-    // extents / last_change of everything registered so far
-    return refreshContents(db);
+    if (version != startVersion && !setSchemaVersion(db, version)) return false;
+    // Extents / last_change must be refreshed only when a migration changed
+    // the data layout. Running it on every open decoded every geometry (and
+    // every GIS view) at startup, which dominated launch time on weak devices.
+    if (version != startVersion)
+        return refreshContents(db);
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -2001,9 +2141,78 @@ QByteArray headingsToJson(const QVector<StorePt> &pts)
     return QJsonDocument(a).toJson(QJsonDocument::Compact);
 }
 
+// Fast parser for the flat numeric array written by headingsToJson().
+// Avoids building a full QJsonDocument/QJsonValue tree for every point.
+static bool parseHeadingsFast(const QByteArray &json, QVector<double> &out)
+{
+    out.clear();
+    const char *p = json.constData();
+    const char *end = p + json.size();
+    auto skipWs = [&]() {
+        while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) ++p;
+    };
+    skipWs();
+    if (p >= end || *p != '[') return false;
+    ++p;
+    skipWs();
+    if (p < end && *p == ']') {
+        ++p;
+        skipWs();
+        return p == end;
+    }
+    while (p < end) {
+        skipWs();
+        bool neg = false;
+        if (p < end && (*p == '-' || *p == '+')) { neg = (*p == '-'); ++p; }
+        if (p >= end || *p < '0' || *p > '9') return false;
+        double intPart = 0.0;
+        while (p < end && *p >= '0' && *p <= '9') {
+            intPart = intPart * 10.0 + double(*p - '0');
+            ++p;
+        }
+        double frac = 0.0, scale = 1.0;
+        if (p < end && *p == '.') {
+            ++p;
+            while (p < end && *p >= '0' && *p <= '9') {
+                frac = frac * 10.0 + double(*p - '0');
+                scale *= 10.0;
+                ++p;
+            }
+        }
+        double value = intPart + frac / scale;
+        if (p < end && (*p == 'e' || *p == 'E')) {
+            ++p;
+            bool expNeg = false;
+            if (p < end && (*p == '-' || *p == '+')) { expNeg = (*p == '-'); ++p; }
+            if (p >= end || *p < '0' || *p > '9') return false;
+            int exp = 0;
+            while (p < end && *p >= '0' && *p <= '9') {
+                if (exp < 1000) exp = exp * 10 + int(*p - '0');
+                ++p;
+            }
+            value *= std::pow(10.0, expNeg ? -exp : exp);
+        }
+        out.append(neg ? -value : value);
+        skipWs();
+        if (p >= end) return false;
+        if (*p == ',') { ++p; continue; }
+        if (*p == ']') {
+            ++p;
+            skipWs();
+            return p == end;
+        }
+        return false;
+    }
+    return false;
+}
+
 QVector<double> headingsFromJson(const QByteArray &json)
 {
     QVector<double> out;
+    if (json.isEmpty()) return out;
+    if (parseHeadingsFast(json, out)) return out;
+    // Fallback for older/unexpected JSON (pretty-printed or non-numeric).
+    out.clear();
     const QJsonArray a = QJsonDocument::fromJson(json).array();
     out.reserve(a.size());
     for (const QJsonValue &v : a) out.append(v.toDouble());
@@ -2417,6 +2626,48 @@ QList<PatchRec> FieldStore::loadPatches(int jobId)
         return true;
     });
     return out;
+}
+
+bool FieldStore::forEachPatch(int jobId, const std::function<bool(PatchRec &)> &fn)
+{
+    bool ok = false;
+    withReadDb([&](QSqlDatabase &db) {
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral("SELECT %1 FROM patches WHERE job_id=? ORDER BY patch_index")
+                      .arg(QLatin1String(kPatchColumns)));
+        q.addBindValue(jobId);
+        if (!q.exec()) return false;
+        while (q.next()) {
+            PatchRec rec = patchFromRow(q, 0);
+            if (!fn(rec)) return false;
+        }
+        ok = true;
+        return true;
+    });
+    return ok;
+}
+
+bool FieldStore::patchGeometryStats(int jobId, PatchGeometryStats &out)
+{
+    out = PatchGeometryStats{};
+    bool ok = false;
+    withReadDb([&](QSqlDatabase &db) {
+        // A strip is our GPKG LineString blob: 17-byte header + 16 bytes per
+        // point. length(blob) reads only the size, not the payload.
+        QSqlQuery q(db);
+        q.prepare(QStringLiteral(
+            "SELECT COUNT(*),"
+            " COALESCE(SUM(CASE WHEN strip IS NOT NULL AND length(strip) >= 17"
+            "                  THEN (length(strip) - 17) / 16 ELSE 0 END), 0)"
+            " FROM patches WHERE job_id=?"));
+        q.addBindValue(jobId);
+        if (!q.exec() || !q.next()) return false;
+        out.patchCount = q.value(0).toInt();
+        out.pointCount = q.value(1).toLongLong();
+        ok = true;
+        return true;
+    });
+    return ok;
 }
 
 QList<PatchGroupRec> FieldStore::loadPatchGroups(int jobId)

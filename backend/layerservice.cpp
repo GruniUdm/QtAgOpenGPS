@@ -122,7 +122,7 @@ void LayerService::addTriangle(int layerId, const CoverageTriangle &triangle)
     emit trianglesAdded(layerId, 1);
 }
 
-void LayerService::addTriangles(int layerId, const QVector<CoverageTriangle> &triangles)
+void LayerService::addTriangles(int layerId, QVector<CoverageTriangle> triangles)
 {
     if (triangles.isEmpty()) {
         return;
@@ -132,8 +132,9 @@ void LayerService::addTriangles(int layerId, const QVector<CoverageTriangle> &tr
         return;
     }
 
-    m_layersProperties->addTriangles(layerId, triangles);
-    emit trianglesAdded(layerId, triangles.count());
+    const int count = triangles.count();
+    m_layersProperties->addTriangles(layerId, std::move(triangles));
+    emit trianglesAdded(layerId, count);
 }
 
 void LayerService::addTriangle(int layerId,
@@ -146,10 +147,10 @@ void LayerService::addTriangle(int layerId,
     addTriangle(layerId, triangle);
 }
 
-void LayerService::addTrianglesToDefault(const QVector<CoverageTriangle> &triangles)
+void LayerService::addTrianglesToDefault(QVector<CoverageTriangle> triangles)
 {
     ensureDefaultLayer();
-    addTriangles(m_defaultLayerId, triangles);
+    addTriangles(m_defaultLayerId, std::move(triangles));
 }
 
 int LayerService::triangleCount(int layerId) const

@@ -43,15 +43,41 @@ void LayersProperties::clearAllLayers()
     }
 }
 
-void LayersProperties::addTriangles(int layerId, const QVector<CoverageTriangle> &triangles)
+void LayersProperties::addTriangles(int layerId, QVector<CoverageTriangle> triangles)
 {
     auto it = m_layers.find(layerId);
-    if (it == m_layers.end()) {
-        return; // Layer doesn't exist
+    if (it == m_layers.end() || triangles.isEmpty()) {
+        return; // Layer doesn't exist or nothing to add
     }
 
-    it->triangles.append(triangles);
-    it->updateBoundingBox();
+    // Extend the cached bounding box incrementally instead of rescanning all
+    // triangles of the layer on every append.
+    float minX, maxX, minY, maxY;
+    if (it->triangles.isEmpty()) {
+        minX = maxX = triangles[0].v0.x();
+        minY = maxY = triangles[0].v0.y();
+    } else {
+        const QRectF &bb = it->boundingBox;
+        minX = bb.left();
+        minY = bb.top();
+        maxX = bb.right();
+        maxY = bb.bottom();
+    }
+    for (const CoverageTriangle &tri : triangles) {
+        minX = qMin(minX, qMin(qMin(tri.v0.x(), tri.v1.x()), tri.v2.x()));
+        maxX = qMax(maxX, qMax(qMax(tri.v0.x(), tri.v1.x()), tri.v2.x()));
+        minY = qMin(minY, qMin(qMin(tri.v0.y(), tri.v1.y()), tri.v2.y()));
+        maxY = qMax(maxY, qMax(qMax(tri.v0.y(), tri.v1.y()), tri.v2.y()));
+    }
+    it->boundingBox = QRectF(minX, minY, maxX - minX, maxY - minY);
+
+    if (it->triangles.isEmpty()) {
+        it->triangles = std::move(triangles);
+    } else {
+        it->triangles.reserve(it->triangles.size() + triangles.size());
+        for (CoverageTriangle &tri : triangles)
+            it->triangles.append(tri);
+    }
     emit trianglesChanged(layerId);
 }
 
@@ -67,8 +93,12 @@ void LayersProperties::addTriangle(int layerId,
     }
 
     CoverageTriangle tri(v0, v1, v2, color);
+    if (it->triangles.isEmpty()) {
+        it->boundingBox = tri.boundingBox();
+    } else {
+        it->boundingBox = it->boundingBox.united(tri.boundingBox());
+    }
     it->triangles.append(tri);
-    it->updateBoundingBox();
     emit trianglesChanged(layerId);
 }
 

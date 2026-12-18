@@ -31,57 +31,49 @@ ListView {
         currentFieldName = ""
     }
 
-    function update_model() {
-        var distance = 0.0
+    // Rows are kept in a plain JS array and sorted there; the ListModel is
+    // only rebuilt once per sort. The old move/insert/remove dance did O(n)
+    // model operations per item, which was slow on weak devices with many fields.
+    property var fieldRows: []
 
-        fieldsModel.clear()
-        for( var i=0; i < FieldInterface.field_list.length ;i++)  {
-            distance = Utils.distanceLatLon(Backend.fixFrame.latitude, Backend.fixFrame.longitude, FieldInterface.field_list[i].latitude, FieldInterface.field_list[i].longitude)
-            fieldsModel.append( { index: i,
-                                  name: FieldInterface.field_list[i].name,
-                                  distance: distance,
-                                  boundaryArea: FieldInterface.field_list[i].boundaryArea
-                              } )
+    function update_model() {
+        var rows = []
+        var fix = Backend.fixFrame
+        for (var i = 0; i < FieldInterface.field_list.length; i++) {
+            var f = FieldInterface.field_list[i]
+            rows.push( { name: f.name,
+                         distance: Utils.distanceLatLon(fix.latitude, fix.longitude,
+                                                        f.latitude, f.longitude),
+                         boundaryArea: f.boundaryArea } )
         }
+        fieldRows = rows
         sort()
     }
 
-    function listModelSort(listModel, compare_function) {
-        let indexes = [ ...Array(listModel.count).keys() ]
-
-        indexes.sort( (a, b) => compare_function( listModel.get(a), listModel.get(b) ) )
-        let sorted = 0
-
-        while ( sorted < indexes.length && sorted === indexes[sorted] ) sorted++
-
-        if ( sorted === indexes.length ) return
-
-        for ( let i = sorted; i < indexes.length; i++ ) {
-            listModel.move( indexes[i], listModel.count - 1, 1 )
-            listModel.insert( indexes[i], { } )
-        }
-
-        listModel.remove( sorted, indexes.length - sorted )
-
-        //fix stupid indexes
-        for( let j = 0; j < fieldsModel.count ; j++) {
-            fieldsModel.get(j).index = j
-        }
-    }
-
     function sort() {
+        var rows = fieldRows.slice()
+        var cmp
         if (sortBy === -1) {
-            listModelSort( fieldsModel, (a, b) => - a.name.localeCompare(b.name) )
+            cmp = (a, b) => -a.name.localeCompare(b.name)
         } else if (sortBy === 1) {
-            listModelSort( fieldsModel, (a, b) => a.name.localeCompare(b.name) )
+            cmp = (a, b) => a.name.localeCompare(b.name)
         } else if (sortBy === 2) {
-            listModelSort( fieldsModel, (a, b) => (a.distance - b.distance) )
+            cmp = (a, b) => a.distance - b.distance
         } else if (sortBy === -2) {
-            listModelSort( fieldsModel, (a, b) => -(a.distance - b.distance) )
+            cmp = (a, b) => -(a.distance - b.distance)
         } else if (sortBy === -3) {
-            listModelSort( fieldsModel, (a, b) => -(a.boundaryArea - b.boundaryArea) )
+            cmp = (a, b) => -(a.boundaryArea - b.boundaryArea)
         } else {
-            listModelSort( fieldsModel, (a, b) => (a.boundaryArea - b.boundaryArea) )
+            cmp = (a, b) => a.boundaryArea - b.boundaryArea
+        }
+        rows.sort(cmp)
+
+        fieldsModel.clear()
+        for (var j = 0; j < rows.length; j++) {
+            fieldsModel.append( { index: j,
+                                  name: rows[j].name,
+                                  distance: rows[j].distance,
+                                  boundaryArea: rows[j].boundaryArea } )
         }
 
         currentIndex = -1

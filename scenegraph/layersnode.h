@@ -77,9 +77,10 @@ public:
     LayersNode();
     ~LayersNode() override;
 
-    // Update the node with current layer data
-    // Only the current patch gets geometry updates
-    void update(const QMatrix4x4 &mv,
+    // Update the node with current layer data.
+    // Geometry upload is time-sliced: returns true when more triangles are
+    // still waiting to be built, so the owner can schedule another update.
+    bool update(const QMatrix4x4 &mv,
                 const QMatrix4x4 &p,
                 const QMatrix4x4 &ndc,
                 const QSize &viewportSize,
@@ -123,14 +124,17 @@ private:
     // Process new triangles for a layer, creating patches as needed
     // Returns true if any geometry was modified
     bool processNewTriangles(LayerPatches &lp, const CoverageLayer &layer,
-                             bool isPolygons, int layerId);
+                             bool isPolygons, int layerId, int &triangleBudget);
 
     // Fill vertex data for triangles into a patch (also sets the patch bounds)
     void fillPatchData(CoveragePatchNode *patch, const QVector<CoverageTriangle> &triangles,
                        int startIdx, int count, float layerAlpha, bool isPolygons);
 
     // Rebuild the patch nodes whose triangles changed colour (yield recolour).
-    bool refreshPatchColors(LayerPatches &lp, const CoverageLayer &layer, bool isPolygons);
+    // maxTriangleIndex limits the refresh to triangles that were already built
+    // before this update; newly built patches already carry the current colour.
+    bool refreshPatchColors(LayerPatches &lp, const CoverageLayer &layer,
+                            bool isPolygons, int maxTriangleIndex);
 
     // Update MVP matrix on all patches for a layer
     void updateLayerMvp(LayerPatches &lp, const QMatrix4x4 &mvp, const QSize &viewportSize);

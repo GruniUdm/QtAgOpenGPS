@@ -27,6 +27,7 @@
 #include "backend/fieldstore.h"
 #include "backend/legacyfieldimport.h"
 #include <QtConcurrent/QtConcurrentRun>
+#include <QTimer>
 
 Q_LOGGING_CATEGORY (formgps_saveopen_log, "formgps_saveopen.qtagopengps")
 
@@ -89,25 +90,42 @@ void FormGPS::setupFieldStore()
     // Phase 1 (plan 3.5): one-way background import of legacy txt fields.
     // The txt folders are left untouched as a backup. Phase 2: also import
     // the legacy flat-file satellite tile cache into the GeoPackage once.
+    //
+    // This maintenance is deliberately delayed until after the UI has come up:
+    // on weak devices the directory walk, tile trimming, Clipper union and GIS
+    // view rebuild compete with the first field-list query and field open.
     const QString cacheRoot = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
-    QtConcurrent::run([store, fieldsRoot, cacheRoot]() {
-        int n = legacyimport::importAll(*store, fieldsRoot,
-            [](int done, int total, const QString &name) {
-                qDebug() << "FieldStore migration:" << done << "/" << total << name;
-            });
-        qDebug() << "FieldStore migration complete, imported" << n << "new fields";
+    QTimer::singleShot(2500, qApp, [store, fieldsRoot, cacheRoot]() {
+        QtConcurrent::run([store, fieldsRoot, cacheRoot]() {
+            int imported = 0;
+            if (store->meta(QStringLiteral("legacy_import_done")) != QLatin1String("1")) {
+                imported = legacyimport::importAll(*store, fieldsRoot,
+                    [](int done, int total, const QString &name) {
+                        qDebug() << "FieldStore migration:" << done << "/" << total << name;
+                    });
+                qDebug() << "FieldStore migration complete, imported" << imported << "new fields";
+                store->setMeta(QStringLiteral("legacy_import_done"), QStringLiteral("1"));
+            }
 
-        int tiles = store->importFlatTileCache(cacheRoot);
-        if (tiles > 0)
-            qDebug() << "FieldStore: imported" << tiles << "cached satellite tiles";
-        store->trimTiles(512LL * 1024 * 1024);
+            int tiles = store->importFlatTileCache(cacheRoot);
+            if (tiles > 0)
+                qDebug() << "FieldStore: imported" << tiles << "cached satellite tiles";
+            store->trimTiles(512LL * 1024 * 1024);
 
-        // Phase 3: coverage multipolygons for jobs that predate the feature
-        // (finished sessions only), then the QGIS layer set
-        int cov = store->rebuildMissingCoverage();
-        if (cov > 0)
-            qDebug() << "FieldStore: built coverage for" << cov << "jobs";
-        store->rebuildGisViews();
+            // Phase 3: coverage multipolygons for jobs that predate the feature
+            // (finished sessions only), then the QGIS layer set. Rebuilding the
+            // GIS views for every field on every startup is expensive, so do it
+            // once per schema version and whenever the legacy import added data.
+            int cov = store->rebuildMissingCoverage();
+            if (cov > 0)
+                qDebug() << "FieldStore: built coverage for" << cov << "jobs";
+            const QString schema = store->meta(QStringLiteral("schema_version"));
+            const QString viewsVersion = store->meta(QStringLiteral("gis_views_version"));
+            if (imported > 0 || viewsVersion != schema) {
+                store->rebuildGisViews();
+                store->setMeta(QStringLiteral("gis_views_version"), schema);
+            }
+        });
     });
 }
 
@@ -1346,7 +1364,7 @@ bool FormGPS::FileOpenField(QString fieldDir, int flags, int jobId)
 
             // Add all triangles to the default layer
             if (!layerTriangles.isEmpty()) {
-                layerService->addTrianglesToDefault(layerTriangles);
+                layerService->addTrianglesToDefault(std::move(layerTriangles));
             }
         }
     }

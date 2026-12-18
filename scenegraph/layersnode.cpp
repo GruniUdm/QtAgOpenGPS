@@ -34,14 +34,14 @@ void LayersNode::clearChildren()
     m_layerGroups.clear();
 }
 
-void LayersNode::update(const QMatrix4x4 &mv,
+bool LayersNode::update(const QMatrix4x4 &mv,
                         const QMatrix4x4 &p,
                         const QMatrix4x4 &ndc,
                         const QSize &viewportSize,
                         const LayersProperties *properties)
 {
     if (!properties || !properties->visible()) {
-        return;
+        return false;
     }
 
     const QHash<int, CoverageLayer> &layers = properties->layers();
@@ -52,6 +52,13 @@ void LayersNode::update(const QMatrix4x4 &mv,
 
     QMatrix4x4 mvp = ndc * p * mv;
     QMatrix4x4 clip = p * mv;
+
+    // Cap the geometry built per frame. Loading a large field adds all its
+    // triangles at once; building them in one update() blocked the render
+    // thread for a noticeable time on weak devices.
+    constexpr int kTrianglesPerFrame = 16384;
+    int triangleBudget = kTrianglesPerFrame;
+    bool moreWork = false;
 
     // Process layers in stacking order (zOrder asc, ties broken by layerId)
     QList<int> sortedIds;
@@ -84,14 +91,20 @@ void LayersNode::update(const QMatrix4x4 &mv,
             lp.isPolygonsMode = isPolygons;
         }
 
-        // Process any new triangles
-        bool geometryChanged = processNewTriangles(lp, layer, isPolygons, layerId);
+        // Process any new triangles. Remember how many were already built:
+        // new patches are filled from layer.triangles, which already carries
+        // the latest colours, so the colour refresh below must not rewrite
+        // them a second time in the same frame.
+        const int builtBefore = lp.totalBuiltTriangles;
+        bool geometryChanged = processNewTriangles(lp, layer, isPolygons, layerId, triangleBudget);
+        if (lp.totalBuiltTriangles < layer.triangles.count())
+            moreWork = true;
 
         // Triangles that were recoloured after the fact (a yield measurement
         // window arrives delayed) must be re-uploaded. Only the patch nodes
         // covering the changed range are rebuilt.
         if (layer.colorDirtyFrom >= 0) {
-            refreshPatchColors(lp, layer, isPolygons);
+            refreshPatchColors(lp, layer, isPolygons, builtBefore - 1);
             layer.clearColorDirty();
         }
 
@@ -122,6 +135,7 @@ void LayersNode::update(const QMatrix4x4 &mv,
 
     // Enforce layer stacking order of the group nodes
     orderLayerGroups(sortedIds);
+    return moreWork;
 }
 
 QSGNode* LayersNode::layerGroup(int layerId)
@@ -176,7 +190,8 @@ void LayersNode::clearLayerPatches(LayerPatches &lp, QSGNode *group)
     lp.totalBuiltTriangles = 0;
 }
 
-bool LayersNode::processNewTriangles(LayerPatches &lp, const CoverageLayer &layer, bool isPolygons, int layerId)
+bool LayersNode::processNewTriangles(LayerPatches &lp, const CoverageLayer &layer,
+                                     bool isPolygons, int layerId, int &triangleBudget)
 {
     int totalTriangles = layer.triangles.count();
     int builtTriangles = lp.totalBuiltTriangles;
@@ -193,6 +208,9 @@ bool LayersNode::processNewTriangles(LayerPatches &lp, const CoverageLayer &laye
     bool geometryChanged = false;
 
     while (lp.totalBuiltTriangles < totalTriangles) {
+        if (triangleBudget <= 0)
+            break;   // continue on the next frame
+
         // Ensure we have a current patch
         if (!lp.currentPatch) {
             lp.currentPatch = createPatchNode(layerId, isPolygons);
@@ -210,6 +228,7 @@ bool LayersNode::processNewTriangles(LayerPatches &lp, const CoverageLayer &laye
         lp.currentPatchTriangleCount = trianglesForPatch;
         lp.totalBuiltTriangles = currentPatchStartIdx + trianglesForPatch;
         geometryChanged = true;
+        triangleBudget -= trianglesForPatch;
 
         // If current patch is full, finalize it
         if (lp.currentPatchTriangleCount >= COVERAGE_PATCH_SIZE) {
@@ -224,10 +243,11 @@ bool LayersNode::processNewTriangles(LayerPatches &lp, const CoverageLayer &laye
     return geometryChanged;
 }
 
-bool LayersNode::refreshPatchColors(LayerPatches &lp, const CoverageLayer &layer, bool isPolygons)
+bool LayersNode::refreshPatchColors(LayerPatches &lp, const CoverageLayer &layer,
+                                    bool isPolygons, int maxTriangleIndex)
 {
     const int from = layer.colorDirtyFrom;
-    const int to = layer.colorDirtyTo;
+    const int to = qMin(layer.colorDirtyTo, maxTriangleIndex);
     if (from < 0 || to < from)
         return false;
 

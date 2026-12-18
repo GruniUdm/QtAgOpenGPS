@@ -29,6 +29,8 @@
 #include <QColor>
 #include <QDate>
 #include <QDateTime>
+#include <QPointer>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QtMath>
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -98,19 +100,202 @@ void buildFenceLineEar(CBoundaryList &b)
 // ===========================================================================
 // Open
 // ===========================================================================
-bool FormGPS::fileOpenFieldFromStore(int fieldId, int flags, int jobId)
+struct FormGPS::FieldOpenPayload {
+    int fieldId = -1;
+    int flags = 0;
+    int jobId = -1;
+    bool ok = false;
+    FieldRecord rec;
+    QList<TrackRec> tracks;
+    QVector<QSharedPointer<PatchTriangleList>> patchList;
+    QVector<QSharedPointer<PatchBoundingBox>> patchBB;
+    QVector<CoverageTriangle> triangles;
+    double workedArea = 0;
+    QList<PatchRec> yieldPatches;
+    QVector<QSharedPointer<QVector<Vec3>>> contourStrips;
+    QList<FlagRec> flagsData;
+    QVector<CBoundaryList> boundaryList;
+    QList<HeadlandRec> headlands;
+    TramRec tram;
+    QVector<CRecPathPt> recordedPathPts;
+    QVector<CHeadPath> headPaths;
+};
+
+FormGPS::LoadColors FormGPS::currentLoadColors() const
 {
+    SettingsManager *sm = SettingsManager::instance();
+    LoadColors c;
+    c.dayMode = sm->display_isDayMode();
+    c.multiColor = sm->color_isMultiColorSections();
+    c.sectionsNotZones = sm->tool_isSectionsNotZones();
+    c.sectionDay = sm->display_colorSectionsDay();
+    c.sectionColors = QVector<QColor>{
+        sm->color_sec01(), sm->color_sec02(), sm->color_sec03(), sm->color_sec04(),
+        sm->color_sec05(), sm->color_sec06(), sm->color_sec07(), sm->color_sec08(),
+        sm->color_sec09(), sm->color_sec10(), sm->color_sec11(), sm->color_sec12(),
+        sm->color_sec13(), sm->color_sec14(), sm->color_sec15(), sm->color_sec16()
+    };
+    return c;
+}
+
+// Worker-side: only reads the GeoPackage (per-thread read connection) and
+// builds plain data structures. No GUI singletons or models are touched.
+std::shared_ptr<FormGPS::FieldOpenPayload> FormGPS::loadFieldOpenPayload(
+    int fieldId, int flags, int jobId, const LoadColors &colors)
+{
+    auto data = std::make_shared<FieldOpenPayload>();
+    data->fieldId = fieldId;
+    data->flags = flags;
+    data->jobId = jobId;
+
+    FieldStore *store = FieldStore::instance();
+    if (!store->fieldById(fieldId, data->rec))
+        return data;
+
+    if (flags & LOAD_LINES)
+        data->tracks = store->loadTracks(fieldId);
+
+    const bool loadMapping = (flags & LOAD_MAPPING) != 0;
+    if (loadMapping) {
+        FieldStore::PatchGeometryStats stats;
+        if (store->patchGeometryStats(jobId, stats)) {
+            data->patchList.reserve(stats.patchCount);
+            data->patchBB.reserve(stats.patchCount);
+            const qint64 estTris = qMax<qint64>(0, stats.pointCount - 2LL * stats.patchCount);
+            data->triangles.reserve(static_cast<qsizetype>(estTris));
+        }
+    }
+
+    auto sectionColorFor = [&colors](int colorIndex, const QColor &fallback) -> QColor {
+        if (colorIndex <= -2)
+            return fallback.isValid() ? fallback : colors.sectionDay;
+        if (colorIndex >= 0 && colors.multiColor && colors.sectionsNotZones
+            && colorIndex < colors.sectionColors.size()) {
+            const QColor c = colors.sectionColors[colorIndex];
+            if (c.isValid()) return c;
+        }
+        return colors.sectionDay;
+    };
+
+    store->forEachPatch(jobId, [&](PatchRec &p) {
+        if (loadMapping) {
+            auto tl = QSharedPointer<PatchTriangleList>::create();
+            tl->reserve(p.strip.size() + 1);
+            auto bb = QSharedPointer<PatchBoundingBox>::create();
+            QColor col = sectionColorFor(p.colorIndex, QColor::fromRgba(p.color));
+            tl->append(QVector3D(col.redF(), col.greenF(), col.blueF()));
+            if (!p.strip.isEmpty()) {
+                bb->minx = bb->maxx = (float)p.strip[0].x();
+                bb->miny = bb->maxy = (float)p.strip[0].y();
+            }
+            for (const QPointF &pt : p.strip) {
+                tl->append(QVector3D(pt.x(), pt.y(), 0));
+                bb->minx = qMin(bb->minx, (float)pt.x());
+                bb->maxx = qMax(bb->maxx, (float)pt.x());
+                bb->miny = qMin(bb->miny, (float)pt.y());
+                bb->maxy = qMax(bb->maxy, (float)pt.y());
+            }
+            data->patchList.append(tl);
+            data->patchBB.append(bb);
+
+            QColor drawCol = col;
+            drawCol.setAlpha(colors.dayMode ? 152 : 76);
+            const int n = p.strip.size();
+            for (int i = 0; i + 2 < n; i++) {
+                const QPointF &a = p.strip[i];
+                const QPointF &b = p.strip[i + 1];
+                const QPointF &c = p.strip[i + 2];
+                double cross = a.x() * (b.y() - c.y()) + b.x() * (c.y() - a.y())
+                             + c.x() * (a.y() - b.y());
+                data->workedArea += std::fabs(cross * 0.5);
+                QVector3D v0(a.x(), a.y(), 0), v1(b.x(), b.y(), 0), v2(c.x(), c.y(), 0);
+                if (i % 2 == 0) data->triangles.append(CoverageTriangle(v0, v1, v2, drawCol, p.captureMs));
+                else data->triangles.append(CoverageTriangle(v1, v0, v2, drawCol, p.captureMs));
+            }
+        }
+        if (p.hasYield)
+            data->yieldPatches.append(std::move(p));
+        return true;
+    });
+
+    {
+        const QList<ContourRec> cs = store->loadContours(jobId);
+        data->contourStrips.reserve(cs.size());
+        for (const ContourRec &c : cs) {
+            auto ptList = QSharedPointer<QVector<Vec3>>::create();
+            *ptList = fromStorePts(c.pts);
+            data->contourStrips.append(ptList);
+        }
+    }
+
+    if (flags & LOAD_FLAGS)
+        data->flagsData = store->loadFlags(fieldId);
+
+    {
+        const QList<BoundaryRec> bs = store->loadBoundaries(fieldId);
+        data->boundaryList.reserve(bs.size());
+        int k = 0;
+        for (const BoundaryRec &b : bs) {
+            CBoundaryList nb;
+            nb.isDriveThru = b.driveThru;
+            nb.fenceLine = fromStorePts(b.pts);
+            nb.CalculateFenceArea(k);
+            buildFenceLineEar(nb);
+            data->boundaryList.append(nb);
+            k++;
+        }
+    }
+
+    if (flags & LOAD_HEADLAND)
+        data->headlands = store->loadHeadlands(fieldId);
+
+    data->tram = store->loadTram(fieldId);
+
+    {
+        const QList<RecPathRec> rps = store->loadRecPaths(jobId);
+        for (const RecPathRec &rp : rps) {
+            if (rp.name != QLatin1String("RecPath")) continue;
+            for (const RecPathPtRec &p : rp.pts)
+                data->recordedPathPts.append(CRecPathPt(p.e, p.n, p.heading, p.speed, p.work));
+        }
+    }
+
+    {
+        const QList<HeadlineRec> hls = store->loadHeadlines(fieldId);
+        data->headPaths.reserve(hls.size());
+        for (const HeadlineRec &h : hls) {
+            CHeadPath hp;
+            hp.name = h.name;
+            hp.moveDistance = h.moveDistance;
+            hp.mode = h.mode;
+            hp.a_point = h.aPoint;
+            hp.trackPts = fromStorePts(h.pts);
+            data->headPaths.append(hp);
+        }
+    }
+
+    data->ok = true;
+    return data;
+}
+
+// GUI-thread side: move the loaded data into the live singletons, models and
+// scene-graph layers.
+bool FormGPS::applyFieldOpenPayload(const std::shared_ptr<FieldOpenPayload> &data)
+{
+    if (!data || !data->ok)
+        return false;
+
     CNMEA &pn = *Backend::instance()->pn();
     WorldGrid &worldGrid = *WorldGrid::instance();
     BACKEND_TRACK(track);
     CContour &ct = track.contour;
     Camera &camera = *Camera::instance();
-    FieldStore *store = FieldStore::instance();
 
-    FieldRecord rec;
-    if (!store->fieldById(fieldId, rec))
-        return false;
+    const FieldRecord &rec = data->rec;
+    const int flags = data->flags;
+    const int jobId = data->jobId;
 
+    m_storeFieldId = data->fieldId;
     m_storeJobId = jobId;   // -1 = field-only (no active session)
 
     JobClose();
@@ -137,8 +322,7 @@ bool FormGPS::fileOpenFieldFromStore(int fieldId, int flags, int jobId)
     if (flags & LOAD_LINES) {
         int savedIdx = track.idx();
         track.gArr.clear();
-        const QList<TrackRec> trs = store->loadTracks(fieldId);
-        for (const TrackRec &t : trs) {
+        for (const TrackRec &t : data->tracks) {
             CTrk k;
             k.name = t.name;
             k.heading = t.heading;
@@ -158,91 +342,39 @@ bool FormGPS::fileOpenFieldFromStore(int fieldId, int flags, int jobId)
 
     // ---- coverage patches ----
     if (flags & LOAD_MAPPING) {
-        const QList<PatchRec> patches = store->loadPatches(jobId);
-        QVector<QSharedPointer<PatchTriangleList>> localPatchList;
-        QVector<QSharedPointer<PatchBoundingBox>> localBB;
-        double workedArea = 0;
-        QVector<CoverageTriangle> layerTriangles;
-        bool dayMode = SettingsManager::instance()->display_isDayMode();
-
-        for (const PatchRec &p : patches) {
-            auto tl = QSharedPointer<PatchTriangleList>::create();
-            auto bb = QSharedPointer<PatchBoundingBox>::create();
-            QColor col = Yield::instance()->sectionColor(p.colorIndex, QColor::fromRgba(p.color));
-            tl->append(QVector3D(col.redF(), col.greenF(), col.blueF()));
-            if (!p.strip.isEmpty()) {
-                bb->minx = bb->maxx = (float)p.strip[0].x();
-                bb->miny = bb->maxy = (float)p.strip[0].y();
-            }
-            for (const QPointF &pt : p.strip) {
-                tl->append(QVector3D(pt.x(), pt.y(), 0));
-                bb->minx = qMin(bb->minx, (float)pt.x());
-                bb->maxx = qMax(bb->maxx, (float)pt.x());
-                bb->miny = qMin(bb->miny, (float)pt.y());
-                bb->maxy = qMax(bb->maxy, (float)pt.y());
-            }
-            localPatchList.append(tl);
-            localBB.append(bb);
-
-            // worked area + render triangles from the strip
-            QColor drawCol = col;
-            drawCol.setAlpha(dayMode ? 152 : 76);
-            int n = p.strip.size();
-            for (int i = 0; i + 2 < n; i++) {
-                const QPointF &a = p.strip[i];
-                const QPointF &b = p.strip[i + 1];
-                const QPointF &c = p.strip[i + 2];
-                double cross = a.x() * (b.y() - c.y()) + b.x() * (c.y() - a.y())
-                             + c.x() * (a.y() - b.y());
-                workedArea += std::fabs(cross * 0.5);
-                QVector3D v0(a.x(), a.y(), 0), v1(b.x(), b.y(), 0), v2(c.x(), c.y(), 0);
-                // capture_ms is the triangle timestamp: a delayed yield
-                // measurement recolours exactly the triangles of its window.
-                if (i % 2 == 0) layerTriangles.append(CoverageTriangle(v0, v1, v2, drawCol, p.captureMs));
-                else layerTriangles.append(CoverageTriangle(v1, v0, v2, drawCol, p.captureMs));
-            }
-        }
-
         lock.lockForWrite();
         Backend::instance()->currentField_setDistanceUser(0.0);
-        tool.triStrip[0].triangleList = localPatchList.isEmpty()
-            ? QSharedPointer<PatchTriangleList>::create() : localPatchList.last();
-        tool.triStrip[0].patchList = localPatchList;
-        tool.triStrip[0].patchBoundingBoxList = localBB;
+        tool.triStrip[0].triangleList = data->patchList.isEmpty()
+            ? QSharedPointer<PatchTriangleList>::create() : data->patchList.last();
+        tool.triStrip[0].patchList = std::move(data->patchList);
+        tool.triStrip[0].patchBoundingBoxList = std::move(data->patchBB);
         tool.patchesBufferDirty = true;
-        Backend::instance()->currentField_addWorkedAreaTotal(workedArea);
+        Backend::instance()->currentField_addWorkedAreaTotal(data->workedArea);
         lock.unlock();
 
         LayerService::instance()->clearAllLayers();
-        if (!layerTriangles.isEmpty())
-            LayerService::instance()->addTrianglesToDefault(layerTriangles);
+        if (!data->triangles.isEmpty())
+            LayerService::instance()->addTrianglesToDefault(std::move(data->triangles));
     }
 
     // ---- yield (per-job) ----
-    Yield::instance()->loadYieldDataFromStore(jobId);
+    Yield::instance()->loadYieldDataFromStore(jobId, std::move(data->yieldPatches));
     Yield::instance()->recalculateAll();
 
     // ---- contour (per-job) ----
     {
-        const QList<ContourRec> cs = store->loadContours(jobId);
-        QVector<QSharedPointer<QVector<Vec3>>> localStripList;
-        for (const ContourRec &c : cs) {
-            auto ptList = QSharedPointer<QVector<Vec3>>::create();
-            *ptList = fromStorePts(c.pts);
-            localStripList.append(ptList);
-        }
         lock.lockForWrite();
-        ct.ptList = localStripList.isEmpty() ? QSharedPointer<QVector<Vec3>>::create() : localStripList.last();
-        ct.stripList = localStripList;
+        ct.ptList = data->contourStrips.isEmpty()
+            ? QSharedPointer<QVector<Vec3>>::create() : data->contourStrips.last();
+        ct.stripList = std::move(data->contourStrips);
         lock.unlock();
     }
 
     // ---- flags ----
     if (flags & LOAD_FLAGS) {
         FlagsInterface::instance()->flagModel()->clear();
-        const QList<FlagRec> fls = store->loadFlags(fieldId);
         lock.lockForWrite();
-        for (const FlagRec &f : fls) {
+        for (const FlagRec &f : data->flagsData) {
             FlagModel::Flag flagPt({ f.flagId, f.color, f.lat, f.lon, f.heading, f.e, f.n, f.notes });
             FlagsInterface::instance()->flagModel()->addFlag(flagPt);
         }
@@ -252,20 +384,8 @@ bool FormGPS::fileOpenFieldFromStore(int fieldId, int flags, int jobId)
 
     // ---- boundaries ----
     {
-        const QList<BoundaryRec> bs = store->loadBoundaries(fieldId);
-        QVector<CBoundaryList> localBndList;
-        int k = 0;
-        for (const BoundaryRec &b : bs) {
-            CBoundaryList nb;
-            nb.isDriveThru = b.driveThru;
-            nb.fenceLine = fromStorePts(b.pts);
-            nb.CalculateFenceArea(k);
-            buildFenceLineEar(nb);
-            localBndList.append(nb);
-            k++;
-        }
         lock.lockForWrite();
-        bnd.bndList = localBndList;
+        bnd.bndList = std::move(data->boundaryList);
         calculateMinMax();
         bnd.BuildTurnLines();
         BoundaryInterface::instance()->set_count(bnd.bndList.count());
@@ -274,9 +394,8 @@ bool FormGPS::fileOpenFieldFromStore(int fieldId, int flags, int jobId)
 
     // ---- headland ----
     if (flags & LOAD_HEADLAND) {
-        const QList<HeadlandRec> hs = store->loadHeadlands(fieldId);
         lock.lockForWrite();
-        for (const HeadlandRec &h : hs) {
+        for (const HeadlandRec &h : data->headlands) {
             if (bnd.bndList.count() > h.boundaryIndex)
                 bnd.bndList[h.boundaryIndex].hdLine = fromStorePts(h.pts);
         }
@@ -287,13 +406,12 @@ bool FormGPS::fileOpenFieldFromStore(int fieldId, int flags, int jobId)
 
     // ---- tram ----
     {
-        TramRec tr = store->loadTram(fieldId);
         lock.lockForWrite();
-        tram.tramBndOuterArr = ptsToVec2(tr.outer);
-        tram.tramBndInnerArr = ptsToVec2(tr.inner);
+        tram.tramBndOuterArr = ptsToVec2(data->tram.outer);
+        tram.tramBndInnerArr = ptsToVec2(data->tram.inner);
         tram.tramList.clear();
-        tram.displayMode = tr.outer.isEmpty() ? 0 : 1;
-        for (const QVector<QPointF> &line : tr.lines) {
+        tram.displayMode = data->tram.outer.isEmpty() ? 0 : 1;
+        for (const QVector<QPointF> &line : data->tram.lines) {
             tram.tramArr = QSharedPointer<QVector<Vec2>>::create();
             *tram.tramArr = ptsToVec2(line);
             tram.tramList.append(tram.tramArr);
@@ -305,39 +423,53 @@ bool FormGPS::fileOpenFieldFromStore(int fieldId, int flags, int jobId)
 
     // ---- recorded path (per-job, the unnamed "RecPath" record) ----
     {
-        const QList<RecPathRec> rps = store->loadRecPaths(jobId);
         RecordedPath::instance()->recList.clear();
-        for (const RecPathRec &rp : rps) {
-            if (rp.name != QLatin1String("RecPath")) continue;
-            for (const RecPathPtRec &p : rp.pts)
-                RecordedPath::instance()->recList.append(
-                    CRecPathPt(p.e, p.n, p.heading, p.speed, p.work));
-        }
+        RecordedPath::instance()->recList = std::move(data->recordedPathPts);
         if (RecordedPath::instance()->recList.count() > 0)
             RecordedPath::instance()->updateInterface();
     }
 
     // ---- head lines ----
-    {
-        const QList<HeadlineRec> hls = store->loadHeadlines(fieldId);
-        hdl.tracksArr.clear();
-        for (const HeadlineRec &h : hls) {
-            CHeadPath hp;
-            hp.name = h.name;
-            hp.moveDistance = h.moveDistance;
-            hp.mode = h.mode;
-            hp.a_point = h.aPoint;
-            hp.trackPts = fromStorePts(h.pts);
-            hdl.tracksArr.append(hp);
-        }
-    }
+    hdl.tracksArr = std::move(data->headPaths);
 
     // ---- settings profile ----
-    SettingsManager::instance()->setActiveStoreFieldProfile(fieldId);
+    SettingsManager::instance()->setActiveStoreFieldProfile(data->fieldId);
 
     worldGrid.set_isGeoMap(false);
     BoundaryInterface::instance()->set_count(bnd.bndList.count());
     track.updateInterface();
+    return true;
+}
+
+bool FormGPS::fileOpenFieldFromStore(int fieldId, int flags, int jobId)
+{
+    auto data = loadFieldOpenPayload(fieldId, flags, jobId, currentLoadColors());
+    return applyFieldOpenPayload(data);
+}
+
+bool FormGPS::startStoreFieldOpenAsync(int fieldId, int flags, int jobId,
+                                       std::function<void(bool)> onDone)
+{
+    if (m_fieldOpening)
+        return false;
+    m_fieldOpening = true;
+    emit fieldOpeningChanged();
+
+    const int gen = ++m_fieldOpenRequestId;
+    const LoadColors colors = currentLoadColors();
+    QPointer<FormGPS> self(this);
+
+    QtConcurrent::run([self, fieldId, flags, jobId, colors, gen, onDone]() {
+        auto data = loadFieldOpenPayload(fieldId, flags, jobId, colors);
+        if (!self) return;
+        QMetaObject::invokeMethod(self.data(), [self, data, gen, onDone]() {
+            if (!self || gen != self->m_fieldOpenRequestId) return;
+            const bool ok = self->applyFieldOpenPayload(data);
+            self->m_fieldOpening = false;
+            emit self->fieldOpeningChanged();
+            if (onDone) onDone(ok);
+        }, Qt::QueuedConnection);
+    });
     return true;
 }
 

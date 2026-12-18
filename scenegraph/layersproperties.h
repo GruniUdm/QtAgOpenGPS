@@ -70,8 +70,9 @@ public:
 
     // ===== Triangle Operations =====
 
-    // Add triangles to a layer
-    void addTriangles(int layerId, const QVector<CoverageTriangle> &triangles);
+    // Add triangles to a layer. Takes ownership of the vector so a bulk
+    // load can move its data in instead of copying the whole field again.
+    void addTriangles(int layerId, QVector<CoverageTriangle> triangles);
 
     // Add a single triangle from QML (convenience method)
     Q_INVOKABLE void addTriangle(int layerId,

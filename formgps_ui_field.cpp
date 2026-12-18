@@ -78,13 +78,25 @@ void FormGPS::field_update_list() {
             storeNames.insert(s.name);
         }
 
-        // Legacy fallback: txt fields not yet imported (during migration)
-        QDirIterator it(directoryName, QStringList() << "Field.txt", QDir::Files, QDirIterator::Subdirectories);
-        while (it.hasNext()) {
-            QMap<QString, QVariant> field = FileFieldInfo(it.next(), false);
-            if (field.contains("latitude") && !storeNames.contains(field["name"].toString())) {
-                field["index"] = index++;
-                fieldList.append(field);
+        // Legacy fallback: txt fields not yet imported. Once the one-way
+        // import has completed the recursive walk is skipped entirely, so
+        // opening the field list does not touch the filesystem on every
+        // invalidation. While the walk is needed, publish the GeoPackage
+        // fields immediately instead of making the user wait for it.
+        const bool legacyDone =
+            FieldStore::instance()->meta(QStringLiteral("legacy_import_done")) == QLatin1String("1");
+        if (!legacyDone) {
+            QMetaObject::invokeMethod(this, [fieldList]() {
+                FieldInterface::instance()->set_field_list(fieldList);
+            }, Qt::QueuedConnection);
+
+            QDirIterator it(directoryName, QStringList() << "Field.txt", QDir::Files, QDirIterator::Subdirectories);
+            while (it.hasNext()) {
+                QMap<QString, QVariant> field = FileFieldInfo(it.next(), false);
+                if (field.contains("latitude") && !storeNames.contains(field["name"].toString())) {
+                    field["index"] = index++;
+                    fieldList.append(field);
+                }
             }
         }
 
@@ -173,8 +185,27 @@ void FormGPS::field_open(QString field_name) {
     // Phase 6.0.4: PropertyWrapper completely removed - using Qt 6.8 Q_PROPERTY native architecture
 
     qDebug() << "✅ field_open: AOGInterface ready, proceeding with field operations";
+    if (m_fieldOpening) return;
 
     FileSaveEverythingBeforeClosingField(false);  // Don't save vehicle when opening field
+
+    FieldStore *store = FieldStore::instance();
+    const int storeId = store->fieldIdByName(field_name);
+    if (storeId > 0) {
+        store->ensureDefaultJob(storeId);
+        const int jobId = store->lastJob(storeId);
+        startStoreFieldOpenAsync(storeId, -1, jobId, [this, jobId, field_name](bool ok) {
+            if (ok) {
+                if (jobId > 0) storeResumeJob(jobId);
+                return;
+            }
+            TimedMessageBox(8000, tr("Saved field does not exist."),
+                            QString(tr("Cannot find the requested saved field.")) + " " + field_name);
+            SettingsManager::instance()->setF_currentDir("Default");
+        });
+        return;
+    }
+
     if (! FileOpenField(field_name)) {
         TimedMessageBox(8000, tr("Saved field does not exist."), QString(tr("Cannot find the requested saved field.")) + " " +
                                                                 field_name);

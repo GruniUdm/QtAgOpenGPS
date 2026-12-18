@@ -998,13 +998,18 @@ QSGNode *FieldViewItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
 
     // Always update layers (updates MVP matrix and rebuilds geometry if needed)
     if (m_layers && m_layers->visible()) {
-        rootNode->layersNode->update(
+        const bool layersMoreWork = rootNode->layersNode->update(
             m_currentMv,
             m_currentP,
             m_currentNcd,
             viewportSize,
             m_layers
         );
+        if (layersMoreWork) {
+            // Large coverage uploads are time-sliced across frames; ask the
+            // GUI thread for another render pass until it is complete.
+            QMetaObject::invokeMethod(this, "requestUpdate", Qt::QueuedConnection);
+        }
     }
 
     // Update coverage and guidance (not yet refactored)

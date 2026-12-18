@@ -1670,5 +1670,24 @@ Window {
         })()
         moduleType: "NTRIP"
     }
+
+    // Shown while a field/job is being loaded in the background.
+    Rectangle {
+        id: fieldLoadingOverlay
+        anchors.fill: parent
+        visible: aog.fieldOpening
+        color: "#80000000"
+        z: 10000
+        Text {
+            anchors.centerIn: parent
+            text: qsTr("Loading field...")
+            color: "white"
+            font.pixelSize: 24
+        }
+        MouseArea {
+            anchors.fill: parent
+            // swallow input while the field is loading
+        }
+    }
 }
 
