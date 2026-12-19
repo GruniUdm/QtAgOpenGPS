@@ -792,7 +792,7 @@ void FormGPS::storeSaveSettings()
 {
     if (m_storeFieldId <= 0) return;
     FieldStore::instance()->setFieldSettingsJson(m_storeFieldId,
-        SettingsManager::stripFieldProfileKeys(SettingsManager::instance()->toJsonString()));
+        SettingsManager::stripFieldProfileKeys(SettingsManager::instance()->toProfileJsonString()));
     FieldRecord rec;
     if (FieldStore::instance()->fieldById(m_storeFieldId, rec)) {
         BACKEND_TRACK(track);

@@ -6,7 +6,7 @@
 #include "settingsmanager_macros.h"
 
 // Generated Q_PROPERTY declarations with Qt6 bindable support
-// Total properties: 450
+// Total properties: 446
 
 
 // QString Properties (64 properties) - DECLARATIONS ONLY
@@ -221,13 +221,10 @@ SETTINGS_PROPERTY_DECLARATIONS(bool, plough_plowControlOn, setPlough_plowControl
 SETTINGS_PROPERTY_DECLARATIONS(bool, plough_isCalibrated, setPlough_isCalibrated)
 SETTINGS_PROPERTY_DECLARATIONS(bool, plough_autoWidthEnabled, setPlough_autoWidthEnabled)
 
-// double Properties (109 properties) - DECLARATIONS ONLY
+// double Properties (104 properties) - DECLARATIONS ONLY
 SETTINGS_PROPERTY_DECLARATIONS(double, ab_lineLength, setAb_lineLength)
 SETTINGS_PROPERTY_DECLARATIONS(double, ardSteer_maxSpeed, setArdSteer_maxSpeed)
 SETTINGS_PROPERTY_DECLARATIONS(double, ardSteer_minSpeed, setArdSteer_minSpeed)
-SETTINGS_PROPERTY_DECLARATIONS(double, ardSteer_setting0, setArdSteer_setting0)
-SETTINGS_PROPERTY_DECLARATIONS(double, ardSteer_setting1, setArdSteer_setting1)
-SETTINGS_PROPERTY_DECLARATIONS(double, ardSteer_setting2, setArdSteer_setting2)
 SETTINGS_PROPERTY_DECLARATIONS(double, as_guidanceLookAheadTime, setAs_guidanceLookAheadTime)
 SETTINGS_PROPERTY_DECLARATIONS(double, as_maxSteerSpeed, setAs_maxSteerSpeed)
 SETTINGS_PROPERTY_DECLARATIONS(double, as_minSteerSpeed, setAs_minSteerSpeed)
@@ -250,7 +247,6 @@ SETTINGS_PROPERTY_DECLARATIONS(double, f_userTotalArea, setF_userTotalArea)
 SETTINGS_PROPERTY_DECLARATIONS(double, gps_dualHeadingOffset, setGps_dualHeadingOffset)
 SETTINGS_PROPERTY_DECLARATIONS(double, gps_dualReverseDetectionDistance, setGps_dualReverseDetectionDistance)
 SETTINGS_PROPERTY_DECLARATIONS(double, gps_forwardComp, setGps_forwardComp)
-SETTINGS_PROPERTY_DECLARATIONS(double, gps_jumpFixAlarmDispance, setGps_jumpFixAlarmDispance)
 SETTINGS_PROPERTY_DECLARATIONS(double, gps_minimumStepLimit, setGps_minimumStepLimit)
 SETTINGS_PROPERTY_DECLARATIONS(double, gps_reverseComp, setGps_reverseComp)
 SETTINGS_PROPERTY_DECLARATIONS(double, gps_simLatitude, setGps_simLatitude)
@@ -298,7 +294,6 @@ SETTINGS_PROPERTY_DECLARATIONS(double, vehicle_maxAngularVelocity, setVehicle_ma
 SETTINGS_PROPERTY_DECLARATIONS(double, vehicle_maxSteerAngle, setVehicle_maxSteerAngle)
 SETTINGS_PROPERTY_DECLARATIONS(double, vehicle_minCoverage, setVehicle_minCoverage)
 SETTINGS_PROPERTY_DECLARATIONS(double, vehicle_minTurningRadius, setVehicle_minTurningRadius)
-SETTINGS_PROPERTY_DECLARATIONS(double, vehicle_numSections, setVehicle_numSections)
 SETTINGS_PROPERTY_DECLARATIONS(double, vehicle_panicStopSpeed, setVehicle_panicStopSpeed)
 SETTINGS_PROPERTY_DECLARATIONS(double, vehicle_purePursuitIntegralGainAB, setVehicle_purePursuitIntegralGainAB)
 SETTINGS_PROPERTY_DECLARATIONS(double, vehicle_slowSpeedCutoff, setVehicle_slowSpeedCutoff)
@@ -332,19 +327,18 @@ SETTINGS_PROPERTY_DECLARATIONS(double, sim_longitude, setSim_longitude)
 SETTINGS_PROPERTY_DECLARATIONS(double, rate_calSpeed, setRate_calSpeed)
 SETTINGS_PROPERTY_DECLARATIONS(double, yield_binCapacity, setYield_binCapacity)
 
-// int Properties (81 properties) - DECLARATIONS ONLY
+// int Properties (82 properties) - DECLARATIONS ONLY
 SETTINGS_PROPERTY_DECLARATIONS(int, ardMac_hydLowerTime, setArdMac_hydLowerTime)
 SETTINGS_PROPERTY_DECLARATIONS(int, ardMac_hydRaiseTime, setArdMac_hydRaiseTime)
 SETTINGS_PROPERTY_DECLARATIONS(int, ardMac_setting0, setArdMac_setting0)
-SETTINGS_PROPERTY_DECLARATIONS(int, ardMac_ting0, setArdMac_ting0)
 SETTINGS_PROPERTY_DECLARATIONS(int, ardMac_user1, setArdMac_user1)
 SETTINGS_PROPERTY_DECLARATIONS(int, ardMac_user2, setArdMac_user2)
 SETTINGS_PROPERTY_DECLARATIONS(int, ardMac_user3, setArdMac_user3)
 SETTINGS_PROPERTY_DECLARATIONS(int, ardMac_user4, setArdMac_user4)
 SETTINGS_PROPERTY_DECLARATIONS(int, ardSteer_maxPulseCounts, setArdSteer_maxPulseCounts)
-SETTINGS_PROPERTY_DECLARATIONS(int, ardSteer_ting0, setArdSteer_ting0)
-SETTINGS_PROPERTY_DECLARATIONS(int, ardSteer_ting1, setArdSteer_ting1)
-SETTINGS_PROPERTY_DECLARATIONS(int, ardSteer_ting2, setArdSteer_ting2)
+SETTINGS_PROPERTY_DECLARATIONS(int, ardSteer_setting0, setArdSteer_setting0)
+SETTINGS_PROPERTY_DECLARATIONS(int, ardSteer_setting1, setArdSteer_setting1)
+SETTINGS_PROPERTY_DECLARATIONS(int, ardSteer_setting2, setArdSteer_setting2)
 SETTINGS_PROPERTY_DECLARATIONS(int, as_steerExp, setAs_steerExp)
 SETTINGS_PROPERTY_DECLARATIONS(int, as_ackerman, setAs_ackerman)
 SETTINGS_PROPERTY_DECLARATIONS(int, as_countsPerDegree, setAs_countsPerDegree)
@@ -364,6 +358,7 @@ SETTINGS_PROPERTY_DECLARATIONS(int, display_brightness, setDisplay_brightness)
 SETTINGS_PROPERTY_DECLARATIONS(int, display_brightnessSystem, setDisplay_brightnessSystem)
 SETTINGS_PROPERTY_DECLARATIONS(int, display_lightbarCmPerPixel, setDisplay_lightbarCmPerPixel)
 SETTINGS_PROPERTY_DECLARATIONS(int, gps_ageAlarm, setGps_ageAlarm)
+SETTINGS_PROPERTY_DECLARATIONS(int, gps_jumpFixAlarmDistance, setGps_jumpFixAlarmDistance)
 SETTINGS_PROPERTY_DECLARATIONS(int, gps_udpWatchMSec, setGps_udpWatchMSec)
 SETTINGS_PROPERTY_DECLARATIONS(int, seed_blockCountMax, setSeed_blockCountMax)
 SETTINGS_PROPERTY_DECLARATIONS(int, seed_blockCountMin, setSeed_blockCountMin)
@@ -378,6 +373,7 @@ SETTINGS_PROPERTY_DECLARATIONS(int, tool_numSectionsMulti, setTool_numSectionsMu
 SETTINGS_PROPERTY_DECLARATIONS(int, tram_basedOn, setTram_basedOn)
 SETTINGS_PROPERTY_DECLARATIONS(int, tram_passes, setTram_passes)
 SETTINGS_PROPERTY_DECLARATIONS(int, tram_skips, setTram_skips)
+SETTINGS_PROPERTY_DECLARATIONS(int, vehicle_numSections, setVehicle_numSections)
 SETTINGS_PROPERTY_DECLARATIONS(int, vehicle_vehicleType, setVehicle_vehicleType)
 SETTINGS_PROPERTY_DECLARATIONS(int, window_bingZoom, setWindow_bingZoom)
 SETTINGS_PROPERTY_DECLARATIONS(int, window_rateMapZoom, setWindow_rateMapZoom)

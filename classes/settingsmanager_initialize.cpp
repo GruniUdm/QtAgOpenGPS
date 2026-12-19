@@ -4,10 +4,11 @@
 // CRITICAL: QSettings loading with proper default values
 
 #include "settingsmanager.h"
+#include <QSet>
 
 void SettingsManager::initializeFromSettings()
 {
-    // Load all 450 properties from QSettings with default fallback
+    // Load all 446 properties from QSettings with default fallback
     // IMPORTANT: Uses QSettings second parameter for defaults (not hardcoded 0/false)
 
     m_menu_language.setValue(m_qsettings->value("menu/language", "en").toString());
@@ -20,7 +21,6 @@ void SettingsManager::initializeFromSettings()
     m_ardMac_isDanFoss.setValue(m_qsettings->value("ardMac/isDanFoss", false).toBool());
     m_ardMac_isHydEnabled.setValue(m_qsettings->value("ardMac/isHydEnabled", 0).toBool());
     m_ardMac_setting0.setValue(m_qsettings->value("ardMac/setting0", 0).toInt());
-    m_ardMac_ting0.setValue(m_qsettings->value("ardMac/ting0", 0).toInt());
     m_ardMac_user1.setValue(m_qsettings->value("ardMac/user1", 1).toInt());
     m_ardMac_user2.setValue(m_qsettings->value("ardMac/user2", 2).toInt());
     m_ardMac_user3.setValue(m_qsettings->value("ardMac/user3", 3).toInt());
@@ -28,12 +28,9 @@ void SettingsManager::initializeFromSettings()
     m_ardSteer_maxPulseCounts.setValue(m_qsettings->value("ardSteer/maxPulseCounts", 3).toInt());
     m_ardSteer_maxSpeed.setValue(m_qsettings->value("ardSteer/maxSpeed", 20).toDouble());
     m_ardSteer_minSpeed.setValue(m_qsettings->value("ardSteer/minSpeed", 0).toDouble());
-    m_ardSteer_ting0.setValue(m_qsettings->value("ardSteer/ting0", 56).toInt());
-    m_ardSteer_ting1.setValue(m_qsettings->value("ardSteer/ting1", 0).toInt());
-    m_ardSteer_ting2.setValue(m_qsettings->value("ardSteer/ting2", 0).toInt());
-    m_ardSteer_setting0.setValue(m_qsettings->value("ardSteer/setting0", 0.0).toDouble());
-    m_ardSteer_setting1.setValue(m_qsettings->value("ardSteer/setting1", 0.0).toDouble());
-    m_ardSteer_setting2.setValue(m_qsettings->value("ardSteer/setting2", 0.0).toDouble());
+    m_ardSteer_setting0.setValue(m_qsettings->value("ardSteer/setting0", 56).toInt());
+    m_ardSteer_setting1.setValue(m_qsettings->value("ardSteer/setting1", 0).toInt());
+    m_ardSteer_setting2.setValue(m_qsettings->value("ardSteer/setting2", 0).toInt());
     m_as_steerExp.setValue(m_qsettings->value("as/steerExp", 100).toInt());
     m_as_ackerman.setValue(m_qsettings->value("as/ackerman", 100).toInt());
     m_as_countsPerDegree.setValue(m_qsettings->value("as/countsPerDegree", 110).toInt());
@@ -54,7 +51,7 @@ void SettingsManager::initializeFromSettings()
     m_as_modeMultiplierStanley.setValue(m_qsettings->value("as/modeMultiplierStanley", 0.6).toDouble());
     m_as_modeTime.setValue(m_qsettings->value("as/modeTime", 1).toInt());
     m_as_modeXTE.setValue(m_qsettings->value("as/modeXTE", 0.1).toDouble());
-    m_as_numGuideLines.setValue(m_qsettings->value("as/numGuideLines", 3).toInt());
+    m_as_numGuideLines.setValue(m_qsettings->value("as/numGuideLines", 10).toInt());
     m_as_sideHillCompensation.setValue(m_qsettings->value("as/sideHillCompensation", 0).toDouble());
     m_as_snapDistance.setValue(m_qsettings->value("as/snapDistance", 20).toDouble());
     m_as_snapDistanceRef.setValue(m_qsettings->value("as/snapDistanceRef", 5).toDouble());
@@ -67,22 +64,22 @@ void SettingsManager::initializeFromSettings()
     m_brand_WDBrand.setValue(m_qsettings->value("brand/WDBrand", "AgOpenGPS").toString());
     m_cam_camLink.setValue(m_qsettings->value("cam/camLink", "rtsp://192.168.0.138:1945").toString());
     m_color_isMultiColorSections.setValue(m_qsettings->value("color/isMultiColorSections", false).toBool());
-    m_color_sec01.setValue(m_qsettings->value("color/sec01", QVariant::fromValue(QColor(249,22,22))).value<QColor>());
-    m_color_sec02.setValue(m_qsettings->value("color/sec02", QVariant::fromValue(QColor(68,84,84))).value<QColor>());
-    m_color_sec03.setValue(m_qsettings->value("color/sec03", QVariant::fromValue(QColor(8,243,243))).value<QColor>());
-    m_color_sec04.setValue(m_qsettings->value("color/sec04", QVariant::fromValue(QColor(233,6,6))).value<QColor>());
-    m_color_sec05.setValue(m_qsettings->value("color/sec05", QVariant::fromValue(QColor(200,191,191))).value<QColor>());
-    m_color_sec06.setValue(m_qsettings->value("color/sec06", QVariant::fromValue(QColor(0,252,252))).value<QColor>());
-    m_color_sec07.setValue(m_qsettings->value("color/sec07", QVariant::fromValue(QColor(144,36,36))).value<QColor>());
-    m_color_sec08.setValue(m_qsettings->value("color/sec08", QVariant::fromValue(QColor(232,102,102))).value<QColor>());
-    m_color_sec09.setValue(m_qsettings->value("color/sec09", QVariant::fromValue(QColor(255,160,160))).value<QColor>());
-    m_color_sec10.setValue(m_qsettings->value("color/sec10", QVariant::fromValue(QColor(205,204,204))).value<QColor>());
-    m_color_sec11.setValue(m_qsettings->value("color/sec11", QVariant::fromValue(QColor(213,239,239))).value<QColor>());
-    m_color_sec12.setValue(m_qsettings->value("color/sec12", QVariant::fromValue(QColor(247,200,200))).value<QColor>());
-    m_color_sec13.setValue(m_qsettings->value("color/sec13", QVariant::fromValue(QColor(253,241,241))).value<QColor>());
+    m_color_sec01.setValue(m_qsettings->value("color/sec01", QVariant::fromValue(QColor(249,22,10))).value<QColor>());
+    m_color_sec02.setValue(m_qsettings->value("color/sec02", QVariant::fromValue(QColor(68,84,254))).value<QColor>());
+    m_color_sec03.setValue(m_qsettings->value("color/sec03", QVariant::fromValue(QColor(8,243,8))).value<QColor>());
+    m_color_sec04.setValue(m_qsettings->value("color/sec04", QVariant::fromValue(QColor(233,6,233))).value<QColor>());
+    m_color_sec05.setValue(m_qsettings->value("color/sec05", QVariant::fromValue(QColor(200,191,86))).value<QColor>());
+    m_color_sec06.setValue(m_qsettings->value("color/sec06", QVariant::fromValue(QColor(0,252,246))).value<QColor>());
+    m_color_sec07.setValue(m_qsettings->value("color/sec07", QVariant::fromValue(QColor(144,36,246))).value<QColor>());
+    m_color_sec08.setValue(m_qsettings->value("color/sec08", QVariant::fromValue(QColor(232,102,21))).value<QColor>());
+    m_color_sec09.setValue(m_qsettings->value("color/sec09", QVariant::fromValue(QColor(255,160,170))).value<QColor>());
+    m_color_sec10.setValue(m_qsettings->value("color/sec10", QVariant::fromValue(QColor(205,204,246))).value<QColor>());
+    m_color_sec11.setValue(m_qsettings->value("color/sec11", QVariant::fromValue(QColor(213,239,190))).value<QColor>());
+    m_color_sec12.setValue(m_qsettings->value("color/sec12", QVariant::fromValue(QColor(247,200,247))).value<QColor>());
+    m_color_sec13.setValue(m_qsettings->value("color/sec13", QVariant::fromValue(QColor(253,241,144))).value<QColor>());
     m_color_sec14.setValue(m_qsettings->value("color/sec14", QVariant::fromValue(QColor(187,250,250))).value<QColor>());
-    m_color_sec15.setValue(m_qsettings->value("color/sec15", QVariant::fromValue(QColor(227,201,201))).value<QColor>());
-    m_color_sec16.setValue(m_qsettings->value("color/sec16", QVariant::fromValue(QColor(247,229,229))).value<QColor>());
+    m_color_sec15.setValue(m_qsettings->value("color/sec15", QVariant::fromValue(QColor(227,201,249))).value<QColor>());
+    m_color_sec16.setValue(m_qsettings->value("color/sec16", QVariant::fromValue(QColor(247,229,215))).value<QColor>());
     m_display_antiAliasSamples.setValue(m_qsettings->value("display/antiAliasSamples", 0).toInt());
     m_display_autoDayNight.setValue(m_qsettings->value("display/autoDayNight", false).toBool());
     m_display_brightness.setValue(m_qsettings->value("display/brightness", 40).toInt());
@@ -169,7 +166,7 @@ void SettingsManager::initializeFromSettings()
     m_gps_headingFromWhichSource.setValue(m_qsettings->value("gps/headingFromWhichSource", "Fix").toString());
     m_gps_isRTK.setValue(m_qsettings->value("gps/isRTK", false).toBool());
     m_gps_isRTKKillAutoSteer.setValue(m_qsettings->value("gps/isRTKKillAutoSteer", false).toBool());
-    m_gps_jumpFixAlarmDispance.setValue(m_qsettings->value("gps/jumpFixAlarmDispance", 0).toDouble());
+    m_gps_jumpFixAlarmDistance.setValue(m_qsettings->value("gps/jumpFixAlarmDistance", 0).toInt());
     m_gps_minimumStepLimit.setValue(m_qsettings->value("gps/minimumStepLimit", 0.05).toDouble());
     m_gps_reverseComp.setValue(m_qsettings->value("gps/reverseComp", 0.3).toDouble());
     m_gps_simLatitude.setValue(m_qsettings->value("gps/simLatitude", 53.4360564).toDouble());
@@ -199,7 +196,7 @@ void SettingsManager::initializeFromSettings()
     m_menu_isSkyOn.setValue(m_qsettings->value("menu/isSkyOn", true).toBool());
     m_menu_isSpeedoOn.setValue(m_qsettings->value("menu/isSpeedoOn", false).toBool());
     m_menu_isServerOn.setValue(m_qsettings->value("menu/isServerOn", false).toBool());
-    m_section_isFast.setValue(m_qsettings->value("section/isFast", false).toBool());
+    m_section_isFast.setValue(m_qsettings->value("section/isFast", true).toBool());
     m_section_position1.setValue(m_qsettings->value("section/position1", -2).toDouble());
     m_section_position10.setValue(m_qsettings->value("section/position10", 0).toDouble());
     m_section_position11.setValue(m_qsettings->value("section/position11", 0).toDouble());
@@ -272,7 +269,7 @@ void SettingsManager::initializeFromSettings()
     m_vehicle_maxSteerAngle.setValue(m_qsettings->value("vehicle/maxSteerAngle", 30).toDouble());
     m_vehicle_minCoverage.setValue(m_qsettings->value("vehicle/minCoverage", 100).toDouble());
     m_vehicle_minTurningRadius.setValue(m_qsettings->value("vehicle/minTurningRadius", 8.1).toDouble());
-    m_vehicle_numSections.setValue(m_qsettings->value("vehicle/numSections", 3).toDouble());
+    m_vehicle_numSections.setValue(m_qsettings->value("vehicle/numSections", 3).toInt());
     m_vehicle_panicStopSpeed.setValue(m_qsettings->value("vehicle/panicStopSpeed", 0).toDouble());
     m_vehicle_purePursuitIntegralGainAB.setValue(m_qsettings->value("vehicle/purePursuitIntegralGainAB", 0).toDouble());
     m_vehicle_slowSpeedCutoff.setValue(m_qsettings->value("vehicle/slowSpeedCutoff", 0.5).toDouble());
@@ -505,11 +502,6 @@ void SettingsManager::initializeFromSettings()
             int val = str.toInt(&ok);
             if (ok) vector.append(val);
         }
-        // Sensor factor (L/s) and test weight (kg/m3) must both be positive.
-        // Entries saved by the old spin box bug read back as "0, 0" and zeroed
-        // every yield value, so heal them to the defaults on load.
-        if (vector.size() < 2 || vector[0] <= 0 || vector[1] <= 0)
-            vector = QVector<int>{1, 750};
         m_yield_confCrop0.setValue(vector);
     }
     {
@@ -521,11 +513,6 @@ void SettingsManager::initializeFromSettings()
             int val = str.toInt(&ok);
             if (ok) vector.append(val);
         }
-        // Sensor factor (L/s) and test weight (kg/m3) must both be positive.
-        // Entries saved by the old spin box bug read back as "0, 0" and zeroed
-        // every yield value, so heal them to the defaults on load.
-        if (vector.size() < 2 || vector[0] <= 0 || vector[1] <= 0)
-            vector = QVector<int>{1, 750};
         m_yield_confCrop1.setValue(vector);
     }
     {
@@ -537,11 +524,6 @@ void SettingsManager::initializeFromSettings()
             int val = str.toInt(&ok);
             if (ok) vector.append(val);
         }
-        // Sensor factor (L/s) and test weight (kg/m3) must both be positive.
-        // Entries saved by the old spin box bug read back as "0, 0" and zeroed
-        // every yield value, so heal them to the defaults on load.
-        if (vector.size() < 2 || vector[0] <= 0 || vector[1] <= 0)
-            vector = QVector<int>{1, 750};
         m_yield_confCrop2.setValue(vector);
     }
     {
@@ -553,11 +535,6 @@ void SettingsManager::initializeFromSettings()
             int val = str.toInt(&ok);
             if (ok) vector.append(val);
         }
-        // Sensor factor (L/s) and test weight (kg/m3) must both be positive.
-        // Entries saved by the old spin box bug read back as "0, 0" and zeroed
-        // every yield value, so heal them to the defaults on load.
-        if (vector.size() < 2 || vector[0] <= 0 || vector[1] <= 0)
-            vector = QVector<int>{1, 750};
         m_yield_confCrop3.setValue(vector);
     }
     m_yield_currentCrop.setValue(m_qsettings->value("yield/currentCrop", 0).toInt());
@@ -582,5 +559,154 @@ void SettingsManager::initializeFromSettings()
     m_transport_machine.setValue(m_qsettings->value("transport/machine", "UDP").toString());
 
     // All properties loaded with proper defaults
-    qDebug() << "SettingsManager: initialized" << 450 << "properties from" << m_qsettings->fileName();
+    qDebug() << "SettingsManager: initialized" << 446 << "properties from" << m_qsettings->fileName();
+}
+
+bool SettingsManager::isProfileKey(const QString &iniKey)
+{
+    static const QSet<QString> keys = {
+        QStringLiteral("ardMac/hydLowerTime"),
+        QStringLiteral("ardMac/hydRaiseTime"),
+        QStringLiteral("ardMac/isDanFoss"),
+        QStringLiteral("ardMac/isHydEnabled"),
+        QStringLiteral("ardMac/setting0"),
+        QStringLiteral("ardMac/user1"),
+        QStringLiteral("ardMac/user2"),
+        QStringLiteral("ardMac/user3"),
+        QStringLiteral("ardMac/user4"),
+        QStringLiteral("ardSteer/maxPulseCounts"),
+        QStringLiteral("ardSteer/maxSpeed"),
+        QStringLiteral("ardSteer/minSpeed"),
+        QStringLiteral("ardSteer/setting0"),
+        QStringLiteral("ardSteer/setting1"),
+        QStringLiteral("ardSteer/setting2"),
+        QStringLiteral("as/Kp"),
+        QStringLiteral("as/ackerman"),
+        QStringLiteral("as/countsPerDegree"),
+        QStringLiteral("as/deadZoneDelay"),
+        QStringLiteral("as/deadZoneDistance"),
+        QStringLiteral("as/deadZoneHeading"),
+        QStringLiteral("as/functionSpeedLimit"),
+        QStringLiteral("as/highSteerPWM"),
+        QStringLiteral("as/isSteerInReverse"),
+        QStringLiteral("as/lowSteerPWM"),
+        QStringLiteral("as/maxSteerSpeed"),
+        QStringLiteral("as/minSteerPWM"),
+        QStringLiteral("as/minSteerSpeed"),
+        QStringLiteral("as/modeMultiplierStanley"),
+        QStringLiteral("as/modeTime"),
+        QStringLiteral("as/modeXTE"),
+        QStringLiteral("as/sideHillCompensation"),
+        QStringLiteral("as/snapDistance"),
+        QStringLiteral("as/snapDistanceRef"),
+        QStringLiteral("as/steerExp"),
+        QStringLiteral("as/wasOffset"),
+        QStringLiteral("brand/HBrand"),
+        QStringLiteral("brand/TBrand"),
+        QStringLiteral("brand/WDBrand"),
+        QStringLiteral("color/isMultiColorSections"),
+        QStringLiteral("color/sec01"),
+        QStringLiteral("color/sec02"),
+        QStringLiteral("color/sec03"),
+        QStringLiteral("color/sec04"),
+        QStringLiteral("color/sec05"),
+        QStringLiteral("color/sec06"),
+        QStringLiteral("color/sec07"),
+        QStringLiteral("color/sec08"),
+        QStringLiteral("color/sec09"),
+        QStringLiteral("color/sec10"),
+        QStringLiteral("color/sec11"),
+        QStringLiteral("color/sec12"),
+        QStringLiteral("color/sec13"),
+        QStringLiteral("color/sec14"),
+        QStringLiteral("color/sec15"),
+        QStringLiteral("color/sec16"),
+        QStringLiteral("f/isSteerWorkSwitchEnabled"),
+        QStringLiteral("gps/dualHeadingOffset"),
+        QStringLiteral("gps/dualReverseDetectionDistance"),
+        QStringLiteral("gps/forwardComp"),
+        QStringLiteral("gps/headingFromWhichSource"),
+        QStringLiteral("gps/minimumStepLimit"),
+        QStringLiteral("gps/reverseComp"),
+        QStringLiteral("headland/isSectionControlled"),
+        QStringLiteral("imu/fusionWeight2"),
+        QStringLiteral("imu/invertRoll"),
+        QStringLiteral("imu/isDualAsIMU"),
+        QStringLiteral("imu/isHeadingCorrectionFromAutoSteer"),
+        QStringLiteral("imu/pitchZeroX16"),
+        QStringLiteral("imu/rollFilter"),
+        QStringLiteral("imu/rollZero"),
+        QStringLiteral("relay/pinConfig"),
+        QStringLiteral("section/isFast"),
+        QStringLiteral("section/position1"),
+        QStringLiteral("section/position10"),
+        QStringLiteral("section/position11"),
+        QStringLiteral("section/position12"),
+        QStringLiteral("section/position13"),
+        QStringLiteral("section/position14"),
+        QStringLiteral("section/position15"),
+        QStringLiteral("section/position16"),
+        QStringLiteral("section/position17"),
+        QStringLiteral("section/position2"),
+        QStringLiteral("section/position3"),
+        QStringLiteral("section/position4"),
+        QStringLiteral("section/position5"),
+        QStringLiteral("section/position6"),
+        QStringLiteral("section/position7"),
+        QStringLiteral("section/position8"),
+        QStringLiteral("section/position9"),
+        QStringLiteral("tool/defaultSectionWidth"),
+        QStringLiteral("tool/isDirectionMarkers"),
+        QStringLiteral("tool/isDisplayTramControl"),
+        QStringLiteral("tool/isSectionOffWhenOut"),
+        QStringLiteral("tool/isSectionsNotZones"),
+        QStringLiteral("tool/isTBT"),
+        QStringLiteral("tool/isToolFront"),
+        QStringLiteral("tool/isToolRearFixed"),
+        QStringLiteral("tool/isToolTrailing"),
+        QStringLiteral("tool/isTramOuterInverted"),
+        QStringLiteral("tool/numSectionsMulti"),
+        QStringLiteral("tool/sectionWidthMulti"),
+        QStringLiteral("tool/toolTrailingHitchLength"),
+        QStringLiteral("tool/trailingToolToPivotLength"),
+        QStringLiteral("tool/zones"),
+        QStringLiteral("vehicle/antennaHeight"),
+        QStringLiteral("vehicle/antennaOffset"),
+        QStringLiteral("vehicle/antennaPivot"),
+        QStringLiteral("vehicle/goalPointAcquireFactor"),
+        QStringLiteral("vehicle/goalPointLookAhead"),
+        QStringLiteral("vehicle/goalPointLookAheadHold"),
+        QStringLiteral("vehicle/goalPointLookAheadMult"),
+        QStringLiteral("vehicle/hitchLength"),
+        QStringLiteral("vehicle/hydraulicLiftLookAhead"),
+        QStringLiteral("vehicle/isMachineControlToAutoSteer"),
+        QStringLiteral("vehicle/isPivotBehindAntenna"),
+        QStringLiteral("vehicle/isStanleyUsed"),
+        QStringLiteral("vehicle/isSteerAxleAhead"),
+        QStringLiteral("vehicle/lookAheadMinimum"),
+        QStringLiteral("vehicle/maxAngularVelocity"),
+        QStringLiteral("vehicle/maxSteerAngle"),
+        QStringLiteral("vehicle/minCoverage"),
+        QStringLiteral("vehicle/minTurningRadius"),
+        QStringLiteral("vehicle/numSections"),
+        QStringLiteral("vehicle/panicStopSpeed"),
+        QStringLiteral("vehicle/purePursuitIntegralGainAB"),
+        QStringLiteral("vehicle/slowSpeedCutoff"),
+        QStringLiteral("vehicle/stanleyDistanceErrorGain"),
+        QStringLiteral("vehicle/stanleyHeadingErrorGain"),
+        QStringLiteral("vehicle/stanleyIntegralDistanceAwayTriggerAB"),
+        QStringLiteral("vehicle/stanleyIntegralGainAB"),
+        QStringLiteral("vehicle/tankTrailingHitchLength"),
+        QStringLiteral("vehicle/toolLookAheadOff"),
+        QStringLiteral("vehicle/toolLookAheadOn"),
+        QStringLiteral("vehicle/toolOffDelay"),
+        QStringLiteral("vehicle/toolOffset"),
+        QStringLiteral("vehicle/toolOverlap"),
+        QStringLiteral("vehicle/toolWidth"),
+        QStringLiteral("vehicle/trackWidth"),
+        QStringLiteral("vehicle/vehicleName"),
+        QStringLiteral("vehicle/vehicleType"),
+        QStringLiteral("vehicle/wheelbase"),
+    };
+    return keys.contains(iniKey);
 }

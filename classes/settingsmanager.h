@@ -64,7 +64,11 @@ public:
     Q_INVOKABLE bool loadJson(QString filename);
     // Phase 1: string variants + GeoPackage-backed field profile
     QString toJsonString();
+    QString toProfileJsonString();
     bool loadJsonString(const QString &json);
+    // True for settings that belong to a vehicle/implement profile.
+    // Global/environment settings are never captured by profile files.
+    static bool isProfileKey(const QString &iniKey);
     // Drop device-state keys (sim position, sim on/off) that must not live
     // in a field profile: loading them would move the simulator or flip modes.
     static QString stripFieldProfileKeys(const QString &json);
@@ -75,6 +79,10 @@ public:
     // Active vehicle profile management
     Q_INVOKABLE void setActiveVehicleProfile(const QString& profilePath);
     Q_INVOKABLE QString getActiveVehicleProfile() const;
+    Q_INVOKABLE void clearActiveVehicleProfile();
+    // "Save As": switch the active profile to a new file without saving the
+    // current settings into the previously active profile.
+    void saveVehicleProfileAs(const QString &profilePath, const QString &vehicleName);
 
     // Active field profile management
     Q_INVOKABLE void setActiveFieldProfile(const QString& profilePath);
@@ -86,7 +94,7 @@ public:
     #include "settingsmanager_properties.h"
 
 signals:
-    // ===== GENERATED NOTIFY SIGNALS (450 signals) =====
+    // ===== GENERATED NOTIFY SIGNALS (446 signals) =====
     // Required for Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS signal references
     void menu_languageChanged();
     void feature_isOffsetFixOnChanged();
@@ -98,7 +106,6 @@ signals:
     void ardMac_isDanFossChanged();
     void ardMac_isHydEnabledChanged();
     void ardMac_setting0Changed();
-    void ardMac_ting0Changed();
     void ardMac_user1Changed();
     void ardMac_user2Changed();
     void ardMac_user3Changed();
@@ -106,9 +113,6 @@ signals:
     void ardSteer_maxPulseCountsChanged();
     void ardSteer_maxSpeedChanged();
     void ardSteer_minSpeedChanged();
-    void ardSteer_ting0Changed();
-    void ardSteer_ting1Changed();
-    void ardSteer_ting2Changed();
     void ardSteer_setting0Changed();
     void ardSteer_setting1Changed();
     void ardSteer_setting2Changed();
@@ -247,7 +251,7 @@ signals:
     void gps_headingFromWhichSourceChanged();
     void gps_isRTKChanged();
     void gps_isRTKKillAutoSteerChanged();
-    void gps_jumpFixAlarmDispanceChanged();
+    void gps_jumpFixAlarmDistanceChanged();
     void gps_minimumStepLimitChanged();
     void gps_reverseCompChanged();
     void gps_simLatitudeChanged();
@@ -590,8 +594,9 @@ private:
 
     // JSON system (Vehicle/Field profiles)
     mutable QMutex m_accessMutex;
-    QJsonObject toJsonUnsafe(); // toJson() without mutex (for internal use)
+    QJsonObject toJsonUnsafe(bool profileOnly = false); // toJson() without mutex (for internal use)
     void syncPropertiesFromQSettings(); // Sync Qt6 properties from QSettings (for JSON loading)
+    void restoreActiveVehicleProfile(); // Load last active vehicle profile at startup
 
     // Active vehicle profile tracking
     QString m_activeVehicleProfilePath;

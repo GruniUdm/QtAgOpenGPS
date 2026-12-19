@@ -7,6 +7,7 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QFile>
+#include <QFileInfo>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QDir>
@@ -23,9 +24,13 @@ bool SettingsManager::s_cpp_created = false;
 
 SettingsManager::SettingsManager(QObject *parent) : QObject(parent), m_disableAutoSave(false)
 {
-    // Initialize QSettings with INI file in Documents directory
-    QString documentsPath = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
-    QString settingsDir = documentsPath + "/QtAgOpenGPS";
+    // Initialize QSettings with INI file in Documents directory.
+    // QTAOG_SETTINGS_DIR allows tests/portable runs to redirect storage.
+    QString settingsDir = qEnvironmentVariable("QTAOG_SETTINGS_DIR");
+    if (settingsDir.isEmpty()) {
+        QString documentsPath = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+        settingsDir = documentsPath + "/QtAgOpenGPS";
+    }
     QDir().mkpath(settingsDir); // Create directory if necessary
     m_qsettings = new QSettings(settingsDir + "/QtAgOpenGPS.ini", QSettings::IniFormat);
 
@@ -39,6 +44,11 @@ SettingsManager::SettingsManager(QObject *parent) : QObject(parent), m_disableAu
 
     // CRITICAL: Load all property values from QSettings with proper defaults
     initializeFromSettings();
+
+    // Re-open the vehicle profile that was active before the app exited.
+    // Settings changes are persisted immediately to the INI, but the active
+    // profile pointer itself must also be restored and its profile applied.
+    restoreActiveVehicleProfile();
 
     qDebug() << "SettingsManager: Qt6 Pure initialization complete";
 }
@@ -90,12 +100,14 @@ SettingsManager *SettingsManager::create(QQmlEngine *qmlEngine, QJSEngine *jsEng
 QJsonObject SettingsManager::toJson()
 {
     QMutexLocker locker(&m_accessMutex);
-    return toJsonUnsafe();  // Call unsafe version with mutex protection
+    return toJsonUnsafe(false);  // Full backup export, including global settings
 }
 
-QJsonObject SettingsManager::toJsonUnsafe()
+QJsonObject SettingsManager::toJsonUnsafe(bool profileOnly)
 {
-    // Export all QSettings keys to JSON (backup_final_conversion_125510 compatible)
+    // Export QSettings keys to JSON. With profileOnly=true only vehicle/implement
+    // settings are exported, so global/environment settings never leak into
+    // vehicle, field or backup profile files.
     QVariant b;
     QStringList keys = m_qsettings->allKeys();
     QString type;
@@ -103,6 +115,8 @@ QJsonObject SettingsManager::toJsonUnsafe()
     QJsonObject blah;
 
     for (const auto &key : std::as_const(keys)) {
+        if (profileOnly && !isProfileKey(key))
+            continue;
         b = m_qsettings->value(key);
         type = b.typeName();
 
@@ -144,7 +158,7 @@ bool SettingsManager::saveJson(QString filename)
         qDebug() << "saveJson: Acquiring mutex for toJson()";
         QMutexLocker locker(&m_accessMutex);  // Limited scope like setValue()
         qDebug() << "saveJson: Mutex acquired, calling toJson()";
-        jsonData = toJsonUnsafe();  // Call unsafe version with mutex protection
+        jsonData = toJsonUnsafe(true);  // Profile files contain only vehicle/implement settings
         qDebug() << "saveJson: toJson() completed, releasing mutex";
     }  // Mutex unlocked here before file I/O
     qDebug() << "saveJson: Mutex released, starting file operations";
@@ -180,7 +194,14 @@ bool SettingsManager::loadJson(QString filename)
 
 QString SettingsManager::toJsonString()
 {
-    return QString::fromUtf8(QJsonDocument(toJson()).toJson(QJsonDocument::Compact));
+    QMutexLocker locker(&m_accessMutex);
+    return QString::fromUtf8(QJsonDocument(toJsonUnsafe(false)).toJson(QJsonDocument::Compact));
+}
+
+QString SettingsManager::toProfileJsonString()
+{
+    QMutexLocker locker(&m_accessMutex);
+    return QString::fromUtf8(QJsonDocument(toJsonUnsafe(true)).toJson(QJsonDocument::Compact));
 }
 
 bool SettingsManager::loadJsonString(const QString &json)
@@ -198,6 +219,12 @@ bool SettingsManager::loadJsonString(const QString &json)
         QMutexLocker locker(&m_accessMutex);  // Limited scope for settings updates only
 
         for (const auto &key : j.keys()) {
+            // Profile files may have been written by older versions that
+            // dumped every QSettings key. Ignore global/environment keys so
+            // loading a vehicle (or field) never overwrites them.
+            if (!isProfileKey(key))
+                continue;
+
             new_value = j[key].toString();
             if (new_value.startsWith("@Variant(")) {
                 // Handle "@Variant(...)" format for complex types like QPoint
@@ -208,12 +235,14 @@ bool SettingsManager::loadJsonString(const QString &json)
                 ds >> v;
                 m_qsettings->setValue(key, v);
             } else if (new_value.startsWith("@List:")) {
-                // Handle "@List:value1,value2,value3" format
+                // Handle "@List:value1,value2,value3" format. Keep values as
+                // strings: lists include non-numeric entries (key hotkeys).
                 QString payload = new_value.mid(6);
-                QStringList list = payload.split(",");
                 QVariantList varList;
-                for (const QString& item : std::as_const(list)) {
-                    varList.append(item.toInt());
+                if (!payload.isEmpty()) {
+                    const QStringList parts = payload.split(',');
+                    for (const QString &item : parts)
+                        varList.append(item.trimmed());
                 }
                 m_qsettings->setValue(key, varList);
             } else {
@@ -249,9 +278,13 @@ void SettingsManager::setActiveStoreFieldProfile(int fieldId)
 QString SettingsManager::stripFieldProfileKeys(const QString &json)
 {
     QJsonObject j = QJsonDocument::fromJson(json.toUtf8()).object();
-    j.remove(QStringLiteral("gps/simLatitude"));
-    j.remove(QStringLiteral("gps/simLongitude"));
-    j.remove(QStringLiteral("menu/isSimulatorOn"));
+    for (const QString &key : j.keys()) {
+        if (!isProfileKey(key) ||
+            key == QLatin1String("gps/simLatitude") ||
+            key == QLatin1String("gps/simLongitude") ||
+            key == QLatin1String("menu/isSimulatorOn"))
+            j.remove(key);
+    }
     return QString::fromUtf8(QJsonDocument(j).toJson(QJsonDocument::Compact));
 }
 
@@ -281,10 +314,15 @@ void SettingsManager::setActiveVehicleProfile(const QString& profilePath)
         saveJson(currentProfile);
     }
 
-    // Step 2: Set new profile path
+    // Step 2: Set new profile path and remember it across restarts
     {
         QMutexLocker locker(&m_accessMutex);
         m_activeVehicleProfilePath = profilePath;
+        if (profilePath.isEmpty())
+            m_qsettings->remove(QStringLiteral("profile/activeVehicle"));
+        else
+            m_qsettings->setValue(QStringLiteral("profile/activeVehicle"), profilePath);
+        scheduleIniSync();
         qDebug() << "SettingsManager: Active vehicle profile set to:" << profilePath;
     }
 
@@ -294,16 +332,78 @@ void SettingsManager::setActiveVehicleProfile(const QString& profilePath)
         if (profileFile.exists()) {
             qDebug() << "SettingsManager: Loading new vehicle profile:" << profilePath;
             loadJson(profilePath);
+
+            // The profile file name is the vehicle identity shown in the
+            // picker. Older builds could store another profile's name inside
+            // the file; normalise it so selecting a file activates that file.
+            const QString profileName = QFileInfo(profilePath).fileName();
+            if (!profileName.isEmpty() && vehicle_vehicleName() != profileName) {
+                qDebug() << "SettingsManager: Fixing vehicleName to match profile file:" << profileName;
+                setVehicle_vehicleName(profileName);
+            }
         } else {
             qDebug() << "SettingsManager: New vehicle profile file doesn't exist, will be created:" << profilePath;
         }
     }
 }
 
+void SettingsManager::saveVehicleProfileAs(const QString &profilePath, const QString &vehicleName)
+{
+    // Stop a pending debounce from storing these settings into the old profile.
+    if (m_vehicleDebounceTimer)
+        m_vehicleDebounceTimer->stop();
+
+    {
+        QMutexLocker locker(&m_accessMutex);
+        m_activeVehicleProfilePath = profilePath;
+        if (profilePath.isEmpty())
+            m_qsettings->remove(QStringLiteral("profile/activeVehicle"));
+        else
+            m_qsettings->setValue(QStringLiteral("profile/activeVehicle"), profilePath);
+        scheduleIniSync();
+        qDebug() << "SettingsManager: Saving new active vehicle profile as:" << profilePath;
+    }
+
+    if (!vehicleName.isEmpty() && vehicle_vehicleName() != vehicleName)
+        setVehicle_vehicleName(vehicleName);
+}
+
 QString SettingsManager::getActiveVehicleProfile() const
 {
     QMutexLocker locker(&m_accessMutex);
     return m_activeVehicleProfilePath;
+}
+
+void SettingsManager::clearActiveVehicleProfile()
+{
+    QMutexLocker locker(&m_accessMutex);
+    m_activeVehicleProfilePath.clear();
+    m_qsettings->remove(QStringLiteral("profile/activeVehicle"));
+    scheduleIniSync();
+}
+
+void SettingsManager::restoreActiveVehicleProfile()
+{
+    const QString profilePath = m_qsettings->value(QStringLiteral("profile/activeVehicle")).toString();
+    if (profilePath.isEmpty())
+        return;
+
+    if (!QFile::exists(profilePath)) {
+        qWarning() << "SettingsManager: Active vehicle profile no longer exists:" << profilePath;
+        m_qsettings->remove(QStringLiteral("profile/activeVehicle"));
+        return;
+    }
+
+    {
+        QMutexLocker locker(&m_accessMutex);
+        m_activeVehicleProfilePath = profilePath;
+    }
+    qDebug() << "SettingsManager: Restoring active vehicle profile:" << profilePath;
+    loadJson(profilePath);
+
+    const QString profileName = QFileInfo(profilePath).fileName();
+    if (!profileName.isEmpty() && vehicle_vehicleName() != profileName)
+        setVehicle_vehicleName(profileName);
 }
 
 void SettingsManager::setActiveFieldProfile(const QString& profilePath)
@@ -375,7 +475,7 @@ void SettingsManager::initDebounceTimers()
         if (m_activeStoreFieldId > 0) {
             m_qsettings->sync();
             FieldStore::instance()->setFieldSettingsJson(m_activeStoreFieldId,
-                                                         stripFieldProfileKeys(toJsonString()));
+                                                         stripFieldProfileKeys(toProfileJsonString()));
             return;
         }
         QString profilePath = getActiveFieldProfile();
@@ -431,154 +531,65 @@ void SettingsManager::saveToActiveProfile()
 // Use direct setters: settings->setProperty_name(value) instead of setValue("property_name", value)
 // Automatic QSettings persistence in every setter via macros
 
-// Synchronize Qt6 properties with current QSettings values (for JSON loading)
+// Synchronize ALL Qt6 properties with current QSettings values (for JSON loading)
 void SettingsManager::syncPropertiesFromQSettings()
 {
     QMutexLocker locker(&m_accessMutex);
 
-    // CRITICAL: This method needs to synchronize ALL properties from QSettings
-    // The issue was that only a few properties were mapped, so most JSON values
-    // were not synchronized to Qt6 properties, causing QML display issues
+    qDebug() << "SettingsManager: Starting full sync of all properties from QSettings for"
+             << m_qsettings->allKeys().size() << "keys";
 
-    qDebug() << "SettingsManager: Starting syncPropertiesFromQSettings() for" << m_qsettings->allKeys().size() << "QSettings keys";
+    // initializeFromSettings() reads every generated property from QSettings
+    // (falling back to its configured default when a key is absent). Setting
+    // the bindable values directly updates all QML/C++ bindings without
+    // triggering per-property setters and without re-saving the profile.
+    initializeFromSettings();
 
-    // TODO: This should be auto-generated like implementations to include ALL 385 properties
-    // For now, we need to manually call initializeFromSettings() BUT without defaults
-    // The difference is we use QSettings current values, not defaults from QtAgOpenGPS.ini
-
-    // TEMPORARY WORKAROUND: Force refresh of all Qt6 properties from current QSettings values
-    // This ensures ALL properties get synchronized, not just the few manually mapped above
-
-    for (const auto& key : m_qsettings->allKeys()) {
-        QVariant value = m_qsettings->value(key);
-        qDebug() << "Sync key:" << key << "=" << value.toString();
-
-        // Vehicle properties
-        if (key == "vehicle/vehicleName") {
-            qDebug() << "CRITICAL: Syncing vehicleName from" << value.toString();
-            m_vehicle_vehicleName.setValue(value.toString());
-            qDebug() << "CRITICAL: vehicleName now set to" << m_vehicle_vehicleName.value();
-        }
-        else if (key == "vehicle/toolWidth") m_vehicle_toolWidth.setValue(value.toDouble());
-        else if (key == "vehicle/toolOffset") m_vehicle_toolOffset.setValue(value.toDouble());
-        else if (key == "vehicle/toolOverlap") m_vehicle_toolOverlap.setValue(value.toDouble());
-        else if (key == "vehicle/vehicleType") m_vehicle_vehicleType.setValue(value.toInt());
-        else if (key == "vehicle/trackWidth") m_vehicle_trackWidth.setValue(value.toDouble());
-        else if (key == "vehicle/wheelbase") m_vehicle_wheelbase.setValue(value.toDouble());
-        else if (key == "vehicle/antennaHeight") m_vehicle_antennaHeight.setValue(value.toDouble());
-        else if (key == "vehicle/antennaOffset") m_vehicle_antennaOffset.setValue(value.toDouble());
-        else if (key == "vehicle/antennaPivot") m_vehicle_antennaPivot.setValue(value.toDouble());
-        else if (key == "vehicle/numSections") m_vehicle_numSections.setValue(value.toDouble());
-
-        // Section positions (critical for section widths)
-        else if (key == "section/position1") m_section_position1.setValue(value.toDouble());
-        else if (key == "section/position2") m_section_position2.setValue(value.toDouble());
-        else if (key == "section/position3") m_section_position3.setValue(value.toDouble());
-        else if (key == "section/position4") m_section_position4.setValue(value.toDouble());
-        else if (key == "section/position5") m_section_position5.setValue(value.toDouble());
-        else if (key == "section/position6") m_section_position6.setValue(value.toDouble());
-        else if (key == "section/position7") m_section_position7.setValue(value.toDouble());
-        else if (key == "section/position8") m_section_position8.setValue(value.toDouble());
-        else if (key == "section/position9") m_section_position9.setValue(value.toDouble());
-        else if (key == "section/position10") m_section_position10.setValue(value.toDouble());
-        else if (key == "section/position11") m_section_position11.setValue(value.toDouble());
-        else if (key == "section/position12") m_section_position12.setValue(value.toDouble());
-        else if (key == "section/position13") m_section_position13.setValue(value.toDouble());
-        else if (key == "section/position14") m_section_position14.setValue(value.toDouble());
-        else if (key == "section/position15") m_section_position15.setValue(value.toDouble());
-        else if (key == "section/position16") m_section_position16.setValue(value.toDouble());
-        else if (key == "section/position17") m_section_position17.setValue(value.toDouble());
-
-        // Tool properties
-        else if (key == "tool/isToolRearFixed") m_tool_isToolRearFixed.setValue(value.toBool());
-        else if (key == "tool/isToolFront") m_tool_isToolFront.setValue(value.toBool());
-        else if (key == "tool/isToolTrailing") m_tool_isToolTrailing.setValue(value.toBool());
-        else if (key == "tool/isTBT") m_tool_isTBT.setValue(value.toBool());
-        else if (key == "tool/isSectionsNotZones") m_tool_isSectionsNotZones.setValue(value.toBool());
-        else if (key == "tool/zones") {
-            // Handle QStringList to QVector<int> conversion for tool_zones
-            QStringList list = value.toStringList();
-            QVector<int> vector;
-            for (const QString& str : std::as_const(list)) {
-                bool ok;
-                int val = str.toInt(&ok);
-                if (ok) vector.append(val);
-            }
-            m_tool_zones.setValue(vector);
-        }
-
-        // ⚡ PHASE 6.0.20: Pure Pursuit & Stanley Guidance Properties
-        else if (key == "vehicle/goalPointLookAhead") m_vehicle_goalPointLookAhead.setValue(value.toDouble());
-        else if (key == "vehicle/goalPointLookAheadHold") m_vehicle_goalPointLookAheadHold.setValue(value.toDouble());
-        else if (key == "vehicle/goalPointLookAheadMult") m_vehicle_goalPointLookAheadMult.setValue(value.toDouble());
-        else if (key == "vehicle/goalPointAcquireFactor") m_vehicle_goalPointAcquireFactor.setValue(value.toDouble());
-        else if (key == "vehicle/purePursuitIntegralGainAB") m_vehicle_purePursuitIntegralGainAB.setValue(value.toDouble());
-        else if (key == "vehicle/stanleyDistanceErrorGain") m_vehicle_stanleyDistanceErrorGain.setValue(value.toDouble());
-        else if (key == "vehicle/stanleyHeadingErrorGain") m_vehicle_stanleyHeadingErrorGain.setValue(value.toDouble());
-        else if (key == "vehicle/stanleyIntegralGainAB") m_vehicle_stanleyIntegralGainAB.setValue(value.toDouble());
-        else if (key == "vehicle/stanleyIntegralDistanceAwayTriggerAB") m_vehicle_stanleyIntegralDistanceAwayTriggerAB.setValue(value.toDouble());
-
-        // ⚡ PHASE 6.0.20: Vehicle Configuration Properties
-        else if (key == "vehicle/isPivotBehindAntenna") m_vehicle_isPivotBehindAntenna.setValue(value.toBool());
-        else if (key == "vehicle/isSteerAxleAhead") m_vehicle_isSteerAxleAhead.setValue(value.toBool());
-        else if (key == "vehicle/isStanleyUsed") m_vehicle_isStanleyUsed.setValue(value.toBool());
-        else if (key == "vehicle/isMachineControlToAutoSteer") m_vehicle_isMachineControlToAutoSteer.setValue(value.toBool());
-        else if (key == "vehicle/maxAngularVelocity") m_vehicle_maxAngularVelocity.setValue(value.toDouble());
-        else if (key == "vehicle/maxSteerAngle") m_vehicle_maxSteerAngle.setValue(value.toDouble());
-        else if (key == "vehicle/slowSpeedCutoff") m_vehicle_slowSpeedCutoff.setValue(value.toDouble());
-        else if (key == "vehicle/panicStopSpeed") m_vehicle_panicStopSpeed.setValue(value.toDouble());
-        else if (key == "vehicle/hydraulicLiftLookAhead") m_vehicle_hydraulicLiftLookAhead.setValue(value.toDouble());
-        else if (key == "vehicle/hitchLength") m_vehicle_hitchLength.setValue(value.toDouble());
-        else if (key == "vehicle/lookAheadMinimum") m_vehicle_lookAheadMinimum.setValue(value.toDouble());
-        else if (key == "vehicle/minCoverage") m_vehicle_minCoverage.setValue(value.toDouble());
-        else if (key == "vehicle/minTurningRadius") m_vehicle_minTurningRadius.setValue(value.toDouble());
-        else if (key == "vehicle/toolLookAheadOff") m_vehicle_toolLookAheadOff.setValue(value.toDouble());
-        else if (key == "vehicle/toolLookAheadOn") m_vehicle_toolLookAheadOn.setValue(value.toDouble());
-        else if (key == "vehicle/toolOffDelay") m_vehicle_toolOffDelay.setValue(value.toDouble());
-        else if (key == "vehicle/tankTrailingHitchLength") m_vehicle_tankTrailingHitchLength.setValue(value.toDouble());
-
-        // ⚡ PHASE 6.0.20: AutoSteer Settings Properties
-        else if (key == "as/modeXTE") m_as_modeXTE.setValue(value.toDouble());
-        else if (key == "as/modeTime") m_as_modeTime.setValue(value.toInt());
-        else if (key == "as/functionSpeedLimit") m_as_functionSpeedLimit.setValue(value.toInt());
-        else if (key == "as/maxSteerSpeed") m_as_maxSteerSpeed.setValue(value.toDouble());
-        else if (key == "as/minSteerSpeed") m_as_minSteerSpeed.setValue(value.toDouble());
-        else if (key == "as/uTurnCompensation") m_as_uTurnCompensation.setValue(value.toDouble());
-        else if (key == "as/isAutoSteerAutoOn") m_as_isAutoSteerAutoOn.setValue(value.toBool());
-        else if (key == "as/isConstantContourOn") m_as_isConstantContourOn.setValue(value.toBool());
-        else if (key == "as/isSteerInReverse") m_as_isSteerInReverse.setValue(value.toBool());
-        else if (key == "as/guidanceLookAheadTime") m_as_guidanceLookAheadTime.setValue(value.toDouble());
-        else if (key == "as/modeMultiplierStanley") m_as_modeMultiplierStanley.setValue(value.toDouble());
-
-        // ⚡ MISSING as/ properties (were not synced before Phase 6.0.35)
-        else if (key == "as/Kp") m_as_Kp.setValue(value.toInt());
-        else if (key == "as/countsPerDegree") m_as_countsPerDegree.setValue(value.toInt());
-        else if (key == "as/ackerman") m_as_ackerman.setValue(value.toInt());
-        else if (key == "as/wasOffset") m_as_wasOffset.setValue(value.toDouble());
-        else if (key == "as/highSteerPWM") m_as_highSteerPWM.setValue(value.toInt());
-        else if (key == "as/lowSteerPWM") m_as_lowSteerPWM.setValue(value.toInt());
-        else if (key == "as/minSteerPWM") m_as_minSteerPWM.setValue(value.toInt());
-        else if (key == "as/deadZoneDelay") m_as_deadZoneDelay.setValue(value.toInt());
-        else if (key == "as/deadZoneDistance") m_as_deadZoneDistance.setValue(value.toInt());
-        else if (key == "as/deadZoneHeading") m_as_deadZoneHeading.setValue(value.toInt());
-        else if (key == "as/snapDistance") m_as_snapDistance.setValue(value.toDouble());
-        else if (key == "as/snapDistanceRef") m_as_snapDistanceRef.setValue(value.toDouble());
-        else if (key == "as/uTurnSmoothing") m_as_uTurnSmoothing.setValue(value.toInt());
-        else if (key == "as/numGuideLines") m_as_numGuideLines.setValue(value.toInt());
-        else if (key == "as/sideHillCompensation") m_as_sideHillCompensation.setValue(value.toDouble());
-    }
-
-    // Emit group-changed signals so connected objects reload their settings
-    emit asGroupChanged();
-    emit vehicleGroupChanged();
-    emit toolGroupChanged();
-    emit sectionGroupChanged();
-    emit featureGroupChanged();
-    emit colorGroupChanged();
-    emit headlandGroupChanged();
+    // Group signals are still needed by legacy loadSettings() listeners.
     emit menuGroupChanged();
-    emit displayGroupChanged();
+    emit featureGroupChanged();
+    emit abGroupChanged();
+    emit ardMacGroupChanged();
+    emit ardSteerGroupChanged();
+    emit asGroupChanged();
+    emit bndGroupChanged();
+    emit brandGroupChanged();
     emit camGroupChanged();
+    emit colorGroupChanged();
+    emit displayGroupChanged();
+    emit fGroupChanged();
+    emit gpsGroupChanged();
+    emit headlandGroupChanged();
+    emit imuGroupChanged();
+    emit jobMenuGroupChanged();
+    emit keyGroupChanged();
+    emit sectionGroupChanged();
+    emit seedGroupChanged();
+    emit soundGroupChanged();
+    emit toolGroupChanged();
+    emit tramGroupChanged();
+    emit vehicleGroupChanged();
+    emit windowGroupChanged();
+    emit youturnGroupChanged();
+    emit coverageGroupChanged();
+    emit arduinoGroupChanged();
+    emit ntripGroupChanged();
+    emit ethernetGroupChanged();
+    emit gnssGroupChanged();
+    emit serialGroupChanged();
+    emit portGroupChanged();
+    emit bluetoothGroupChanged();
+    emit simGroupChanged();
+    emit udpGroupChanged();
+    emit nmeaGroupChanged();
+    emit relayGroupChanged();
+    emit agioGroupChanged();
+    emit rateGroupChanged();
+    emit serverImportGroupChanged();
+    emit yieldGroupChanged();
+    emit ploughGroupChanged();
+    emit canGroupChanged();
+    emit transportGroupChanged();
 
     qDebug() << "SettingsManager: syncPropertiesFromQSettings() completed";
 }

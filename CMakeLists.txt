@@ -641,6 +641,16 @@ if(AOG_BUILD_TESTS AND NOT ANDROID)
     target_link_libraries(yieldwindow_test PRIVATE Qt6::Core)
     add_test(NAME yieldwindow COMMAND yieldwindow_test)
 
+    add_executable(settingsmanager_test
+        tests/settingsmanager_test.cpp
+        classes/settingsmanager.cpp
+        backend/fieldstore.cpp
+        backend/legacyfieldimport.cpp
+    )
+    target_include_directories(settingsmanager_test PRIVATE . classes backend)
+    target_link_libraries(settingsmanager_test PRIVATE clipper2 Qt6::Core Qt6::Gui Qt6::Qml Qt6::Sql)
+    add_test(NAME settingsmanager COMMAND settingsmanager_test)
+
     add_executable(autosteerarm_test
         tests/autosteerarm_test.cpp
         backend/autosteerarm.cpp

@@ -148,9 +148,10 @@ Item {
                 onClicked: {
                     if (saveAsVehicle.text !== "") {
                         //console.debug("Going to save", saveAsVehicle.text)
+                        // The backend switches the active profile and sets
+                        // vehicle_vehicleName itself; doing it here would
+                        // autosave the new name/settings into the old profile.
                         VehicleInterface.requestVehicleSaveas(saveAsVehicle.text)
-                        //just setting the name is probably enough to get it to save the vehicle
-                        SettingsManager.vehicle_vehicleName = saveAsVehicle.text
                         saveAsVehicle.text = ""
                         // vehicle_update_list() is now called automatically after save completes
                     }

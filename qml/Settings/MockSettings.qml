@@ -56,7 +56,7 @@ QtObject {
 	property double as_modeMultiplierStanley: 0.6
 	property int as_modeTime: 1
 	property double as_modeXTE: 0.1
-    property int as_numGuideLines: 3
+    property int as_numGuideLines: 10
 	property double as_sideHillCompensation: 0
 	property double as_snapDistance: 20
 	property double as_snapDistanceRef: 5
@@ -171,7 +171,7 @@ QtObject {
 	property string gps_headingFromWhichSource: "Fix"
 	property bool gps_isRTK: false
 	property bool gps_isRTKKillAutoSteer: false
-	property double gps_jumpFixAlarmDispance: 0
+	property int gps_jumpFixAlarmDistance: 0
 	property double gps_minimumStepLimit: 0.05
 	property double gps_reverseComp: 0.3
 	property double gps_simLatitude: 53.4360564
@@ -201,7 +201,7 @@ QtObject {
 	property bool menu_isSkyOn: true
 	property bool menu_isSpeedoOn: false
 	property var relay_pinConfig: [  1,2,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0  ]
-	property bool section_isFast: false
+	property bool section_isFast: true
 	property double section_position1: -2
 	property double section_position10: 0
 	property double section_position11: 0
@@ -274,7 +274,7 @@ QtObject {
 	property double vehicle_maxSteerAngle: 30
 	property double vehicle_minCoverage: 100
 	property double vehicle_minTurningRadius: 8.1
-	property double vehicle_numSections: 3
+	property int vehicle_numSections: 3
 	property double vehicle_panicStopSpeed: 0
 	property double vehicle_purePursuitIntegralGainAB: 0
 	property double vehicle_slowSpeedCutoff: 0.5

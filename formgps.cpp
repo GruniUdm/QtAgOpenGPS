@@ -11,6 +11,7 @@
 #include <QLocale>
 #include <QQuickWindow>
 #include "classes/settingsmanager.h"
+#include <QFileInfo>
 #include <cmath>
 #include <QPixmapCache>        // Phase 6.0.45: Memory leak fixes - image cache management
 #include <QCoreApplication>    // Phase 6.0.45: Memory leak fixes - sendPostedEvents for deferred deletion
@@ -869,8 +870,11 @@ void FormGPS::FileSaveEverythingBeforeClosingField(bool saveVehicle)
     // Include applicationClosing property in save decision (Qt 6.8 Rectangle Pattern)
     bool shouldSaveVehicle = saveVehicle || Backend::instance()->applicationClosing();
     qDebug() << "Before vehicle_saveas check, saveVehicle=" << saveVehicle << "applicationClosing=" << Backend::instance()->applicationClosing() << "shouldSaveVehicle=" << shouldSaveVehicle;
-    if(shouldSaveVehicle && SettingsManager::instance()->vehicle_vehicleName() != "Default Vehicle") {
-        QString vehicleName = SettingsManager::instance()->vehicle_vehicleName();
+    QString activeVehicleProfile = SettingsManager::instance()->getActiveVehicleProfile();
+    QString vehicleName = activeVehicleProfile.isEmpty()
+                              ? SettingsManager::instance()->vehicle_vehicleName()
+                              : QFileInfo(activeVehicleProfile).fileName();
+    if(shouldSaveVehicle && !vehicleName.isEmpty() && vehicleName != "Default Vehicle") {
         qDebug() << "Scheduling async vehicle_saveas():" << vehicleName;
 
         // ASYNC SOLUTION: Defer vehicle_saveas to avoid mutex deadlock during field close

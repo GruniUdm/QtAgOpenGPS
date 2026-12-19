@@ -6,6 +6,7 @@
 #include "qmlutil.h"
 #include "classes/settingsmanager.h"
 #include <QTimer>
+#include <QFileInfo>
 
 QString caseInsensitiveFilename(const QString &directory, const QString &filename);
 
@@ -26,9 +27,17 @@ void FormGPS::vehicle_saveas(QString vehicle_name) {
         }
     }
 
+    if (vehicle_name.trimmed().isEmpty())
+        return;
+
     QString filename = directoryName + "/" + caseInsensitiveFilename(directoryName, vehicle_name);
 
-    // CRITICAL: Save current vehicle AND tool settings to SettingsManager BEFORE saving JSON
+    // Switch the active profile to the new file BEFORE syncing values.
+    // Saving the old active profile here would overwrite it with the new
+    // vehicle's data (the "select one, another activates" bug).
+    SettingsManager::instance()->saveVehicleProfileAs(filename, vehicle_name);
+
+    // Save current vehicle AND tool settings to SettingsManager BEFORE saving JSON
     qDebug() << "Before CVehicle::saveSettings()";
     CVehicle::instance()->saveSettings();
     qDebug() << "CVehicle::saveSettings() completed";
@@ -40,17 +49,14 @@ void FormGPS::vehicle_saveas(QString vehicle_name) {
     // RESTORED: JSON Vehicle Profile System (format compatible avec Documents/QtAgOpenGPS/Vehicles/)
     // ASYNC SOLUTION: Defer saveJson to avoid mutex deadlock (same as field_close fix)
     qDebug() << "Scheduling async saveJson:" << filename;
-    QTimer::singleShot(50, this, [this, filename]() {
+    QTimer::singleShot(50, this, [this, filename, vehicle_name]() {
         qDebug() << "Executing async saveJson:" << filename;
         SettingsManager::instance()->saveJson(filename);
-
-        // Set as active profile for future auto-saving
-        SettingsManager::instance()->setActiveVehicleProfile(filename);
-        qDebug() << "Async saveJson completed and set as active profile:" << filename;
+        qDebug() << "Async saveJson completed for active profile:" << filename;
 
         // Update vehicle list after save is complete for real-time UI refresh
         this->vehicle_update_list();
-        qDebug() << "Vehicle list updated after save";
+        qDebug() << "Vehicle list updated after save (name =" << vehicle_name << ")";
     });
 
 }
@@ -82,10 +88,10 @@ void FormGPS::vehicle_load(QString vehicle_name) {
     SettingsManager::instance()->setActiveVehicleProfile(filename);
     qDebug() << "Vehicle profile set as active before loading:" << filename;
 
-    // RESTORED: JSON Vehicle Profile Loading System (format compatible avec Documents/QtAgOpenGPS/Vehicles/)
-    qDebug() << "Vehicle load starting:" << filename;
-    SettingsManager::instance()->loadJson(filename);
-    qDebug() << "Vehicle JSON loaded successfully:" << filename;
+    // setActiveVehicleProfile() above already loaded the profile if it exists.
+    // Do not call loadJson() a second time: it re-writes QSettings and re-emits
+    // all group-changed signals twice.
+    qDebug() << "Vehicle load finished:" << filename;
 
     // Sync CVehicle member variables from newly loaded SettingsManager values
     CVehicle::instance()->loadSettings();
@@ -102,7 +108,15 @@ void FormGPS::vehicle_delete(QString vehicle_name) {
 
     QDir vehicleDir(directoryName);
     if (vehicleDir.exists()) {
-        if (! vehicleDir.remove(caseInsensitiveFilename(directoryName, vehicle_name)))
+        const QString filename = directoryName + "/" + caseInsensitiveFilename(directoryName, vehicle_name);
+        const QString activeProfile = SettingsManager::instance()->getActiveVehicleProfile();
+        if (!activeProfile.isEmpty() &&
+            QFileInfo(filename).absoluteFilePath().compare(
+                QFileInfo(activeProfile).absoluteFilePath(), Qt::CaseInsensitive) == 0) {
+            // Otherwise the next debounced auto-save would recreate the file.
+            SettingsManager::instance()->clearActiveVehicleProfile();
+        }
+        if (! vehicleDir.remove(filename))
             qWarning() << "Could not delete vehicle " << vehicle_name;
     }
 }

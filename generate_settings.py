@@ -26,7 +26,12 @@ def load_properties(config_file: str) -> List[Dict[str, str]]:
             if not line or line.startswith('#'):
                 continue
 
-            # Split by |, keep the optional 5th field (session-only marker)
+            # Split by |. The 5th field carries comma-separated flags:
+            #   session  - never persisted, lives only in memory for this run
+            #   vehicle  - belongs to the vehicle profile (VehicleSettings)
+            #   tool     - belongs to the implement/tool profile (ToolSettings)
+            # No scope flag means a common/environment setting, stored only in
+            # the global INI and never captured by vehicle/field profiles.
             raw = line.split('|')
             parts = [p.strip() for p in raw[:4]]
 
@@ -34,14 +39,17 @@ def load_properties(config_file: str) -> List[Dict[str, str]]:
                 print(f"WARNING: Line {line_num} invalid format (expected 4 fields, got {len(raw)}): {line}")
                 continue
 
+            flags = set()
+            if len(raw) > 4:
+                flags = {f.strip().lower() for f in raw[4].split(',') if f.strip()}
+
             prop = {
                 'name': parts[0],
                 'iniKey': parts[1],
                 'defaultValue': parts[2],
                 'type': parts[3],
-                # 5th field "session": value lives only in memory for this run.
-                # It is never written to QSettings and never restored on start.
-                'session': len(raw) > 4 and raw[4].strip().lower() == 'session'
+                'session': 'session' in flags,
+                'scope': 'vehicle' if 'vehicle' in flags else ('tool' if 'tool' in flags else 'global'),
             }
             properties.append(prop)
 
@@ -309,6 +317,7 @@ def generate_initialization_file(properties: List[Dict[str, str]], output_file: 
 // CRITICAL: QSettings loading with proper default values
 
 #include "settingsmanager.h"
+#include <QSet>
 
 void SettingsManager::initializeFromSettings()
 {
@@ -366,6 +375,22 @@ void SettingsManager::initializeFromSettings()
     content += '''
     // All properties loaded with proper defaults
     qDebug() << "SettingsManager: initialized" << ''' + str(len(properties)) + ''' << "properties from" << m_qsettings->fileName();
+}
+'''
+
+    # Profile keys: vehicle-profile captures vehicle + tool/implement settings,
+    # never global/environment settings.
+    profile_keys = sorted({prop['iniKey'] for prop in properties
+                           if prop.get('scope') in ('vehicle', 'tool') and not prop.get('session')})
+    content += '''
+bool SettingsManager::isProfileKey(const QString &iniKey)
+{
+    static const QSet<QString> keys = {
+'''
+    for key in profile_keys:
+        content += f'        QStringLiteral("{key}"),\n'
+    content += '''    };
+    return keys.contains(iniKey);
 }
 '''
 
