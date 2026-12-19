@@ -223,6 +223,7 @@ void FormGPS::on_qml_created(QObject *object, const QUrl &url)
 
     //initialize interface properties (MOVED to initializeQMLInterfaces() after PropertyWrapper init)
     MainWindowState::instance()->set_isBtnAutoSteerOn(false);
+    MainWindowState::instance()->cancelAutoSteerArm();
     Backend::instance()->pn()->setLatStart(0.0);
     Backend::instance()->pn()->setLonStart(0.0);
 

@@ -902,6 +902,21 @@ void FormGPS::UpdateFixPosition()
         //save distance for display
         lightbarDistance = CVehicle::instance()->guidanceLineDistanceOff();
 
+        // Double-click armed autosteer: engage once the vehicle moves above
+        // 1 km/h within the 5 s arm window (respecting steer speed limits).
+        if (MainWindowState::instance()->isAutoSteerArmed())
+        {
+            const bool guidanceValid = MainWindowState::instance()->isContourBtnOn()
+                    || track.idx() > -1;
+            MainWindowState::instance()->tryEngageAutoSteer(
+                        fabs(CVehicle::instance()->avgSpeed()),
+                        SettingsManager::instance()->as_minSteerSpeed(),
+                        SettingsManager::instance()->as_maxSteerSpeed(),
+                        guidanceValid,
+                        CVehicle::instance()->isReverse(),
+                        Backend::instance()->isJobStarted());
+        }
+
         if (!MainWindowState::instance()->isBtnAutoSteerOn()) //32020 means auto steer is off
         {
             //NOTE: Is this supposed to be commented out?

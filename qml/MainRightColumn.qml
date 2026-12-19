@@ -217,19 +217,95 @@ Item {
         iconChecked: prefix + "/images/AutoSteerOn.png"
         checkable: true
         isChecked: MainWindowState.isBtnAutoSteerOn
+        armed: MainWindowState.isAutoSteerArmed
         enabled: (TracksInterface.idx > -1 || MainWindowState.isContourBtnOn) && Backend.isJobStarted
         //Is remote activation of autosteer enabled? //todo. Eliminated in 6.3.3
         // Threading Phase 1: Auto steer mode display
         buttonText: (SettingsManager.as_isAutoSteerAutoOn ? "R" : "M")
 
-        onClicked: {
+        // Click arbitration: a single click while off waits for the system
+        // double-click interval to see if it is the first half of a double
+        // click. Turning autosteer off is always immediate.
+        property bool clickPending: false
+        property bool pendingWasGuard: false
+
+        function restartClickTimer() {
+            autoSteerClickTimer.interval = Math.max(150, MainWindowState.doubleClickIntervalMs())
+            autoSteerClickTimer.restart()
+        }
+
+        function engageIfAllowed() {
             if ((TracksInterface.idx > -1 || btnContour.isChecked) &&
                     (VehicleInterface.avgSpeed >= SettingsManager.as_minSteerSpeed &&
                      VehicleInterface.avgSpeed <= SettingsManager.as_maxSteerSpeed) ) {
-                MainWindowState.isBtnAutoSteerOn = !MainWindowState.isBtnAutoSteerOn
+                MainWindowState.isBtnAutoSteerOn = true
             } else {
                 MainWindowState.isBtnAutoSteerOn = false
             }
+        }
+
+        Timer {
+            id: autoSteerClickTimer
+            repeat: false
+            onTriggered: {
+                const guarded = btnAutoSteer.pendingWasGuard
+                btnAutoSteer.clickPending = false
+                btnAutoSteer.pendingWasGuard = false
+                if (!guarded && !MainWindowState.isBtnAutoSteerOn &&
+                        !MainWindowState.isAutoSteerArmed)
+                    btnAutoSteer.engageIfAllowed()
+            }
+        }
+
+        onEnabledChanged: {
+            if (!enabled) {
+                autoSteerClickTimer.stop()
+                clickPending = false
+                pendingWasGuard = false
+                MainWindowState.cancelAutoSteerArm()
+            }
+        }
+
+        onClicked: {
+            if (MainWindowState.isBtnAutoSteerOn) {
+                // Turning autosteer off must never wait for a double-click.
+                autoSteerClickTimer.stop()
+                MainWindowState.cancelAutoSteerArm()
+                MainWindowState.isBtnAutoSteerOn = false
+                // Swallow the second click of a double-click so it cannot
+                // re-arm or re-engage right after a disengage.
+                clickPending = true
+                pendingWasGuard = true
+                checked = false
+                restartClickTimer()
+                return
+            }
+            if (MainWindowState.isAutoSteerArmed) {
+                // A single click cancels the armed state immediately; guard
+                // against the second click of a double-click.
+                MainWindowState.cancelAutoSteerArm()
+                clickPending = true
+                pendingWasGuard = true
+                checked = false
+                restartClickTimer()
+                return
+            }
+            if (clickPending) {
+                const guarded = pendingWasGuard
+                clickPending = false
+                pendingWasGuard = false
+                autoSteerClickTimer.stop()
+                checked = false
+                if (!guarded)
+                    MainWindowState.armAutoSteer()
+                return
+            }
+            // First click while off: hold the single-click action briefly so
+            // a double-click can arm the 5 s auto-engage window instead.
+            clickPending = true
+            pendingWasGuard = false
+            checked = false
+            restartClickTimer()
         }
     }
 }

@@ -756,7 +756,9 @@ Window {
                              (ModuleComm.steerSwitchHigh === true ?
                                   "#faf80007" :
                                   (MainWindowState.isBtnAutoSteerOn === true ?
-                                       "#f80df807" : "#f0f2c007")))
+                                       "#f80df807" :
+                                       (MainWindowState.isAutoSteerArmed === true ?
+                                            "#f02196f3" : "#f0f2c007"))))
 
         }
 

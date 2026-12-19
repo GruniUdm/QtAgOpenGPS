@@ -457,6 +457,7 @@ void FormHeadland::FormHeadLine_FormClosing()
     {
         MainWindowState::instance()->set_isYouTurnBtnOn(false);
         MainWindowState::instance()->set_isBtnAutoSteerOn(false);
+        MainWindowState::instance()->cancelAutoSteerArm();
     }
 
     if (sliceArr.count() > 0)

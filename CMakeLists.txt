@@ -417,6 +417,7 @@ qt_add_qml_module(QtAgOpenGPS
     #SOURCES globals.h globals.cpp
 
     SOURCES backend/mainwindowstate.h backend/mainwindowstate.cpp
+    SOURCES backend/autosteerarm.h backend/autosteerarm.cpp
     SOURCES backend/boundaryinterface.h backend/boundaryinterface.cpp
     SOURCES backend/fieldinterface.h backend/fieldinterface.cpp
     SOURCES backend/fieldinfo.h backend/fieldinfo.cpp
@@ -639,6 +640,14 @@ if(AOG_BUILD_TESTS AND NOT ANDROID)
     target_include_directories(yieldwindow_test PRIVATE backend)
     target_link_libraries(yieldwindow_test PRIVATE Qt6::Core)
     add_test(NAME yieldwindow COMMAND yieldwindow_test)
+
+    add_executable(autosteerarm_test
+        tests/autosteerarm_test.cpp
+        backend/autosteerarm.cpp
+    )
+    target_include_directories(autosteerarm_test PRIVATE backend)
+    target_link_libraries(autosteerarm_test PRIVATE Qt6::Core)
+    add_test(NAME autosteerarm COMMAND autosteerarm_test)
 endif()
 
 # Low-latency RTSP player (FFmpeg)

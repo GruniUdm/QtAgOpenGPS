@@ -25,6 +25,9 @@ Button {
     property int border: 2
 
     property bool disabled: false
+    // Temporary "armed" state (e.g. autosteer waiting for movement): fills the
+    // button blue regardless of checked/hover/pressed state.
+    property bool armed: false
 
     //property color color1: "#ffffff"
     //property color color2: "#cccccc"
@@ -171,6 +174,23 @@ Button {
             }
 
             states: [
+                // Armed state (highest priority)
+                State {
+                    when: icon_button.armed
+                    name: "armed"
+                    PropertyChanges {
+                        target: gradientStop1
+                        color: "#7cc8ff"
+                    }
+                    PropertyChanges {
+                        target: gradientStop2
+                        color: "#2196f3"
+                    }
+                    PropertyChanges {
+                        target: gradientStop3
+                        color: "#0d5fbf"
+                    }
+                },
                 // Pressed states (highest priority - when down is true)
                 State {
                     when: icon_button.down && !icon_button.checked

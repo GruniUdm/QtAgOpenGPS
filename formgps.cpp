@@ -537,6 +537,7 @@ void FormGPS::tmrWatchdog_timeout()
         {
 
             MainWindowState::instance()->set_isBtnAutoSteerOn(false);
+            MainWindowState::instance()->cancelAutoSteerArm();
         }
 
     } //end every 1/2 second
@@ -610,6 +611,7 @@ void FormGPS::JobClose()
 
     // ⚡ PHASE 6.0.20: Disable AutoSteer when job closes (safety + clean state)
     MainWindowState::instance()->set_isBtnAutoSteerOn(false);
+    MainWindowState::instance()->cancelAutoSteerArm();
 
     /*
     btnZone1.BackColor = Color.Silver;
@@ -721,6 +723,7 @@ void FormGPS::JobClose()
     //AutoSteer
     //btnAutoSteer.Enabled = false;
     MainWindowState::instance()->set_isBtnAutoSteerOn(false);
+    MainWindowState::instance()->cancelAutoSteerArm();
 
     //auto YouTurn shutdown
     MainWindowState::instance()->set_isYouTurnBtnOn(false);
